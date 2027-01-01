@@ -1,6 +1,19 @@
 # Diff Comparison
 
-The diff viewer's comparison options decide which differences count as changes: whitespace, letter case and layout. They change only what the viewer shows as changed. The rows, the text on screen and the patches that stage, unstage or discard stay exact.
+The **Line by line** engine automatically recognizes rewrapped text in file diffs. The viewer highlights edits and flags line breaks that could change the meaning. The text on screen and the patches Git uses keep the original spelling, spacing and line breaks.
+
+## How changes are marked
+
+A changed line has tinted line numbers and a tinted background. Removed lines are red and added lines are green.
+
+- **Edited lines**: where a removed line pairs with an added line, the words that differ are filled in a stronger shade. Inline shows the old line directly above its new line.
+- **Rewrapped blocks**: in Inline, a [rewrapped block](#automatic-layout-comparison) lists its old lines, then its new lines. Its edited words are filled, on unpaired lines too.
+- **Removed or added lines**: outside a rewrapped block, a line with no partner is tinted whole, with no word fill.
+- **Missing side**: in Split, the side with no matching line is hatched.
+
+A wholly added or removed file shows only a bar on its left edge.
+
+**Settings → Diff → Diff colors** swaps red and green for [orange and blue](appearance-and-push.md#diff-colors). [Difftastic](difftastic.md) marks changed tokens and leaves the line background plain.
 
 ## The options
 
@@ -10,27 +23,26 @@ Each option is in the diff viewer's cog menu and in **Settings → Diff**. A cho
 | --- | --- | --- |
 | Show whitespace changes | On | Whitespace differences count as changes |
 | Ignore case | Off | `Status` and `status` read as equal |
-| Ignore layout changes | Off | Text that was only laid out again reads as unchanged; text a line break moved is marked moved |
 
-The options combine. With Ignore case and Ignore layout changes both on, a statement rewrapped in another letter case reads as unchanged.
+Both options work with automatic layout comparison. With **Ignore case** on, a statement that was only rewrapped and capitalized differently reads as unchanged.
 
-## Ignore layout changes
+## Automatic layout comparison
 
-A rewrapped statement shows only its real edit. Comparing `SELECT Id, Status FROM Messages;` with `SELECT Id, State` and `FROM Messages;` marks only **Status** and **State**.
+If `SELECT Id, Status FROM Messages;` becomes `SELECT Id, State` followed by `FROM Messages;` on the next line, the viewer highlights only **Status** and **State**.
 
-The mode compares each change block token by token. Words, brackets and other runs of punctuation are tokens; the whitespace between them is not. These count as layout, not as changes:
+GitComet compares words, brackets and punctuation across lines. It treats the following as layout when the language allows it.
 
 - A line split or joined between two tokens.
 - Added or removed blank lines.
 - A comment marker that continues a comment at the start of a line, such as `//`, `#` or a block comment's `*`.
 
-Tokens never merge: `foo bar` against `foobar` is a change. While **Show whitespace changes** is on, whitespace still counts where both sides keep the same layout. That covers indentation and trailing spaces on lines that break on both sides, and the spacing between tokens on one line.
+Joining two words, such as changing `foo bar` to `foobar`, still counts as a change. While **Show whitespace changes** is on, whitespace still counts where both sides keep the same layout. That covers indentation and trailing spaces on lines that break on both sides, and the spacing between tokens on one line.
 
-Rows that differ only by layout show as context, without a fill. In Inline, each change block the mode compares shows all its old lines, then all its new lines, so each side reads whole.
+Rows that differ only by layout show as context, without a fill. In Inline, a rewrapped block shows all its old lines, then all its new lines, so each side reads whole.
 
 ### Moved text
 
-A line break added or removed where it may change meaning is not hidden. The text it moved, from the break to the end of that line, is marked on both sides in the diff's modified colour, apart from changed words. Splitting Python's `return x` into `return` and `x` marks `x` as moved: the function now returns nothing.
+When a line break may change the meaning, the viewer marks the text it moved on both sides in the diff's modified colour. Edited words keep their own highlights. Splitting Python's `return x` into `return` and `x` marks `x` as moved because the function now returns `None`.
 
 Rows with moved text count as changed: navigation stops at them, and the Diff Lens shows them.
 
@@ -49,11 +61,11 @@ In every language, a comment's words rewrap freely, and a line comment may move 
 
 Brackets are counted from the start of the change block, so a bracket misread above the changed lines can never hide a break. A break inside brackets opened above the changed lines reads as moved. A `{}` body starts a count of its own where braces do not join lines, so a statement in a function nested in a call still ends at a break.
 
-Blank lines are layout in code. A blank line added inside text the mode does not read as a string, such as a heredoc or a YAML block scalar, reads as layout too.
+Blank lines are layout in code. A blank line added inside text the viewer does not recognize as a string, such as a heredoc or a YAML block scalar, reads as layout too.
 
 ### Prose
 
-Markdown, LaTeX, Git commit messages and files with no language read as prose. A break inside a paragraph is layout. These mark the text they moved:
+Markdown, LaTeX, Git commit messages and files with no language read as prose. A break inside a paragraph is layout. The following changes mark the text they moved.
 
 - Adding or removing a blank line between paragraphs.
 - A break before a line that starts a heading, a list item, a quote, a table row, a heading underline or a code fence.
@@ -64,19 +76,18 @@ LaTeX's `%` comments read as comments.
 
 ### When it keeps the ordinary comparison
 
-The ordinary comparison stays for a change block the mode cannot judge:
+The viewer keeps the ordinary line comparison in the following cases.
 
 - A string broken across lines, or a block that starts inside a string.
 - A block inside, or touching, fenced code in prose.
 - A paragraph break added or removed at the edge of a change block, where the paragraph it joins is unchanged.
+- A block that adds or removes the newline at the end of the file.
 - A block with too many edits to match.
 - A file larger than 4 MiB on either side.
+- A view with only Git's hunks, such as a directory diff.
 
-The cog says why when the option is unavailable:
-
-- **Layout comparison needs full text**: a view with only Git's hunks, such as a directory's diff.
-- **Layout comparison is syntax-based**: under Difftastic; see [Difftastic](difftastic.md).
+[Difftastic](difftastic.md) uses its own syntax-based comparison.
 
 ### Staging a rewrapped block
 
-A stage, unstage or discard that touches a block the mode compared takes the whole block, so a rewrap is never written halfway. This holds for the S and U keys, discard, the right-click menu, row and text selections, and the gutter button, whose tooltip reads **Stage block**. To stage single lines of such a block, turn the mode off.
+Staging, unstaging or discarding part of a rewrapped block includes the whole block, so a statement is never written halfway. This applies to the **S** and **U** keys, the right-click menu, row and text selections, and the button beside the line number. Hover over the button to see **Stage block** or **Unstage block**. Ordinary line edits still support individual line actions.

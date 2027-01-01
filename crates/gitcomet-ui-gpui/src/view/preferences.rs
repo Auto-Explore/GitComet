@@ -117,7 +117,6 @@ pub(super) struct DiffPreferences {
     pub(super) stream: bool,
     pub(super) whitespace_mode: DiffWhitespaceMode,
     pub(super) case_mode: DiffCaseMode,
-    pub(super) layout_mode: DiffLayoutMode,
     pub(super) engine: DiffEngine,
     pub(super) view_mode: DiffViewMode,
     pub(super) annotate_enabled: bool,
@@ -138,7 +137,6 @@ impl Default for DiffPreferences {
             stream: false,
             whitespace_mode: DiffWhitespaceMode::default(),
             case_mode: DiffCaseMode::default(),
-            layout_mode: DiffLayoutMode::default(),
             engine: DiffEngine::default(),
             view_mode: DiffViewMode::Split,
             annotate_enabled: false,
@@ -159,7 +157,6 @@ impl DiffPreferences {
             stream: session.diff_stream.unwrap_or(false),
             whitespace_mode: keyed(&session.diff_whitespace_mode, DiffWhitespaceMode::from_key),
             case_mode: keyed(&session.diff_case_mode, DiffCaseMode::from_key),
-            layout_mode: keyed(&session.diff_layout_mode, DiffLayoutMode::from_key),
             engine: keyed(&session.diff_engine, DiffEngine::from_key),
             view_mode: session
                 .diff_view_mode
@@ -183,7 +180,6 @@ impl DiffPreferences {
         DiffComparison {
             whitespace: self.whitespace_mode,
             case: self.case_mode,
-            layout: self.layout_mode,
         }
     }
 }

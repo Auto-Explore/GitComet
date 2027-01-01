@@ -81,7 +81,24 @@ const DIFF_ROW_HORIZONTAL_PADDING_PX: f32 = 8.0;
 
 const DIFF_ROW_TEXT_TRAILING_PADDING_PX: f32 = 16.0;
 
+/// Row background between the line-number cells and the code.
+const DIFF_GUTTER_TEXT_GAP_PX: f32 = 16.0;
+
 const DIFF_CHANGE_BAR_WIDTH_PX: f32 = 3.0;
+
+/// A changed word's fill is inset from the row's top and bottom by this
+/// share of the row height, so the row tint shows above and below it.
+const DIFF_WORD_FILL_INSET_RATIO: f32 = 2.0 / 24.0;
+
+/// Space a changed word's fill leaves on each side of the word.
+const DIFF_WORD_FILL_PADDING_PX: f32 = 2.0;
+
+const DIFF_WORD_FILL_RADIUS_PX: f32 = 3.0;
+
+/// Thickness of a filler cell's hatch lines, and the distance between
+/// them, both measured across the lines.
+const DIFF_FILLER_HATCH_LINE_PX: f32 = 1.0;
+const DIFF_FILLER_HATCH_PERIOD_PX: f32 = 6.0;
 
 /// Outline around the change block F2/F3 landed on.
 const FOCUSED_CHANGE_BLOCK_OUTLINE_WIDTH_PX: f32 = 1.0;
@@ -255,10 +272,6 @@ pub(super) struct StreamedDiffTextPaintSpec {
     /// Only the read-only file view sets this; the diff and conflict views mark
     /// their current match by selecting the row instead.
     pub(super) query_emphasis: DiffSearchMatchEmphasis,
-    pub(super) word_ranges: Arc<[Range<usize>]>,
-    /// Words a line break moved (#883), washed in the modified colours.
-    pub(super) moved_ranges: Arc<[Range<usize>]>,
-    pub(super) word_kind: Option<crate::theme::DiffColorKind>,
     pub(super) syntax: StreamedDiffTextSyntaxSource,
 }
 
@@ -334,7 +347,10 @@ fn diff_row_canvas_id(name: &'static str, visible_ix: usize, revision: u64) -> g
 pub(super) struct DiffRowColors {
     pub(super) bg: gpui::Rgba,
     pub(super) fg: gpui::Rgba,
+    /// The line numbers.
     pub(super) gutter: gpui::Rgba,
+    /// The line-number cells, where the row tints them.
+    pub(super) gutter_bg: Option<gpui::Rgba>,
     pub(super) bar: Option<gpui::Rgba>,
 }
 
@@ -343,10 +359,103 @@ impl DiffRowColors {
         hash_rgba(hasher, self.bg);
         hash_rgba(hasher, self.fg);
         hash_rgba(hasher, self.gutter);
-        if let Some(color) = self.bar {
-            hash_rgba(hasher, color);
+        for color in [self.gutter_bg, self.bar] {
+            color.is_some().hash(hasher);
+            if let Some(color) = color {
+                hash_rgba(hasher, color);
+            }
         }
     }
+}
+
+/// What one side of a row shows.
+#[derive(Clone, Copy)]
+pub(super) enum DiffRowSurface {
+    Line(DiffRowColors),
+    /// The side of a split row that has no line.
+    Filler,
+}
+
+impl DiffRowSurface {
+    fn hash_into(self, hasher: &mut FxHasher) {
+        match self {
+            Self::Line(colors) => colors.hash_into(hasher),
+            Self::Filler => true.hash(hasher),
+        }
+    }
+
+    /// The opaque fill under the row's content.
+    fn background(self, theme: AppTheme) -> gpui::Rgba {
+        match self {
+            Self::Line(colors) => colors.bg,
+            Self::Filler => diff_filler_background(theme),
+        }
+    }
+
+    fn foreground(self, theme: AppTheme) -> gpui::Rgba {
+        match self {
+            Self::Line(colors) => colors.fg,
+            Self::Filler => theme.colors.editor.foreground,
+        }
+    }
+
+    /// The outline of the focused row. A tinted row's focused fill is too
+    /// close to its tint to find alone, so its outline takes the colour of
+    /// its line numbers; any other row keeps a quiet edge in its own fill.
+    pub(super) fn focus_outline(self, theme: AppTheme) -> gpui::Rgba {
+        match self {
+            Self::Line(colors) if colors.gutter_bg.is_some() => colors.gutter,
+            Self::Line(_) | Self::Filler => with_alpha(
+                self.background(theme),
+                if theme.is_dark { 0.72 } else { 0.56 },
+            ),
+        }
+    }
+
+    /// What the stage button is drawn on: the line-number cells wherever
+    /// they are shown.
+    fn stage_background(self, theme: AppTheme, cells: LineNumberCells) -> gpui::Rgba {
+        match self {
+            Self::Line(colors) if cells != LineNumberCells::Hidden => {
+                colors.gutter_bg.unwrap_or(colors.bg)
+            }
+            Self::Line(_) | Self::Filler => self.background(theme),
+        }
+    }
+
+    /// Paints what lies under the row's text and numbers: a line's fill, its
+    /// line-number cells `cells_width` wide and its edge bar, or the filler.
+    fn paint(
+        self,
+        window: &mut Window,
+        bounds: Bounds<Pixels>,
+        cells_width: Pixels,
+        visible_ix: usize,
+        theme: AppTheme,
+        ui_scale_percent: u32,
+    ) {
+        let colors = match self {
+            Self::Line(colors) => colors,
+            Self::Filler => {
+                return paint_row_filler(window, bounds, visible_ix, theme, ui_scale_percent);
+            }
+        };
+        window.paint_quad(PaintQuad::new(row_bg_fill_bounds(bounds)).background(colors.bg));
+        if let Some(color) = colors.gutter_bg {
+            let cells = Bounds::new(bounds.origin, size(cells_width, bounds.size.height));
+            window.paint_quad(PaintQuad::new(row_bg_fill_bounds(cells)).background(color));
+        }
+        if let Some(color) = colors.bar {
+            paint_edge_bar(window, bounds, color, ui_scale_percent);
+        }
+    }
+}
+
+fn diff_filler_background(theme: AppTheme) -> gpui::Rgba {
+    crate::theme::composite_over(
+        theme.colors.editor.background,
+        theme.colors.editor.diff_filler_background,
+    )
 }
 
 fn paint_row_background(
@@ -358,12 +467,80 @@ fn paint_row_background(
 ) {
     window.paint_quad(PaintQuad::new(row_bg_fill_bounds(bounds)).background(background));
     if let Some(color) = bar {
-        let bar = Bounds::new(
-            bounds.origin,
-            size(diff_change_bar_width(scale), bounds.size.height),
-        );
-        window.paint_quad(PaintQuad::new(bar).background(color));
+        paint_edge_bar(window, bounds, color, scale);
     }
+}
+
+/// The bar on a row's left edge.
+fn paint_edge_bar(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    color: gpui::Rgba,
+    ui_scale_percent: u32,
+) {
+    let bar = Bounds::new(
+        bounds.origin,
+        size(diff_change_bar_width(ui_scale_percent), bounds.size.height),
+    );
+    window.paint_quad(PaintQuad::new(bar).background(color));
+}
+
+/// The hatch of row `visible_ix`: its pitch in device pixels, and how far
+/// above the row a stripe lattice shared by every row of the pane starts.
+/// The pitch is whole device pixels, so rows snapped to the pixel grid keep
+/// their lines joined.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FillerHatch {
+    pitch: f32,
+    line: f32,
+    lead: f32,
+}
+
+impl FillerHatch {
+    fn for_row(visible_ix: usize, row_height: Pixels, ui_scale_percent: u32, scale: f32) -> Self {
+        // Both are measured across the stripes, which run at 45 degrees.
+        let across = std::f32::consts::SQRT_2 * ui_scale_percent as f32 / 100.0 * scale;
+        let pitch = (DIFF_FILLER_HATCH_PERIOD_PX * across).round().max(2.0);
+        let row_top = visible_ix as f64 * f64::from(f32::from(row_height) * scale);
+        Self {
+            pitch,
+            line: DIFF_FILLER_HATCH_LINE_PX * across,
+            lead: (row_top % f64::from(pitch)) as f32,
+        }
+    }
+}
+
+/// A side with no line: the filler fill under diagonal hatch lines that
+/// continue from one row into the next.
+fn paint_row_filler(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    visible_ix: usize,
+    theme: AppTheme,
+    ui_scale_percent: u32,
+) {
+    let fill = row_bg_fill_bounds(bounds);
+    window.paint_quad(PaintQuad::new(fill).background(diff_filler_background(theme)));
+    let scale = window.scale_factor();
+    let hatch = FillerHatch::for_row(visible_ix, bounds.size.height, ui_scale_percent, scale);
+    let lead = px(hatch.lead / scale);
+    let lattice = Bounds::new(
+        point(bounds.left(), bounds.top() - lead),
+        size(fill.size.width, fill.size.height + lead),
+    );
+    // The renderer measures the stripes in device pixels from the quad's origin.
+    let stripes = gpui::pattern_slash(
+        theme.colors.editor.diff_filler_hatch,
+        hatch.line,
+        hatch.pitch - hatch.line,
+    );
+    let mask = gpui::ContentMask {
+        bounds: fill,
+        ..Default::default()
+    };
+    window.with_content_mask(Some(mask), |window| {
+        window.paint_quad(PaintQuad::new(lattice).background(stripes));
+    });
 }
 
 #[derive(Clone, Copy, Debug, Hash)]
@@ -385,24 +562,169 @@ impl DiffLineNumbers {
 
 fn diff_row_canvas_revision_key(
     numbers: DiffLineNumbers,
-    colors: DiffRowColors,
+    surface: DiffRowSurface,
+    word_fills: &[DiffWordFill],
     text_hash: u64,
     highlights_hash: u64,
 ) -> u64 {
     let mut hasher = FxHasher::default();
     numbers.hash(&mut hasher);
-    colors.hash_into(&mut hasher);
+    surface.hash_into(&mut hasher);
+    for fill in word_fills {
+        fill.range.hash(&mut hasher);
+        hash_rgba(&mut hasher, fill.color);
+    }
     text_hash.hash(&mut hasher);
     highlights_hash.hash(&mut hasher);
     hasher.finish()
 }
 
-fn semantic_diff_row_bg(theme: AppTheme, bg: gpui::Rgba) -> Option<gpui::Rgba> {
-    (bg != theme.colors.surface.canvas).then_some(bg)
+/// A changed or moved word's fill under a row's text. `range` counts the
+/// line as displayed, with tabs expanded.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::view) struct DiffWordFill {
+    pub(in crate::view) range: Range<usize>,
+    pub(in crate::view) color: gpui::Rgba,
 }
 
-fn focused_row_outline_color(theme: AppTheme, bg: gpui::Rgba) -> gpui::Rgba {
-    with_alpha(bg, if theme.is_dark { 0.72 } else { 0.56 })
+/// The least row tint left between two fills on a line, so unchanged text
+/// between two changed words never reads as changed.
+const DIFF_WORD_FILL_MIN_GAP_PX: f32 = 1.0;
+
+/// Where a changed word's fill goes for a word spanning `x` of a row's
+/// text: wider than the word by `pads` on its left and right, and inset so
+/// the row tint shows above and below it. The text itself does not move.
+fn word_fill_bounds(
+    text_bounds: Bounds<Pixels>,
+    x: Range<Pixels>,
+    (left, right): (Pixels, Pixels),
+) -> Option<Bounds<Pixels>> {
+    if x.end <= x.start {
+        return None;
+    }
+    let inset = text_bounds.size.height * DIFF_WORD_FILL_INSET_RATIO;
+    Some(Bounds::from_corners(
+        point(
+            text_bounds.left() + x.start - left,
+            text_bounds.top() + inset,
+        ),
+        point(
+            text_bounds.left() + x.end + right,
+            text_bounds.bottom() - inset,
+        ),
+    ))
+}
+
+/// The space each of a line's fills takes on its left and right: the full
+/// padding, or less where the next fill is too close for both to have it.
+fn word_fill_pads(words: &[Range<Pixels>], ui_scale_percent: u32) -> Vec<(Pixels, Pixels)> {
+    let pad = diff_word_fill_padding(ui_scale_percent);
+    let gap = diff_scaled_px(DIFF_WORD_FILL_MIN_GAP_PX, ui_scale_percent);
+    let facing = |space: Pixels| ((space - gap) / 2.0).clamp(px(0.0), pad);
+    (0..words.len())
+        .map(|ix| {
+            let before = ix
+                .checked_sub(1)
+                .map(|prev| words[ix].start - words[prev].end);
+            let after = words.get(ix + 1).map(|next| next.start - words[ix].end);
+            (before.map_or(pad, facing), after.map_or(pad, facing))
+        })
+        .collect()
+}
+
+/// Paints a visual line's fills, given in order with where each word lies.
+fn paint_word_fills(
+    window: &mut Window,
+    text_bounds: Bounds<Pixels>,
+    words: &[Range<Pixels>],
+    fills: &[DiffWordFill],
+    ui_scale_percent: u32,
+) {
+    let radius = diff_scaled_px(DIFF_WORD_FILL_RADIUS_PX, ui_scale_percent);
+    let pads = word_fill_pads(words, ui_scale_percent);
+    for ((word, pads), fill) in words.iter().zip(pads).zip(fills) {
+        if let Some(bounds) = word_fill_bounds(text_bounds, word.clone(), pads) {
+            window.paint_quad(
+                PaintQuad::new(bounds)
+                    .corner_radii(radius)
+                    .background(fill.color),
+            );
+        }
+    }
+}
+
+fn diff_word_fill_padding(ui_scale_percent: u32) -> Pixels {
+    diff_scaled_px(DIFF_WORD_FILL_PADDING_PX, ui_scale_percent)
+}
+
+/// The layer a row's text is painted in: its text bounds, widened by the
+/// space a fill takes beside a word at either end of them.
+fn text_layer_bounds(text_bounds: Bounds<Pixels>, ui_scale_percent: u32) -> Bounds<Pixels> {
+    let pad = diff_word_fill_padding(ui_scale_percent);
+    Bounds::from_corners(
+        point(text_bounds.left() - pad, text_bounds.top()),
+        point(text_bounds.right() + pad, text_bounds.bottom()),
+    )
+}
+
+/// The parts of a line's fills on the visual line showing `visual` of it,
+/// counted from that visual line's start: a wrapped word gets one fill per
+/// visual line.
+fn word_fills_in_visual_line(
+    fills: &[DiffWordFill],
+    visual: &Range<usize>,
+) -> smallvec::SmallVec<DiffWordFill, 4> {
+    fills
+        .iter()
+        .filter_map(|fill| {
+            let start = fill.range.start.max(visual.start);
+            let end = fill.range.end.min(visual.end);
+            (start < end).then(|| DiffWordFill {
+                range: start - visual.start..end - visual.start,
+                color: fill.color,
+            })
+        })
+        .collect()
+}
+
+/// One fill per run of touching `ranges`, which are ascending raw byte
+/// ranges of `text`.
+pub(super) fn diff_word_fills(
+    tab_width: usize,
+    text: &gitcomet_core::file_diff::FileDiffLineText,
+    ranges: &[Range<usize>],
+    color: gpui::Rgba,
+    fills: &mut Vec<DiffWordFill>,
+) {
+    if ranges.is_empty() {
+        return;
+    }
+    // A streamed line has no tabs, and is not loaded to find that out.
+    let tabbed = (!is_streamable_diff_text(text))
+        .then(|| text.as_ref())
+        .filter(|line| line.contains('\t'));
+    let mut display =
+        tabbed.map(|line| crate::view::tab_width::DisplayOffsets::new(tab_width, line));
+    let first = fills.len();
+    for range in ranges {
+        let range = match &mut display {
+            Some(display) => display.at(range.start)..display.at(range.end),
+            None => range.clone(),
+        };
+        if range.is_empty() {
+            continue;
+        }
+        match fills[first..].last_mut() {
+            Some(last) if last.range.end >= range.start => {
+                last.range.end = last.range.end.max(range.end);
+            }
+            _ => fills.push(DiffWordFill { range, color }),
+        }
+    }
+}
+
+fn semantic_diff_row_bg(theme: AppTheme, bg: gpui::Rgba) -> Option<gpui::Rgba> {
+    (bg != theme.colors.surface.canvas).then_some(bg)
 }
 
 /// Marks a row of the change block F2/F3 landed on: the accent bar the
@@ -534,6 +856,8 @@ pub(in crate::view) struct DiffPaintRecord {
     pub(in crate::view) text: SharedString,
     pub(in crate::view) highlights: Vec<(Range<usize>, Option<gpui::Hsla>, Option<gpui::Hsla>)>,
     pub(in crate::view) row_bg: Option<gpui::Rgba>,
+    /// Local offset ranges and colours of the changed-word fills.
+    pub(in crate::view) word_fills: Vec<(Range<usize>, gpui::Rgba)>,
     /// Local offset ranges the matching-pair quad was painted for. Recorded as
     /// ranges rather than x coordinates: `#[gpui::test]` shapes on a
     /// `NoopTextSystem`, so a painted x proves nothing about which character
@@ -555,6 +879,7 @@ fn record_diff_paint_for_tests(
     text: &SharedString,
     highlights: &[(Range<usize>, HighlightStyle)],
     row_bg: Option<gpui::Rgba>,
+    word_fills: &[DiffWordFill],
     pair_quads: &[Range<usize>],
     occurrence_quads: &[Range<usize>],
 ) {
@@ -568,10 +893,65 @@ fn record_diff_paint_for_tests(
                 .map(|(range, style)| (range.clone(), style.color, style.background_color))
                 .collect(),
             row_bg,
+            word_fills: word_fills
+                .iter()
+                .map(|fill| (fill.range.clone(), fill.color))
+                .collect(),
             pair_quads: pair_quads.to_vec(),
             occurrence_quads: occurrence_quads.to_vec(),
         });
     });
+}
+
+/// The fill, line-number cells and edge bar one side of a row painted; all
+/// `None` for a filler.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::view) struct DiffRowSurfacePaint {
+    pub(in crate::view) visible_ix: usize,
+    pub(in crate::view) region: DiffTextRegion,
+    pub(in crate::view) filler: bool,
+    pub(in crate::view) bg: Option<gpui::Rgba>,
+    pub(in crate::view) gutter_bg: Option<gpui::Rgba>,
+    pub(in crate::view) bar: Option<gpui::Rgba>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static DIFF_ROW_SURFACE_LOG: RefCell<Vec<DiffRowSurfacePaint>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn record_diff_row_surface_for_tests(
+    visible_ix: usize,
+    region: DiffTextRegion,
+    surface: DiffRowSurface,
+) {
+    let colors = match surface {
+        DiffRowSurface::Line(colors) => Some(colors),
+        DiffRowSurface::Filler => None,
+    };
+    DIFF_ROW_SURFACE_LOG.with(|log| {
+        log.borrow_mut().push(DiffRowSurfacePaint {
+            visible_ix,
+            region,
+            filler: colors.is_none(),
+            bg: colors.map(|colors| colors.bg),
+            gutter_bg: colors.and_then(|colors| colors.gutter_bg),
+            bar: colors.and_then(|colors| colors.bar),
+        })
+    });
+}
+
+#[cfg(test)]
+pub(in crate::view) fn clear_diff_row_surface_log_for_tests() {
+    DIFF_ROW_SURFACE_LOG.with(|log| log.borrow_mut().clear());
+}
+
+#[cfg(test)]
+pub(in crate::view) fn diff_row_surface_log_for_tests() -> Vec<DiffRowSurfacePaint> {
+    DIFF_ROW_SURFACE_LOG.with(|log| log.borrow().clone())
 }
 
 #[cfg(test)]
@@ -671,7 +1051,8 @@ pub(super) struct DiffLineCanvas {
     pub(super) visible_ix: usize,
     pub(super) selected: bool,
     pub(super) numbers: DiffLineNumbers,
-    pub(super) colors: DiffRowColors,
+    pub(super) surface: DiffRowSurface,
+    pub(super) word_fills: Arc<[DiffWordFill]>,
     pub(super) streamed_spec: Option<StreamedDiffTextPaintSpec>,
     pub(super) reveal_whitespace_chars: bool,
     pub(super) wrap: Option<DiffTextWrapSlice>,
@@ -711,7 +1092,8 @@ impl DiffLineCanvas {
         );
         let revision = diff_row_canvas_revision_key(
             numbers,
-            self.colors,
+            self.surface,
+            &self.word_fills,
             payload.text_hash,
             payload.highlights_hash,
         );
@@ -734,7 +1116,7 @@ impl DiffLineCanvas {
                 self.streamed_spec.as_ref(),
                 self.reveal_whitespace_chars,
                 self.wrap,
-                self.colors.fg,
+                self.surface.foreground(theme),
                 numbers.cells,
                 ui_scale_percent,
                 theme,
@@ -751,10 +1133,12 @@ impl DiffLineCanvas {
                         .with_appearance(theme.metrics),
                 );
                 let content_bounds = inset_left(bounds, annotation_width);
-                let text_bounds = single_column_text_bounds(
+                let text_bounds = row_text_bounds(
                     content_bounds,
-                    numbers.cells.width(gutter_total),
+                    numbers.cells,
+                    gutter_total,
                     pad,
+                    ui_scale_percent,
                 );
                 if let Some(text_end) = &text_end {
                     text_end.place(visible_ix, text_bounds, window, cx);
@@ -814,25 +1198,27 @@ impl DiffLineCanvas {
             visible_ix,
             selected,
             numbers,
-            colors,
+            surface,
+            word_fills,
             streamed_spec,
             reveal_whitespace_chars,
             wrap,
         } = self;
         let bounds = prepaint.bounds;
-        let gutter_style = diff_text_style(window);
         let line_metrics = line_metrics(window, theme);
         let y = center_text_y(bounds, line_metrics.line_height);
+        let content_bounds = inset_left(bounds, prepaint.annot_w);
 
-        window.set_cursor_style(CursorStyle::IBeam, &prepaint.text_hitbox);
-
-        paint_row_background(
+        surface.paint(
             window,
-            inset_left(bounds, prepaint.annot_w),
-            colors.bg,
-            colors.bar,
+            content_bounds,
+            numbers.cells.width(prepaint.gutter_total),
+            visible_ix,
+            theme,
             ui_scale_percent,
         );
+        #[cfg(test)]
+        record_diff_row_surface_for_tests(visible_ix, region, surface);
 
         if let Some(row) = view
             .read(cx)
@@ -857,24 +1243,17 @@ impl DiffLineCanvas {
             record_focused_change_block_for_tests(visible_ix, region, row, outline);
         }
 
-        for (ix, number) in numbers.labels().into_iter().enumerate() {
-            let Some(number) = number else { continue };
-            let right =
-                prepaint.bounds.left() + prepaint.annot_w + prepaint.gutter_total * (ix + 1) as f32
-                    - prepaint.pad;
-            paint_gutter_text_right_aligned(
-                &line_number_string(Some(number)),
-                right,
-                y,
-                colors.gutter,
-                line_metrics,
-                &gutter_style,
-                window,
-                cx,
-            );
+        let row_bg = surface.background(theme);
+        // A filler has no text to point at and no numbers.
+        if let DiffRowSurface::Line(colors) = surface {
+            window.set_cursor_style(CursorStyle::IBeam, &prepaint.text_hitbox);
+            let left = content_bounds.left();
+            let color = colors.gutter;
+            paint_line_numbers(numbers, left, &prepaint, y, color, line_metrics, window, cx);
         }
 
-        window.paint_layer(prepaint.text_bounds, |window| {
+        let text_layer = text_layer_bounds(prepaint.text_bounds, ui_scale_percent);
+        window.paint_layer(text_layer, |window| {
             paint_selectable_diff_text(
                 tab_width,
                 &view,
@@ -884,13 +1263,14 @@ impl DiffLineCanvas {
                 &payload.text,
                 &payload.highlights,
                 streamed_spec.as_ref(),
-                semantic_diff_row_bg(theme, colors.bg),
+                semantic_diff_row_bg(theme, row_bg),
+                &word_fills,
                 payload.highlights_hash,
                 payload.text_hash,
                 payload.offset_map.as_ref(),
                 reveal_whitespace_chars,
                 y,
-                colors.fg,
+                surface.foreground(theme),
                 line_metrics,
                 ui_scale_percent,
                 numbers.cells,
@@ -905,7 +1285,7 @@ impl DiffLineCanvas {
             prepaint.stage_gutter.as_ref(),
             visible_ix,
             theme,
-            colors.bg,
+            surface.stage_background(theme, numbers.cells),
             ui_scale_percent,
             &prepaint.row_hitbox,
             &view,
@@ -933,9 +1313,9 @@ impl DiffLineCanvas {
 
         if selected {
             window.paint_quad(
-                gpui::PaintQuad::new(inset_left(bounds, prepaint.annot_w))
+                gpui::PaintQuad::new(content_bounds)
                     .border_widths(1f32)
-                    .border_color(focused_row_outline_color(theme, colors.bg)),
+                    .border_color(surface.focus_outline(theme)),
             );
         }
         if let Some(column) = prepaint.blame {
@@ -1032,11 +1412,16 @@ pub(super) fn worktree_preview_row_canvas(
                     content.size.height,
                 ),
             );
-            let text_bounds = single_column_text_bounds(inner, gutter_total, pad);
+            let text_bounds = row_text_bounds(
+                inner,
+                LineNumberCells::One,
+                gutter_total,
+                pad,
+                ui_scale_percent,
+            );
             let text_hitbox = window.insert_hitbox(text_bounds, HitboxBehavior::Normal);
             WorktreePreviewRowPrepaintState {
-                inner,
-                pad,
+                number_right: inner.left() + gutter_total - pad,
                 text_bounds,
                 text_hitbox,
                 annot_w: annotation_width,
@@ -1066,13 +1451,7 @@ pub(super) fn worktree_preview_row_canvas(
 
             paint_gutter_text_right_aligned(
                 &line_no,
-                prepaint.inner.left()
-                    + gutter_cell_total_width(
-                        prepaint.pad,
-                        ui_scale::UiScale::from_percent(ui_scale_percent)
-                            .with_appearance(theme.metrics),
-                    )
-                    - prepaint.pad,
+                prepaint.number_right,
                 y,
                 theme.colors.foreground.secondary,
                 line_metrics,
@@ -1092,6 +1471,7 @@ pub(super) fn worktree_preview_row_canvas(
                     &highlights,
                     streamed_spec.as_ref(),
                     None,
+                    &[],
                     highlights_hash,
                     text_hash,
                     offset_map.as_ref(),
@@ -1185,8 +1565,8 @@ struct DiffRowPrepaintState {
 }
 
 struct WorktreePreviewRowPrepaintState {
-    inner: Bounds<Pixels>,
-    pad: Pixels,
+    /// Where the line number ends.
+    number_right: Pixels,
     text_bounds: Bounds<Pixels>,
     text_hitbox: Hitbox,
     annot_w: Pixels,
@@ -1287,12 +1667,17 @@ impl LineNumberCells {
         }
     }
 
-    pub(in crate::view) fn text_start(self, scale: ui_scale::UiScale) -> Pixels {
+    /// The row background between the cells and the text: a wider gap
+    /// after cells, which a changed row tints, than the row's own padding.
+    pub(in crate::view) fn text_gap(self, ui_scale_percent: u32) -> Pixels {
         match self {
-            Self::Hidden => diff_row_horizontal_padding(scale.percent()),
-            Self::One => diff_single_column_text_start(scale),
-            Self::Both => diff_inline_text_start(scale),
+            Self::Hidden => diff_row_horizontal_padding(ui_scale_percent),
+            Self::One | Self::Both => diff_scaled_px(DIFF_GUTTER_TEXT_GAP_PX, ui_scale_percent),
         }
+    }
+
+    pub(in crate::view) fn text_start(self, scale: ui_scale::UiScale) -> Pixels {
+        self.width(diff_gutter_total_width(scale)) + self.text_gap(scale.percent())
     }
 }
 
@@ -1302,24 +1687,9 @@ pub(super) fn diff_gutter_total_width(scale: impl Into<ui_scale::UiScale>) -> Pi
     gutter_cell_total_width(diff_row_horizontal_padding(ui_scale_percent), scale)
 }
 
-/// Width of the bar marking a wholly added or removed file, which the row's
-/// content is inset past.
+/// Width of a row's edge bar. A file preview insets its content past it.
 pub(in crate::view) fn diff_change_bar_width(ui_scale_percent: u32) -> Pixels {
     diff_scaled_px(DIFF_CHANGE_BAR_WIDTH_PX, ui_scale_percent)
-}
-
-pub(in crate::view) fn diff_single_column_text_start(
-    scale: impl Into<ui_scale::UiScale>,
-) -> Pixels {
-    let scale = scale.into();
-    let ui_scale_percent = scale.percent();
-    diff_gutter_total_width(scale) + diff_row_horizontal_padding(ui_scale_percent)
-}
-
-pub(in crate::view) fn diff_inline_text_start(scale: impl Into<ui_scale::UiScale>) -> Pixels {
-    let scale = scale.into();
-    let ui_scale_percent = scale.percent();
-    diff_gutter_total_width(scale) * 2.0 + diff_row_horizontal_padding(ui_scale_percent)
 }
 
 fn gutter_cell_total_width(pad: Pixels, scale: impl Into<ui_scale::UiScale>) -> Pixels {
@@ -1340,14 +1710,50 @@ fn inset_left(bounds: Bounds<Pixels>, dx: Pixels) -> Bounds<Pixels> {
     )
 }
 
-fn single_column_text_bounds(
+/// A row's text set off from its line-number `cells`, each `gutter_total`
+/// wide, and from the row's right edge.
+fn row_text_bounds(
     bounds: Bounds<Pixels>,
+    cells: LineNumberCells,
     gutter_total: Pixels,
     pad: Pixels,
+    ui_scale_percent: u32,
 ) -> Bounds<Pixels> {
-    let left = bounds.left() + gutter_total + pad;
-    let width = (bounds.size.width - gutter_total - pad * 2.0).max(px(0.0));
-    Bounds::new(point(left, bounds.top()), size(width, bounds.size.height))
+    let inset = cells.width(gutter_total) + cells.text_gap(ui_scale_percent);
+    let width = (bounds.size.width - inset - pad).max(px(0.0));
+    Bounds::new(
+        point(bounds.left() + inset, bounds.top()),
+        size(width, bounds.size.height),
+    )
+}
+
+/// A row's line numbers, each right-aligned in its cell; the cells start
+/// at `left`.
+#[allow(clippy::too_many_arguments)]
+fn paint_line_numbers(
+    numbers: DiffLineNumbers,
+    left: Pixels,
+    row: &DiffRowPrepaintState,
+    y: Pixels,
+    color: gpui::Rgba,
+    metrics: LineMetrics,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let style = diff_text_style(window);
+    for (ix, number) in numbers.labels().into_iter().enumerate() {
+        let Some(number) = number else { continue };
+        paint_gutter_text_right_aligned(
+            &line_number_string(Some(number)),
+            left + row.gutter_total * (ix + 1) as f32 - row.pad,
+            y,
+            color,
+            metrics,
+            &style,
+            window,
+            cx,
+        );
+    }
 }
 
 /// Paints `text` with its right edge at `right`; used for line numbers so the
@@ -1399,6 +1805,7 @@ fn paint_selectable_diff_text(
     highlights: &Arc<[(Range<usize>, HighlightStyle)]>,
     streamed_spec: Option<&StreamedDiffTextPaintSpec>,
     row_bg: Option<gpui::Rgba>,
+    word_fills: &[DiffWordFill],
     highlights_hash: u64,
     text_hash: u64,
     offset_map: Option<&DiffTextOffsetMap>,
@@ -1534,6 +1941,7 @@ fn paint_selectable_diff_text(
     let occurrence_ranges = view
         .read(cx)
         .diff_text_local_occurrence_ranges_in(region, resolved_row);
+    let word_fills = word_fills_in_visual_line(word_fills, &visual_text_range);
 
     #[cfg(test)]
     record_diff_paint_for_tests(
@@ -1542,6 +1950,7 @@ fn paint_selectable_diff_text(
         paint_text,
         paint_highlights,
         row_bg,
+        &word_fills,
         &pair_ranges,
         &occurrence_ranges,
     );
@@ -1594,6 +2003,11 @@ fn paint_selectable_diff_text(
             );
         }
     };
+
+    // Changed words lie under everything but the row tint.
+    let words = word_fills.iter().map(|fill| x_range_for_local(&fill.range));
+    let words: Vec<_> = words.map(|(x0, x1)| x0..x1).collect();
+    paint_word_fills(window, bounds, &words, &word_fills, ui_scale_percent);
 
     // Styled run backgrounds (including rendered Markdown's inline-code wash)
     // go below interactive overlays. Painting them after selection would mask
@@ -1680,18 +2094,6 @@ fn paint_selectable_diff_text(
         return;
     }
 
-    if paint_highlights.is_empty() {
-        let _ = layout.paint(
-            point(paint_x, y),
-            metrics.line_height,
-            gpui::TextAlign::Left,
-            None,
-            window,
-            cx,
-        );
-        return;
-    }
-
     let _ = layout.paint(
         point(paint_x, y),
         metrics.line_height,
@@ -1741,7 +2143,7 @@ fn diff_row_text_extra(
         pad,
         ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
     );
-    numbers.width(gutter_total) + pad * 2.0
+    numbers.width(gutter_total) + numbers.text_gap(ui_scale_percent) + pad
 }
 
 /// The monospace cells a streamed slice of a line `len` long takes, with the

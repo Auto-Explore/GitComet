@@ -33,9 +33,8 @@ impl DiffRenderer {
     }
 
     /// Every side the row shows text on. A removal or an addition can still
-    /// show its other side, unmarked: under Ignore layout changes a side that
-    /// only moved by layout (#883), under Difftastic a side with no changed
-    /// tokens.
+    /// show its other side unmarked when only the layout changed (#883)
+    /// or Difftastic found no changed tokens on that side.
     fn file_diff_lens(&mut self, row_ix: usize) -> Option<DiffLensLines> {
         let row = self.file_diff_split_render_data(row_ix)?;
         let kind = self.file_diff_split_visual_kind(row_ix);

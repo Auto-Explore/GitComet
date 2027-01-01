@@ -1208,63 +1208,6 @@ fn diff_case_mode_setting_reaches_the_main_window(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
-fn diff_layout_mode_setting_reaches_the_main_window(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
-
-    cx.update(|window, app| {
-        let _ = window.draw(app);
-        open_settings_window(app);
-    });
-    cx.run_until_parked();
-
-    let settings_window = cx.update(|_window, app| {
-        app.windows()
-            .into_iter()
-            .find_map(|window| window.downcast::<SettingsWindowView>())
-            .expect("settings window should be open")
-    });
-    let modes = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_window, app| {
-            let view = main_view.read(app);
-            (
-                settings_window
-                    .read_with(app, |settings, _cx| settings.diff_layout_mode)
-                    .expect("settings window should be readable"),
-                crate::view::test_support::diff_layout_mode(view, app),
-                view.diff_pane().read(app).diff_comparison.layout,
-            )
-        })
-    };
-    assert_eq!(
-        modes(cx),
-        (
-            DiffLayoutMode::Exact,
-            DiffLayoutMode::Exact,
-            DiffLayoutMode::Exact
-        ),
-        "layout counts by default"
-    );
-
-    cx.update(|_window, app| {
-        let _ = settings_window.update(app, |settings, _window, cx| {
-            settings.set_diff_layout_mode(DiffLayoutMode::Ignore, cx);
-        });
-    });
-    cx.run_until_parked();
-
-    assert_eq!(
-        modes(cx),
-        (
-            DiffLayoutMode::Ignore,
-            DiffLayoutMode::Ignore,
-            DiffLayoutMode::Ignore
-        )
-    );
-}
-
-#[gpui::test]
 fn diff_lens_setting_reaches_the_main_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (main_view, cx) =
@@ -2055,13 +1998,9 @@ fn graph_gradient_toggle_updates_every_main_window(cx: &mut gpui::TestAppContext
     second_cx.update(|_, app| {
         for (view, opacity) in [(&first, 0.35), (&second, 0.0)] {
             view.update(app, |view, cx| {
-                view.set_theme(
-                    AppTheme {
-                        graph_fade_opacity: opacity,
-                        ..view.theme
-                    },
-                    cx,
-                );
+                let mut theme = view.theme;
+                theme.graph_fade_opacity = opacity;
+                view.set_theme(theme, cx);
             });
         }
     });
@@ -2118,26 +2057,8 @@ fn italic_comments_toggle_restyles_every_main_window(cx: &mut gpui::TestAppConte
             "query: {query}"
         );
     }
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (first, first_cx) = GitCometView::open_test_window(cx, store, events);
-    first_cx.update(|_, app| open_settings_window(app));
-    first_cx.run_until_parked();
-    let settings_window = first_cx.update(|_, app| {
-        app.windows()
-            .into_iter()
-            .find_map(|window| window.downcast::<SettingsWindowView>())
-            .unwrap()
-    });
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (second, second_cx) = GitCometView::open_test_window(cx, store, events);
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), second_cx);
-    settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
-    settings_window
-        .update(&mut settings_cx, |settings, _, cx| {
-            settings.select_category(SettingsCategory::Diff, cx);
-        })
-        .unwrap();
-    settings_cx.run_until_parked();
+    let (first, second, settings_window, mut settings_cx) =
+        diff_settings_beside_two_main_windows(cx);
     for enabled in [true, false] {
         settings_cx.update(|window, app| {
             let _ = window.draw(app);
@@ -2163,6 +2084,88 @@ fn italic_comments_toggle_restyles_every_main_window(cx: &mut gpui::TestAppConte
             }
         });
     }
+}
+
+#[gpui::test]
+fn diff_colors_choice_recolors_every_open_window(cx: &mut gpui::TestAppContext) {
+    for query in ["Diff colors", "Orange and blue", "palette", "color blind"] {
+        assert!(
+            SettingsCategory::Diff.matches_query(query),
+            "query: {query}"
+        );
+    }
+    let (first, second, settings_window, mut settings_cx) =
+        diff_settings_beside_two_main_windows(cx);
+    for (palette, choice) in [
+        (
+            DiffPalette::OrangeBlue,
+            "settings_window_diff_palette_orange_blue",
+        ),
+        (
+            DiffPalette::RedGreen,
+            "settings_window_diff_palette_red_green",
+        ),
+    ] {
+        for selector in ["settings_window_diff_palette", choice] {
+            settings_cx.update(|window, app| {
+                let _ = window.draw(app);
+            });
+            let row = settings_cx.debug_bounds(selector).expect(selector);
+            settings_cx.simulate_click(row.center(), Modifiers::default());
+            settings_cx.run_until_parked();
+        }
+        settings_cx.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        settings_window
+            .update(&mut settings_cx, |settings, window, cx| {
+                assert_eq!(settings.appearance_metrics.diff_palette, palette);
+                assert_eq!(settings.expanded_section, None);
+                assert_eq!(last_queued(cx).diff_palette.as_deref(), Some(palette.key()));
+                let drawn = AppTheme::for_window(cx, window.window_handle().window_id()).unwrap();
+                assert_eq!(drawn, settings.theme);
+                assert_eq!(drawn, drawn.with_appearance(settings.appearance_metrics));
+            })
+            .unwrap();
+        settings_cx.update(|_, app| {
+            for view in [&first, &second] {
+                crate::view::test_support::assert_diff_palette(view.read(app), app, palette);
+            }
+        });
+    }
+}
+
+/// Two main windows and a settings window showing the Diff card, with the
+/// settings window's context.
+fn diff_settings_beside_two_main_windows(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    Entity<GitCometView>,
+    Entity<GitCometView>,
+    gpui::WindowHandle<SettingsWindowView>,
+    gpui::VisualTestContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (first, first_cx) = GitCometView::open_test_window(cx, store, events);
+    first_cx.update(|_, app| open_settings_window(app));
+    first_cx.run_until_parked();
+    let settings_window = first_cx.update(|_, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .unwrap()
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (second, second_cx) = GitCometView::open_test_window(cx, store, events);
+    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), second_cx);
+    settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
+    settings_window
+        .update(&mut settings_cx, |settings, _, cx| {
+            settings.select_category(SettingsCategory::Diff, cx);
+        })
+        .unwrap();
+    settings_cx.run_until_parked();
+    (first, second, settings_window, settings_cx)
 }
 
 #[gpui::test]

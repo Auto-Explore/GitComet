@@ -22,8 +22,8 @@ pub(in crate::view) fn whole_file_bar_color(
 ) -> gpui::Rgba {
     use gitcomet_core::domain::DiffPreviewTextSide;
     match side {
-        DiffPreviewTextSide::Old => theme.colors.status.danger.foreground,
-        DiffPreviewTextSide::New => theme.colors.status.success.foreground,
+        DiffPreviewTextSide::Old => theme.colors.diff.removed.foreground,
+        DiffPreviewTextSide::New => theme.colors.diff.added.foreground,
     }
 }
 
@@ -102,11 +102,11 @@ impl DiffRowsRenderPass {
         }
     }
 
+    /// A row's streamed text. Its changed words are filled by the row, not
+    /// washed into the text.
     fn streamed_text(
         &self,
         text: &gitcomet_core::file_diff::FileDiffLineText,
-        marks: RowMarks,
-        word_kind: Option<crate::theme::DiffColorKind>,
         syntax: diff_canvas::StreamedDiffTextSyntaxSource,
     ) -> diff_canvas::StreamedDiffTextPaintSpec {
         diff_canvas::StreamedDiffTextPaintSpec {
@@ -115,9 +115,6 @@ impl DiffRowsRenderPass {
             query_options: self.query_options,
             query_matcher: self.query_matcher.clone(),
             query_emphasis: DiffSearchMatchEmphasis::Other,
-            word_ranges: marks.changed,
-            moved_ranges: marks.moved,
-            word_kind,
             syntax,
         }
     }
@@ -199,6 +196,7 @@ impl DiffRenderer {
                 syntax_epoch,
                 query_generation,
                 styled: overlaid,
+                word_fills: None,
             });
         }
 

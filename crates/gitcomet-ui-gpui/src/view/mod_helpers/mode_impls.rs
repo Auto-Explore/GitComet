@@ -1751,39 +1751,6 @@ impl DiffCaseMode {
     }
 }
 
-/// Whether the diff viewer counts text that was only laid out again (lines
-/// split or joined between tokens, blank lines) as a change (#883).
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub(crate) enum DiffLayoutMode {
-    #[default]
-    Exact,
-    Ignore,
-}
-
-impl DiffLayoutMode {
-    pub(crate) const fn key(self) -> &'static str {
-        match self {
-            Self::Exact => "exact",
-            Self::Ignore => "ignore",
-        }
-    }
-
-    pub(crate) fn from_key(raw: &str) -> Option<Self> {
-        match raw {
-            "exact" => Some(Self::Exact),
-            "ignore" => Some(Self::Ignore),
-            _ => None,
-        }
-    }
-
-    pub(crate) const fn toggled(self) -> Self {
-        match self {
-            Self::Exact => Self::Ignore,
-            Self::Ignore => Self::Exact,
-        }
-    }
-}
-
 /// What the diff viewer leaves out when it decides which rows show as
 /// changed. It shapes the displayed comparison only: the row plan, the text
 /// and the patches Git operations use stay exact.
@@ -1791,7 +1758,6 @@ impl DiffLayoutMode {
 pub(crate) struct DiffComparison {
     pub(crate) whitespace: DiffWhitespaceMode,
     pub(crate) case: DiffCaseMode,
-    pub(crate) layout: DiffLayoutMode,
 }
 
 impl From<DiffWhitespaceMode> for DiffComparison {
@@ -1799,7 +1765,6 @@ impl From<DiffWhitespaceMode> for DiffComparison {
         Self {
             whitespace,
             case: DiffCaseMode::Sensitive,
-            layout: DiffLayoutMode::Exact,
         }
     }
 }

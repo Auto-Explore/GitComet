@@ -85,8 +85,8 @@ fn whole_file_changes_mark_the_gutter_and_leave_the_body_neutral(cx: &mut gpui::
                 );
             }
             let color = match side {
-                DiffPreviewTextSide::New => theme.colors.status.success.foreground,
-                DiffPreviewTextSide::Old => theme.colors.status.danger.foreground,
+                DiffPreviewTextSide::New => theme.colors.diff.added.foreground,
+                DiffPreviewTextSide::Old => theme.colors.diff.removed.foreground,
             };
             let scale = window.scale_factor();
             let at = stream.center().y;

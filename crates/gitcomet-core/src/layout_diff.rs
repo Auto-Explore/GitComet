@@ -90,6 +90,9 @@ pub struct LayoutOptions<'a> {
 pub struct ComparedBlock {
     pub old: Vec<Vec<WordSpan>>,
     pub new: Vec<Vec<WordSpan>>,
+    /// Text was split or joined, or blank lines changed. Other edits can
+    /// still be handled line by line.
+    pub rewrapped: bool,
 }
 
 /// A marked byte range of one line.
@@ -188,7 +191,7 @@ impl<'a> LayoutLexer<'a> {
 }
 
 /// Compares one change block, its sides' lines without their line breaks,
-/// starting in `start`. `Ok(None)` is a block this mode can't judge (a string
+/// starting in `start`. `Ok(None)` is a block we can't compare (a string
 /// or fenced code broken across lines, a prose paragraph break added or
 /// removed at the block's edge, too many edits); it keeps the ordinary
 /// comparison.
@@ -218,17 +221,31 @@ pub fn compare_block(
         return Ok(None);
     };
 
-    let moved = moved_atoms(&old_side, &new_side, &pairs, options.rules);
+    let (moved, rewrapped) = compare_breaks(&old_side, &new_side, &pairs, options.rules);
     let changed = changed_atoms(&old_side, &new_side, &pairs, &moved);
     let mut marks = Marks::new(old.len(), new.len());
-    mark_runs(&old_side, &changed.old, SpanKind::Changed, &mut marks.old);
-    mark_runs(&new_side, &changed.new, SpanKind::Changed, &mut marks.new);
-    mark_runs(&old_side, &moved.old, SpanKind::Moved, &mut marks.old);
-    mark_runs(&new_side, &moved.new, SpanKind::Moved, &mut marks.new);
+    let one_sided = one_sided_atoms(&old_side, &new_side, &pairs);
+    let (old_marks, new_marks) = (&mut marks.old, &mut marks.new);
+    mark_runs(
+        &old_side,
+        &changed.old,
+        Some(&one_sided.old),
+        SpanKind::Changed,
+        old_marks,
+    );
+    mark_runs(
+        &new_side,
+        &changed.new,
+        Some(&one_sided.new),
+        SpanKind::Changed,
+        new_marks,
+    );
+    mark_runs(&old_side, &moved.old, None, SpanKind::Moved, old_marks);
+    mark_runs(&new_side, &moved.new, None, SpanKind::Moved, new_marks);
     if !options.ignore_whitespace {
         mark_whitespace(&old_side, &new_side, &pairs, &changed, &moved, &mut marks);
     }
-    Ok(Some(marks.finish()))
+    Ok(Some(marks.finish(rewrapped)))
 }
 
 /// Whether a side starts, and whether it ends, with a blank line.
@@ -417,7 +434,7 @@ impl Marks {
         }
     }
 
-    fn finish(mut self) -> ComparedBlock {
+    fn finish(mut self, rewrapped: bool) -> ComparedBlock {
         for line in self.old.iter_mut().chain(self.new.iter_mut()) {
             line.sort_by_key(|span| span.range.start);
             debug_assert!(
@@ -429,6 +446,7 @@ impl Marks {
         ComparedBlock {
             old: self.old,
             new: self.new,
+            rewrapped,
         }
     }
 }
@@ -479,48 +497,81 @@ fn changed_atoms(
     changed
 }
 
+/// The atoms of text one side alone has, where the other side has no
+/// comment in its place: a comment removed or added whole, not reworded.
+/// Atoms a pair matched are never among them.
+fn one_sided_atoms(old: &Side<'_>, new: &Side<'_>, pairs: &[(usize, usize)]) -> Chosen {
+    let mut one_sided = Chosen::none(old, new);
+    let is_comment = |atom: &Atom| atom.context.is_comment();
+    let ends = (old.atoms.len(), new.atoms.len());
+    let (mut old_from, mut new_from) = (0, 0);
+    for &(old_to, new_to) in pairs.iter().chain(std::iter::once(&ends)) {
+        let (old_gap, new_gap) = (old_from..old_to, new_from..new_to);
+        if !new.atoms[new_gap.clone()].iter().any(is_comment) {
+            one_sided.old[old_gap.clone()].fill(true);
+        }
+        if !old.atoms[old_gap].iter().any(is_comment) {
+            one_sided.new[new_gap].fill(true);
+        }
+        (old_from, new_from) = (old_to + 1, new_to + 1);
+    }
+    one_sided
+}
+
 /// Marks each run of `chosen` atoms on one line as one span, so `very new`
-/// is one mark.
-fn mark_runs(side: &Side<'_>, chosen: &[bool], kind: SpanKind, lines: &mut [Vec<WordSpan>]) {
-    let mut run: Option<Span> = None;
-    for (atom, &chosen) in side.atoms.iter().zip(chosen) {
-        if !chosen {
-            if let Some(span) = run.take() {
-                mark(lines, &span, kind);
-            }
+/// is one mark. A run that is its whole line, of `with_marker` atoms alone,
+/// takes the comment continuation marker before it too: the marker is layout
+/// only while the comment goes on.
+fn mark_runs(
+    side: &Side<'_>,
+    chosen: &[bool],
+    with_marker: Option<&[bool]>,
+    kind: SpanKind,
+    lines: &mut [Vec<WordSpan>],
+) {
+    let atoms = &side.atoms;
+    let mut first = 0;
+    while first < atoms.len() {
+        if !chosen[first] {
+            first += 1;
             continue;
         }
-        match &mut run {
-            Some(span) if span.line == atom.line => span.range.end = atom.range.end,
-            _ => {
-                if let Some(span) = run.replace(Span {
-                    line: atom.line,
-                    range: atom.range.clone(),
-                }) {
-                    mark(lines, &span, kind);
-                }
-            }
+        let line = atoms[first].line;
+        let mut last = first;
+        while atoms.get(last + 1).is_some_and(|next| next.line == line) && chosen[last + 1] {
+            last += 1;
         }
-    }
-    if let Some(span) = run {
+        let starts_line = first.checked_sub(1).is_none_or(|ix| atoms[ix].line != line);
+        let ends_line = atoms.get(last + 1).is_none_or(|next| next.line != line);
+        let whole_line = starts_line && ends_line;
+        let takes_marker = with_marker.is_some_and(|atoms| atoms[first..=last].iter().all(|&a| a));
+        let start = if whole_line && takes_marker {
+            let text = side.lines[line];
+            text.len() - text.trim_start().len()
+        } else {
+            atoms[first].range.start
+        };
+        let span = Span {
+            line,
+            range: start..atoms[last].range.end,
+        };
         mark(lines, &span, kind);
+        first = last + 1;
     }
 }
 
-/// Finds the line breaks on one side only (or, in prose, a blank line on one
-/// side only) that may change meaning, and takes the atoms from each to the
-/// end of its line, with their partners on the other side, as moved. Breaks
-/// are compared in each gap between matched atoms, and before the first and
-/// after the last, so an edit beside a break does not hide it.
-fn moved_atoms(
+/// Finds text moved by a risky break and whether the block was rewrapped.
+/// Check the gaps between matched atoms, including any edits at either end.
+fn compare_breaks(
     old: &Side<'_>,
     new: &Side<'_>,
     pairs: &[(usize, usize)],
     rules: &LayoutRules,
-) -> Chosen {
+) -> (Chosen, bool) {
     let mut moved = Chosen::none(old, new);
+    let mut rewrapped = blank_edges(old.lines) != blank_edges(new.lines);
     let (Some(&first), Some(&last)) = (pairs.first(), pairs.last()) else {
-        return moved;
+        return (moved, rewrapped);
     };
     let mut partner_of_old = vec![None; old.atoms.len()];
     let mut partner_of_new = vec![None; new.atoms.len()];
@@ -535,8 +586,11 @@ fn moved_atoms(
     for ((old_from, new_from), (old_to, new_to)) in gaps {
         let old_breaks = || old.breaks_between(old_from, old_to);
         let new_breaks = || new.breaks_between(new_from, new_to);
+        // A break splits text only if the other side has two tokens to
+        // split. A whole line inserted before or after an edit just shifts it.
         match (old_breaks().next().is_some(), new_breaks().next().is_some()) {
             (true, false) => {
+                rewrapped |= new_from != new_to;
                 for ix in old_breaks() {
                     let partner = partner_of_old[ix + 1].map(|j| new.atoms[j].context);
                     if break_is_risky(old, ix, partner, rules) {
@@ -551,6 +605,7 @@ fn moved_atoms(
                 }
             }
             (false, true) => {
+                rewrapped |= old_from != old_to;
                 for ix in new_breaks() {
                     let partner = partner_of_new[ix + 1].map(|i| old.atoms[i].context);
                     if break_is_risky(new, ix, partner, rules) {
@@ -564,9 +619,13 @@ fn moved_atoms(
                     }
                 }
             }
-            (true, true) if rules.line_breaks == LineBreaks::Prose => {
+            (true, true) => {
                 let old_blank = old_breaks().find(|&ix| old.blank_line_after(ix));
                 let new_blank = new_breaks().find(|&ix| new.blank_line_after(ix));
+                rewrapped |= old_blank.is_some() != new_blank.is_some();
+                if rules.line_breaks != LineBreaks::Prose {
+                    continue;
+                }
                 match (old_blank, new_blank) {
                     (Some(ix), None) => take_rest_of_line(
                         old,
@@ -588,7 +647,7 @@ fn moved_atoms(
             _ => {}
         }
     }
-    moved
+    (moved, rewrapped)
 }
 
 /// Takes atom `from` and the rest of its line on one side, and their

@@ -32,6 +32,7 @@ fn wait_for_store(
 mod appearance;
 mod automatic_fetch;
 mod chrome_and_layout;
+mod diff_colors_capture;
 mod executables;
 mod extensions;
 mod hidden_refs;

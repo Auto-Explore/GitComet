@@ -193,6 +193,42 @@ fn focused_diff_cog_repaints_comments_in_the_regular_and_italic_faces(
 }
 
 #[gpui::test]
+fn focused_diff_and_mergetool_windows_take_a_new_diff_palette_live(cx: &mut gpui::TestAppContext) {
+    use crate::appearance::{Appearance, DiffPalette};
+    let (diff, diff_cx) = focused(cx, true);
+    let diff_window = diff_cx.update(|window, _| window.window_handle());
+    let (merge, cx) = mergetool(cx, Arc::new(AtomicI32::new(0)));
+    let mut diff_cx = gpui::VisualTestContext::from_window(diff_window, cx);
+    let hosted_theme = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let renderer = hosted_pane(&diff, app).read(app).renderer().cloned()?;
+            Some(renderer.read(app).theme)
+        })
+    };
+    pump_until(&mut diff_cx, "focused diff pane", |cx| {
+        hosted_theme(cx).is_some()
+    });
+    for palette in [DiffPalette::OrangeBlue, DiffPalette::RedGreen] {
+        cx.update(|_, app| {
+            let next = Appearance {
+                diff_palette: palette,
+                ..crate::appearance::current(app)
+            };
+            crate::view::preference_sync::publish_appearance(next, app);
+        });
+        cx.run_until_parked();
+        test_support::redraw(&mut diff_cx);
+        let hosted = hosted_theme(&mut diff_cx).unwrap();
+        cx.update(|_, app| {
+            for root in [&diff, &merge] {
+                test_support::assert_diff_palette(root.read(app), app, palette);
+            }
+            assert_eq!(hosted, diff.read(app).theme);
+        });
+    }
+}
+
+#[gpui::test]
 fn focused_patch_fallback_paints_both_sides_in_each_layout(cx: &mut gpui::TestAppContext) {
     let (root, cx) = focused(cx, true);
     let pane = cx.update(|_, app| {

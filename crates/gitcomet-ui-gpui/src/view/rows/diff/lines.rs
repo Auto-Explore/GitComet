@@ -70,6 +70,13 @@ impl ChangeHighlight {
                 Self::Line | Self::Gutter(_) => bg,
             })
         };
+        // A tinted row marks its change on its line numbers.
+        let colors = match self {
+            Self::Line => diff_line_color_set(theme, kind),
+            Self::Tokens | Self::Gutter(_) => None,
+        };
+        // A host's tint covers its row, line-number cells included.
+        let hosted = tint.is_some() && !selected;
         let bar = match (self, column) {
             (Self::Gutter(DiffPreviewTextSide::Old), Some(SplitColumn::Right))
             | (Self::Gutter(DiffPreviewTextSide::New), Some(SplitColumn::Left)) => None,
@@ -80,12 +87,23 @@ impl ChangeHighlight {
             bg,
             fg,
             gutter,
+            gutter_bg: colors.filter(|_| !hosted).map(|colors| {
+                crate::theme::composite_over(
+                    theme.colors.editor.background,
+                    colors.gutter_background,
+                )
+            }),
             bar,
         }
     }
 }
 
-/// Which diff palette a line's word highlights come from.
+/// The colour set an added or removed line is drawn in.
+fn diff_line_color_set(theme: AppTheme, kind: DiffLineKind) -> Option<crate::theme::DiffColorSet> {
+    diff_line_word_kind(kind).map(|kind| theme.colors.diff.set(kind))
+}
+
+/// Which colour set a line's word fills come from.
 pub(super) fn diff_line_word_kind(kind: DiffLineKind) -> Option<crate::theme::DiffColorKind> {
     match kind {
         DiffLineKind::Add => Some(crate::theme::DiffColorKind::Added),
@@ -123,10 +141,35 @@ pub(super) struct DiffRowStyle {
     pub(super) stage_hover: Option<diff_canvas::DiffStageHover>,
 }
 
+/// The fills under a line's changed words, in its own colour set, and under
+/// the words a line break moved, in the modified one.
+pub(super) fn line_word_fills(
+    theme: AppTheme,
+    tab_width: usize,
+    text: &gitcomet_core::file_diff::FileDiffLineText,
+    changed: &[std::ops::Range<usize>],
+    moved: &[std::ops::Range<usize>],
+    kind: Option<crate::theme::DiffColorKind>,
+) -> Vec<diff_canvas::DiffWordFill> {
+    let mut fills = Vec::new();
+    let washes = [
+        (changed, kind),
+        (moved, Some(crate::theme::DiffColorKind::Modified)),
+    ];
+    for (ranges, kind) in washes {
+        if let Some(kind) = kind {
+            let color = theme.colors.diff.set(kind).word_background;
+            diff_canvas::diff_word_fills(tab_width, text, ranges, color, &mut fills);
+        }
+    }
+    fills
+}
+
 pub(super) struct DiffRowDecor<'a> {
     pub(super) tint: Option<gpui::Rgba>,
     pub(super) selected: bool,
     pub(super) highlight: ChangeHighlight,
+    pub(super) word_fills: std::sync::Arc<[diff_canvas::DiffWordFill]>,
     pub(super) styled: Option<&'a CachedDiffStyledText>,
     pub(super) streamed_spec: Option<diff_canvas::StreamedDiffTextPaintSpec>,
     pub(super) wrap: Option<diff_canvas::DiffTextWrapSlice>,
@@ -169,6 +212,7 @@ pub(super) fn line_row(
         tint,
         selected,
         highlight,
+        word_fills,
         styled,
         streamed_spec,
         wrap,
@@ -220,6 +264,17 @@ pub(super) fn line_row(
             slot,
             kind: visual_kind,
         });
+    // A split row's side with no line.
+    let surface = match (column, raw_text) {
+        (Some(_), None) => diff_canvas::DiffRowSurface::Filler,
+        _ => diff_canvas::DiffRowSurface::Line(highlight.colors(
+            style.theme,
+            visual_kind,
+            column,
+            selected,
+            tint,
+        )),
+    };
 
     diff_canvas::DiffLineCanvas {
         tab_width: style.tab_width,
@@ -229,7 +284,8 @@ pub(super) fn line_row(
         visible_ix,
         selected,
         numbers,
-        colors: highlight.colors(style.theme, visual_kind, column, selected, tint),
+        surface,
+        word_fills,
         streamed_spec,
         reveal_whitespace_chars: style.reveal_whitespace_chars,
         wrap,

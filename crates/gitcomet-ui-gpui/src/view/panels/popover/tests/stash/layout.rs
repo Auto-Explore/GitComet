@@ -105,7 +105,7 @@ fn stash_uses_one_column_for_additions_and_deletions_and_restores_split(
                 .find(|hit| hit.painted_text.as_ref() == "line 3")
                 .expect("visible line");
             let inset = text.bounds.left() - viewport.left() - pane.hosted_gutter_width(scale);
-            let one_number = rows::diff_canvas_single_column_text_start(scale);
+            let one_number = rows::LineNumberCells::One.text_start(scale);
             assert!(
                 (inset - one_number).abs() <= px(1.),
                 "{path}: {inset:?} vs {one_number:?}"

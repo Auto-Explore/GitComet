@@ -1,5 +1,6 @@
 use super::*;
 use crate::view::panes::diff::diff_search::DiffSearchMatcher;
+use gpui::HighlightStyle;
 
 #[test]
 fn crlf_paint_payload_clips_highlights_and_keeps_revealed_source() {
@@ -270,9 +271,6 @@ fn streamed_query_spec(
         query_matcher: (!query.is_empty())
             .then(|| Arc::new(DiffSearchMatcher::new(query, query_options))),
         query_emphasis: DiffSearchMatchEmphasis::Other,
-        word_ranges: Arc::from(Vec::<Range<usize>>::new()),
-        moved_ranges: Arc::from(Vec::<Range<usize>>::new()),
-        word_kind: None,
         syntax: StreamedDiffTextSyntaxSource::None,
     }
 }
@@ -368,36 +366,6 @@ fn diff_text_paint_payload_keeps_streamed_whitespace_rows_unmaterialized() {
 }
 
 #[test]
-fn streamed_word_highlights_come_from_the_diff_palettes_own_token() {
-    use crate::theme::DiffColorKind;
-
-    let mut spec = streamed_query_spec("foo bar baz", "", DiffSearchOptions::default());
-    spec.word_ranges = Arc::from([0..3, 8..11]);
-    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
-        let modified = theme.colors.diff.modified;
-        for (kind, set, foreground) in [
-            (DiffColorKind::Added, theme.colors.diff.added, None),
-            (DiffColorKind::Removed, theme.colors.diff.removed, None),
-            (
-                DiffColorKind::Modified,
-                modified,
-                (!theme.is_dark).then_some(modified.foreground),
-            ),
-        ] {
-            spec.word_kind = Some(kind);
-            let (styled, _, _) = build_streamed_diff_slice_styled_text(4, theme, &spec, &(4..11));
-            assert_eq!(highlight_ranges(&styled), vec![4..7]);
-            let style = &styled.highlights[0].1;
-            assert_eq!(
-                style.background_color,
-                Some(set.word_background.into_color())
-            );
-            assert_eq!(style.color, foreground.map(IntoColor::into_color));
-        }
-    }
-}
-
-#[test]
 fn streamed_query_overlay_skips_whole_word_on_partial_slice() {
     let tab_width = 4;
 
@@ -460,33 +428,4 @@ fn streamed_query_overlay_keeps_boundary_sensitive_matches_on_full_slice() {
 
     assert_eq!(resolved, 0.."foo suffix".len());
     assert_eq!(highlight_ranges(&styled), vec![0..3]);
-}
-
-/// A long line paints moved words (#883) as the short-line builder does: in
-/// the modified wash, beside changed words in the row's own wash.
-#[test]
-fn streamed_slices_wash_moved_words_apart_from_changed_ones() {
-    use crate::theme::DiffColorKind;
-
-    let theme = AppTheme::gitcomet_light();
-    let spec = StreamedDiffTextPaintSpec {
-        word_ranges: std::iter::once(0..3).collect(),
-        moved_ranges: std::iter::once(4..9).collect(),
-        word_kind: Some(DiffColorKind::Added),
-        ..streamed_query_spec("new moved tail", "", DiffSearchOptions::default())
-    };
-    let (styled, _, _) = build_streamed_diff_slice_styled_text(4, theme, &spec, &(0..14));
-    let wash_at = |offset: usize| {
-        styled
-            .highlights
-            .iter()
-            .find(|(range, _)| range.contains(&offset))
-            .and_then(|(_, style)| style.background_color)
-    };
-    let wash = |kind| -> Option<gpui::Hsla> {
-        Some(diff_text::word_highlight_colors(theme, kind).0.into_color())
-    };
-    assert_eq!(wash_at(0), wash(DiffColorKind::Added));
-    assert_eq!(wash_at(4), wash(DiffColorKind::Modified));
-    assert_eq!(wash_at(10), None);
 }

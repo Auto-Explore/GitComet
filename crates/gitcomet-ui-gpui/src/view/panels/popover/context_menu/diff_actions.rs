@@ -70,7 +70,6 @@ fn unavailable_option(
         let description = match option {
             DiffViewOption::Whitespace(_) => Some("Whitespace comparison is syntax-based"),
             DiffViewOption::Case(_) => Some("Case comparison is syntax-based"),
-            DiffViewOption::Layout(_) => Some("Layout comparison is syntax-based"),
             _ => None,
         };
         if let Some(description) = description {
@@ -81,11 +80,6 @@ fn unavailable_option(
         }
     }
     match option {
-        // Git's hunks alone cannot tell whether a block starts inside a string.
-        DiffViewOption::Layout(_) if !pane.lists_file_diff_rows() => Some((
-            "Layout comparison needs full text",
-            "Open a file with both sides available to compare layout changes.",
-        )),
         DiffViewOption::Lens(_) if pane.diff_view != DiffViewMode::Split => Some((
             "Diff Lens shows in Split view",
             "Switch to Split view to see the active row's old and new lines.",
@@ -180,11 +174,6 @@ fn model_for_diff_actions(
             "Ignore case",
             comparison.case == DiffCaseMode::Ignore,
             DiffViewOption::Case(comparison.case.toggled()),
-        ),
-        toggle(
-            "Ignore layout changes",
-            comparison.layout == DiffLayoutMode::Ignore,
-            DiffViewOption::Layout(comparison.layout.toggled()),
         ),
         toggle(
             "Reveal whitespace characters",

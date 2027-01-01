@@ -143,7 +143,6 @@ fn patch_visual_line_kinds_keep_real_content_changes() {
 const IGNORE_CASE: DiffComparison = DiffComparison {
     whitespace: DiffWhitespaceMode::Show,
     case: DiffCaseMode::Ignore,
-    layout: DiffLayoutMode::Exact,
 };
 
 #[test]
@@ -242,7 +241,6 @@ fn patch_visual_line_kinds_ignoring_case_keep_a_final_newline_change() {
             DiffComparison {
                 whitespace: DiffWhitespaceMode::Ignore,
                 case: DiffCaseMode::Ignore,
-                layout: DiffLayoutMode::Exact,
             },
         ),
         vec![
@@ -326,7 +324,6 @@ fn patch_visual_line_kinds_ignore_case_and_whitespace_together() {
             DiffComparison {
                 whitespace: DiffWhitespaceMode::Ignore,
                 case: DiffCaseMode::Ignore,
-                layout: DiffLayoutMode::Exact,
             },
         ),
         neutral

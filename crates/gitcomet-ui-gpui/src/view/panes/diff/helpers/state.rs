@@ -54,6 +54,8 @@ pub(in crate::view) struct VersionedCachedDiffStyledText {
     pub(in crate::view) syntax_epoch: u64,
     pub(in crate::view) query_generation: u64,
     pub(in crate::view) styled: CachedDiffStyledText,
+    /// A diff row's changed-word fills, once built for this text.
+    pub(in crate::view) word_fills: Option<Arc<[rows::DiffWordFill]>>,
 }
 
 #[derive(Clone, Debug)]

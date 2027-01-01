@@ -326,19 +326,25 @@ impl IndexedFileDiffSource {
         self.line_flags.len()
     }
 
-    /// The whole side for layout comparison, read once; `None` past its
-    /// budget or when the side is not UTF-8.
+    /// Read at most the indexed size plus one byte. If the file changed
+    /// since indexing, keep the line comparison.
     fn layout_text(&self) -> Option<std::borrow::Cow<'_, str>> {
-        if self.source_len > LAYOUT_MAX_SIDE_BYTES {
-            return None;
-        }
         match &self.content {
             IndexedFileDiffContent::Empty => Some("".into()),
             IndexedFileDiffContent::Shared(text) => Some(text.as_ref().into()),
-            IndexedFileDiffContent::File { path, .. } => {
-                String::from_utf8(std::fs::read(path.as_ref()).ok()?)
-                    .ok()
-                    .map(Into::into)
+            IndexedFileDiffContent::File { path, identity, .. } => {
+                let reader = gitcomet_core::filesystem::open_regular_read_source(path).ok()?;
+                let metadata = reader.metadata().ok()?;
+                if gitcomet_core::domain::FileDiffTextSource::filesystem_identity(
+                    path,
+                    Some(&metadata),
+                ) != *identity
+                {
+                    return None;
+                }
+                let text = std::io::read_to_string(reader.take(self.source_len as u64 + 1)).ok()?;
+                (text.len() == self.source_len && line_starts_describe(&text, &self.line_starts))
+                    .then_some(text.into())
             }
         }
     }
@@ -1650,18 +1656,16 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
     );
     if let Some(diff) = structural.diff {
         source.apply_structural(diff, &old_line_to_inline_row, &new_line_to_inline_row);
-    } else if comparison.layout == DiffLayoutMode::Ignore
-        && let Some(table) = layout::compare_layout(
-            plan.as_ref(),
-            &source.old_source,
-            &source.new_source,
-            &language.map_or(gitcomet_core::layout_diff::PROSE, |language| {
-                language.layout_rules()
-            }),
-            comparison,
-            request.token(),
-        )?
-    {
+    } else if let Some(table) = layout::compare_layout(
+        plan.as_ref(),
+        &source.old_source,
+        &source.new_source,
+        &language.map_or(gitcomet_core::layout_diff::PROSE, |language| {
+            language.layout_rules()
+        }),
+        comparison,
+        request.token(),
+    )? {
         source.apply_layout(
             table,
             &mut old_line_to_inline_row,

@@ -858,6 +858,7 @@ fn versioned_diff_style_cache_entry_only_matches_current_epoch() {
         syntax_epoch: 7,
         query_generation: 0,
         styled: styled.clone(),
+        word_fills: None,
     };
 
     let current = versioned_cached_diff_styled_text_is_current(Some(&entry), 7)
@@ -888,6 +889,7 @@ fn versioned_query_diff_style_cache_entry_only_matches_current_generation() {
         syntax_epoch: 7,
         query_generation: 3,
         styled: styled.clone(),
+        word_fills: None,
     };
 
     let current = versioned_query_cached_diff_styled_text_is_current(Some(&entry), 7, 3)

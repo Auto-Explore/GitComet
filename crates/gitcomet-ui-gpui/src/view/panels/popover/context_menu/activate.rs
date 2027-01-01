@@ -149,9 +149,6 @@ impl PopoverHost {
             DiffViewOption::Case(mode) => self.defer_diff_update(cx, move |pane, cx| {
                 pane.set_diff_case_mode_and_persist(mode, cx);
             }),
-            DiffViewOption::Layout(mode) => self.defer_diff_update(cx, move |pane, cx| {
-                pane.set_diff_layout_mode_and_persist(mode, cx);
-            }),
             DiffViewOption::RevealWhitespace(enabled) => {
                 self.defer_diff_update(cx, move |pane, cx| {
                     pane.set_diff_reveal_whitespace_chars_and_persist(enabled, cx);

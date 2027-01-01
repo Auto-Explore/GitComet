@@ -50,6 +50,38 @@ impl UiDensity {
     }
 }
 
+/// Which pair of colours marks removed and added lines. Orange and blue is
+/// for readers who cannot tell red from green.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum DiffPalette {
+    #[default]
+    RedGreen,
+    OrangeBlue,
+}
+
+impl DiffPalette {
+    pub const ALL: [Self; 2] = [Self::RedGreen, Self::OrangeBlue];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::RedGreen => "red_green",
+            Self::OrangeBlue => "orange_blue",
+        }
+    }
+
+    /// An unrecognised key falls back to the default, like [`UiDensity::from_key`].
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|value| value.key() == key)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RedGreen => "Red and green",
+            Self::OrangeBlue => "Orange and blue",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FontRole {
     Ui,
@@ -103,6 +135,7 @@ pub struct Appearance {
     pub editor_font_size_px: u32,
     pub markdown_preview_font_size_px: u32,
     pub italic_comments: bool,
+    pub diff_palette: DiffPalette,
 }
 crate::global_state!(Appearance);
 
@@ -114,6 +147,7 @@ impl Default for Appearance {
             editor_font_size_px: FontRole::Editor.default_size(),
             markdown_preview_font_size_px: FontRole::Markdown.default_size(),
             italic_comments: Self::ITALIC_COMMENTS_PREFERENCE_DEFAULT,
+            diff_palette: DiffPalette::default(),
         }
     }
 }
@@ -128,6 +162,8 @@ pub struct AppearancePreferences<'a> {
     pub editor_font_size_px: Option<u32>,
     pub markdown_preview_font_size_px: Option<u32>,
     pub italic_comments: Option<bool>,
+    /// A [`DiffPalette::key`]; unknown keys fall back to the default.
+    pub diff_palette: Option<&'a str>,
 }
 
 impl Appearance {
@@ -146,6 +182,10 @@ impl Appearance {
             italic_comments: preferences
                 .italic_comments
                 .unwrap_or(Self::ITALIC_COMMENTS_PREFERENCE_DEFAULT),
+            diff_palette: preferences
+                .diff_palette
+                .and_then(DiffPalette::from_key)
+                .unwrap_or_default(),
         }
     }
 
@@ -260,12 +300,33 @@ mod tests {
             editor_font_size_px: Some(200),
             markdown_preview_font_size_px: Some(13),
             italic_comments: None,
+            diff_palette: Some("unknown"),
         });
         assert_eq!(appearance.density, UiDensity::Comfortable);
         assert_eq!(
             (appearance.ui_font_size_px, appearance.editor_font_size_px),
             (10, 32)
         );
+        assert_eq!(appearance.diff_palette, DiffPalette::RedGreen);
+    }
+
+    #[test]
+    fn the_diff_palette_is_red_and_green_until_the_user_chooses_another() {
+        assert_eq!(
+            Appearance::from_preferences(AppearancePreferences::default()).diff_palette,
+            DiffPalette::RedGreen
+        );
+        for palette in DiffPalette::ALL {
+            assert_eq!(DiffPalette::from_key(palette.key()), Some(palette));
+            assert_eq!(
+                Appearance::from_preferences(AppearancePreferences {
+                    diff_palette: Some(palette.key()),
+                    ..AppearancePreferences::default()
+                })
+                .diff_palette,
+                palette
+            );
+        }
     }
 
     #[test]

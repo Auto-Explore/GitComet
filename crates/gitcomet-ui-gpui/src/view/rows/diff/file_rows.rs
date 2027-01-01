@@ -11,7 +11,7 @@ use super::headers::{CollapsedHunkHeader, DiffHeaders};
 
 use super::lines::{
     ChangeHighlight, DiffRowContent, DiffRowDecor, DiffRowStyle, diff_line_word_kind,
-    diff_placeholder_row, line_row,
+    diff_placeholder_row, line_row, line_word_fills,
 };
 
 /// Syntax belongs to one source document even when the layout interleaves
@@ -20,8 +20,6 @@ struct FileLineStyle {
     source: DiffTextRegion,
     projected: rows::PreparedDiffSyntaxLine,
     language: Option<DiffSyntaxLanguage>,
-    marks: RowMarks,
-    word_kind: Option<crate::theme::DiffColorKind>,
 }
 
 impl FileLineStyle {
@@ -50,7 +48,8 @@ impl FileLineStyle {
 }
 
 impl DiffRenderer {
-    /// Build the same base text for a file row and its Diff Lens line.
+    /// A file line's text. A row passes no marks and fills its changed words
+    /// itself; the Diff Lens washes them into the text.
     pub(super) fn styled_file_line(
         &mut self,
         text: &FileDiffLineText,
@@ -106,17 +105,14 @@ fn file_line_text<'a>(
         let style = prepare(pane);
         if streamable {
             let syntax = style.streamed_syntax(pane);
-            return (
-                None,
-                Some(pass.streamed_text(text, style.marks, style.word_kind, syntax)),
-            );
+            return (None, Some(pass.streamed_text(text, syntax)));
         }
         let styled = pane.styled_file_line(
             text,
             style.projected,
             style.language,
-            &style.marks,
-            style.word_kind,
+            &RowMarks::changed(no_word_ranges()),
+            None,
             cx,
         );
         pane.diff_text_segments_cache_set(key, epoch, styled);
@@ -167,8 +163,8 @@ fn separator_or_placeholder(
     )
 }
 
-/// Batch syntax-only lines from the two source documents for the viewport.
-/// Changed words and long lines are handled by the individual row painter.
+/// Batch the viewport's lines from the two source documents. Long lines are
+/// handled by the individual row painter.
 fn prepare_inline_syntax(
     this: &mut DiffRenderer,
     range: Range<usize>,
@@ -209,9 +205,6 @@ fn prepare_inline_syntax(
             row.kind,
             DiffLineKind::Add | DiffLineKind::Remove | DiffLineKind::Context
         ) {
-            continue;
-        }
-        if !this.file_diff_inline_marks(inline_ix).is_empty() {
             continue;
         }
         let line = AnnotatedDiffLine {
@@ -303,6 +296,17 @@ pub(super) fn render_file_diff_rows(
             let visual_kind = this.file_diff_inline_visual_kind(inline_ix);
             let row_tint = this.hosted_row_tint(visible_ix, None);
             let epoch = this.file_diff_style_cache_epochs.inline_epoch(row.kind);
+            let word_fills = this.diff_row_word_fills(inline_ix, epoch, |pane| {
+                let marks = pane.file_diff_inline_marks(inline_ix);
+                line_word_fills(
+                    theme,
+                    pane.display_tab_width,
+                    &row.text,
+                    &marks.changed,
+                    &marks.moved,
+                    diff_line_word_kind(visual_kind),
+                )
+            });
             let (styled, streamed_spec) = file_line_text(
                 this,
                 &pass,
@@ -327,8 +331,6 @@ pub(super) fn render_file_diff_rows(
                         }
                         DiffLineKind::Header | DiffLineKind::Hunk => None,
                     },
-                    marks: pane.file_diff_inline_marks(inline_ix),
-                    word_kind: diff_line_word_kind(visual_kind),
                 },
                 cx,
             );
@@ -346,6 +348,7 @@ pub(super) fn render_file_diff_rows(
                     tint: row_tint,
                     selected,
                     highlight,
+                    word_fills,
                     styled,
                     streamed_spec,
                     wrap,
@@ -396,6 +399,23 @@ pub(super) fn render_file_diff_split_rows(
             };
             let visual_kind = this.file_diff_split_visual_kind(row_ix);
             let row_tint = this.hosted_row_tint(visible_ix, Some(column.side()));
+            let word_fills = match (
+                this.file_diff_split_cache_key(row_ix, region),
+                column.text(&row),
+            ) {
+                (Some(key), Some(text)) => this.diff_row_word_fills(key, epoch, |pane| {
+                    let marks = pane.file_diff_split_marks(row_ix, region);
+                    line_word_fills(
+                        theme,
+                        pane.display_tab_width,
+                        text,
+                        &marks.changed,
+                        &marks.moved,
+                        diff_line_word_kind(column.line_kind(visual_kind)),
+                    )
+                }),
+                _ => Arc::from([]),
+            };
             let (styled, streamed_spec) = match (
                 this.file_diff_split_cache_key(row_ix, region),
                 column.text(&row),
@@ -413,8 +433,6 @@ pub(super) fn render_file_diff_split_rows(
                             column.pick(row.old_line, row.new_line),
                         ),
                         language: pane.file_diff_cache_language,
-                        marks: pane.file_diff_split_marks(row_ix, region),
-                        word_kind: diff_line_word_kind(column.line_kind(visual_kind)),
                     },
                     cx,
                 ),
@@ -432,6 +450,7 @@ pub(super) fn render_file_diff_split_rows(
                     tint: row_tint,
                     selected,
                     highlight,
+                    word_fills,
                     styled,
                     streamed_spec,
                     wrap,

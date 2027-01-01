@@ -90,35 +90,54 @@
           "search_match_foreground": "#76500fff",
           "bracket_match_background": "#cbdff7ff",
           "occurrence_highlight_background": "#eddcefff",
-          "indent_guide": "#e2d6c9ff"
+          "indent_guide": "#e2d6c9ff",
+          "diff_filler_background": "#f8f0e6ff",
+          "diff_filler_hatch": "#e0d8cfff"
         },
         "diff": {
           "added": {
             "foreground": "#2f682bff",
-            "background": "#e7f2e3ff",
-            "word_background": {
-              "hex": "#c5ffafff",
-              "alpha": 0.93
-            },
-            "focused_background": "#d4e9cfff"
+            "background": "#eeecddff",
+            "gutter_background": "#daddcaff",
+            "word_background": "#ced5c1ff",
+            "focused_background": "#e4e4d4ff"
           },
           "removed": {
             "foreground": "#99362dff",
-            "background": "#fae8e3ff",
-            "word_background": {
-              "hex": "#fd6940ff",
-              "alpha": 0.28
-            },
-            "focused_background": "#f4d6cfff"
+            "background": "#f7e8deff",
+            "gutter_background": "#edd4caff",
+            "word_background": "#e7cac0ff",
+            "focused_background": "#f2ded4ff"
           },
           "modified": {
-            "foreground": "#76500fff",
-            "background": "#faedd2ff",
-            "word_background": {
-              "hex": "#fcc010ff",
-              "alpha": 0.41
-            },
-            "focused_background": "#f2dfc0ff"
+            "foreground": "#744e0bff",
+            "background": "#f4e9dbff",
+            "gutter_background": "#e6d9c4ff",
+            "word_background": "#dfcfb8ff",
+            "focused_background": "#ede1d0ff"
+          }
+        },
+        "diff_orange_blue": {
+          "added": {
+            "foreground": "#1450b8ff",
+            "background": "#e5ebf4ff",
+            "gutter_background": "#cbdaf3ff",
+            "word_background": "#bcd2f6ff",
+            "focused_background": "#d8e2f4ff"
+          },
+          "removed": {
+            "foreground": "#9a4a00ff",
+            "background": "#f4e9dfff",
+            "gutter_background": "#f4d6b9ff",
+            "word_background": "#f7ca9fff",
+            "focused_background": "#f4e0ccff"
+          },
+          "modified": {
+            "foreground": "#931e63ff",
+            "background": "#f0e7ecff",
+            "gutter_background": "#e7d1deff",
+            "word_background": "#e2c7d7ff",
+            "focused_background": "#ebdce5ff"
           }
         },
         "tooltip": {

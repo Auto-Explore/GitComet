@@ -1,6 +1,8 @@
 //! GPU captures of the changed-word washes (#870) in the split diff and in the
 //! merge tool's three-way columns, for looking at rather than asserting.
 
+#[cfg(target_os = "linux")]
+use super::capture_support::{capture, wait_for_pane};
 use super::*;
 
 const SQL_OLD: &str = "\
@@ -79,50 +81,6 @@ FROM dbo.NumberPlan AS NP
     AND [country_code] = CountryCode
 WHERE national_significant_number IS NOT NULL
 ";
-
-const CAPTURE_ROUNDS: usize = 50;
-
-#[cfg(target_os = "linux")]
-fn capture(
-    cx: &mut gpui::HeadlessAppContext,
-    handle: gpui::WindowHandle<super::super::super::GitCometView>,
-    path: &std::path::Path,
-) {
-    cx.run_until_parked();
-    cx.update_window(handle.into(), |_, window, app| {
-        window.refresh();
-        let _ = window.draw(app);
-    })
-    .unwrap();
-    cx.capture_screenshot(handle.into())
-        .unwrap()
-        .save(path)
-        .unwrap();
-}
-
-#[cfg(target_os = "linux")]
-fn wait_for_pane(
-    cx: &mut gpui::HeadlessAppContext,
-    handle: gpui::WindowHandle<super::super::super::GitCometView>,
-    what: &str,
-    ready: impl Fn(&DiffRenderer) -> bool,
-) {
-    for _ in 0..CAPTURE_ROUNDS {
-        cx.run_until_parked();
-        cx.update_window(handle.into(), |_, window, app| {
-            let _ = window.draw(app);
-        })
-        .unwrap();
-        let done = handle
-            .read_with(cx, |view, app| ready(view.diff_pane().read(app)))
-            .unwrap();
-        if done {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    panic!("timed out waiting for {what}");
-}
 
 #[test]
 #[cfg(target_os = "linux")]

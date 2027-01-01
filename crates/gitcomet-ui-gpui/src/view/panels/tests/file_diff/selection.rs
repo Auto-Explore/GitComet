@@ -625,17 +625,18 @@ fn difftastic_rows_mark_their_tokens_not_their_lines(cx: &mut gpui::TestAppConte
         assert_eq!(changed.row_bg, unchanged.row_bg, "{layout:?}");
         assert!(
             changed
-                .highlights
+                .word_fills
                 .iter()
-                .any(|(range, _, background)| background.is_some() && range.contains(&4)),
-            "{layout:?}: the added `y` keeps its highlight: {:?}",
-            changed.highlights
+                .any(|(range, _)| range.contains(&4)),
+            "{layout:?}: the added `y` keeps its fill: {:?}",
+            changed.word_fills
         );
     }
 }
 
-/// #870: in Split, the line engine marks only the words each side changed,
-/// and their wash stands out from the row it is painted over.
+/// #870: in Split, the line engine fills only the words each side changed,
+/// in that side's colour, and the fill stands out from the row under it.
+/// The text's own runs carry no background.
 #[gpui::test]
 fn split_rows_mark_only_the_words_each_side_changed(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -690,19 +691,45 @@ fn split_rows_mark_only_the_words_each_side_changed(cx: &mut gpui::TestAppContex
     let span = |range: std::ops::Range<usize>| vec![range];
     assert_eq!(ranges, [span(8..11), span(8..11), span(0..8), vec![]]);
 
+    let theme = cx.update(|_window, app| view.read(app).diff_pane().read(app).theme);
+    let diff = theme.colors.diff;
+    let fills = [
+        (0, DiffTextRegion::SplitLeft),
+        (0, DiffTextRegion::SplitRight),
+        (1, DiffTextRegion::SplitLeft),
+        (1, DiffTextRegion::SplitRight),
+    ]
+    .map(|(row, region)| {
+        let record = draw_paint_record_for_visible_ix(cx, &view, row, region);
+        assert!(
+            record
+                .highlights
+                .iter()
+                .all(|(_, _, background)| background.is_none()),
+            "row {row} {region:?}: {:?}",
+            record.highlights
+        );
+        record.word_fills
+    });
+    assert_eq!(
+        fills,
+        [
+            vec![(8..11, diff.removed.word_background)],
+            vec![(8..11, diff.added.word_background)],
+            vec![(0..8, diff.removed.word_background)],
+            vec![],
+        ]
+    );
+
     let left = draw_paint_record_for_visible_ix(cx, &view, 0, DiffTextRegion::SplitLeft);
     let row = left.row_bg.expect("a modified row has a fill");
-    let wash: gpui::Rgba = palette::IntoColor::into_color(
-        left.highlights
-            .iter()
-            .find_map(|(range, _, background)| range.contains(&8).then_some(*background))
-            .flatten()
-            .expect("the changed word wears a wash"),
+    let distance = crate::theme::perceptual_distance(
+        row,
+        crate::theme::composite_over(row, diff.removed.word_background),
     );
-    let distance = crate::theme::perceptual_distance(row, crate::theme::composite_over(row, wash));
     assert!(
         distance >= crate::theme::MIN_WORD_WASH_DISTANCE,
-        "the wash only moves its row by {distance:.3}"
+        "the fill only moves its row by {distance:.3}"
     );
 }
 

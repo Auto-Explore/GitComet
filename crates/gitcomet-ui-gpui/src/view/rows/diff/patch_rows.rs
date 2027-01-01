@@ -13,11 +13,12 @@ use super::headers::{CollapsedHunkHeader, DiffHeaders};
 
 use super::lines::{
     ChangeHighlight, DiffRowContent, DiffRowDecor, DiffRowStyle, diff_line_word_kind,
-    diff_placeholder_row, line_row,
+    diff_placeholder_row, line_row, line_word_fills,
 };
 
 impl DiffRenderer {
-    /// Patch rows and the Diff Lens share the style cached at the source index.
+    /// A patch line's text. A row passes no words and fills its changed
+    /// words itself; the Diff Lens washes them into the text.
     pub(super) fn styled_patch_line(
         &self,
         text: &FileDiffLineText,
@@ -51,6 +52,30 @@ impl DiffRenderer {
             .or_else(|| self.one_sided_change_side())
             .map_or(ChangeHighlight::Line, ChangeHighlight::Gutter);
         (stat, highlight)
+    }
+
+    /// The fills under a patch line's changed words.
+    fn patch_line_word_fills(
+        &mut self,
+        src_ix: usize,
+        text: &FileDiffLineText,
+    ) -> Arc<[diff_canvas::DiffWordFill]> {
+        self.diff_row_word_fills(src_ix, 0, |pane| {
+            pane.ensure_patch_diff_word_highlight_for_src_ix(src_ix);
+            let changed = pane
+                .diff_word_highlights
+                .get(src_ix)
+                .and_then(Option::as_deref)
+                .unwrap_or_default();
+            line_word_fills(
+                pane.theme,
+                pane.display_tab_width,
+                text,
+                changed,
+                &[],
+                diff_line_word_kind(pane.patch_visual_line_kind(src_ix)),
+            )
+        })
     }
 }
 
@@ -118,13 +143,6 @@ fn patch_line_text<'a>(
 ) {
     let streamable = diff_canvas::is_streamable_diff_text(text);
     if streamable || pane.diff_text_segments_cache_get(src_ix, 0).is_none() {
-        pane.ensure_patch_diff_word_highlight_for_src_ix(src_ix);
-        let word_ranges = pane
-            .diff_word_highlights
-            .get(src_ix)
-            .and_then(Option::as_deref)
-            .unwrap_or_default();
-        let kind = diff_line_word_kind(pane.patch_visual_line_kind(src_ix));
         if streamable {
             let language = pane.diff_language_for_src_ix.get(src_ix).copied().flatten();
             let mode = pane.patch_diff_syntax_mode();
@@ -133,17 +151,9 @@ fn patch_line_text<'a>(
                 language,
                 mode,
             });
-            return (
-                None,
-                Some(pass.streamed_text(
-                    text,
-                    RowMarks::changed(Arc::from(word_ranges)),
-                    kind,
-                    syntax,
-                )),
-            );
+            return (None, Some(pass.streamed_text(text, syntax)));
         }
-        let styled = pane.styled_patch_line(text, src_ix, word_ranges, kind);
+        let styled = pane.styled_patch_line(text, src_ix, &[], None);
         pane.diff_text_segments_cache_set(src_ix, 0, styled);
     }
     (
@@ -194,6 +204,7 @@ fn patch_source_row(
     let highlight = this.patch_row_style(src_ix).1;
     let wrap = this.diff_text_wrap_for_visible_ix(visible_ix);
     let row_tint = this.hosted_row_tint(visible_ix, column.map(SplitColumn::side));
+    let word_fills = this.patch_line_word_fills(src_ix, &raw);
     let (styled, streamed_spec) = patch_line_text(this, pass, src_ix, &raw);
     line_row(
         &pass.style,
@@ -209,6 +220,7 @@ fn patch_source_row(
             tint: row_tint,
             selected,
             highlight,
+            word_fills,
             styled,
             streamed_spec,
             wrap,
@@ -295,9 +307,14 @@ pub(super) fn render_patch_diff_split_rows(
                     let selected = this.diff_row_selected(visible_ix);
                     let wrap = this.diff_text_wrap_for_visible_ix(visible_ix);
 
-                    let (styled, streamed_spec) = match (src_ix, column.text(&row)) {
-                        (Some(ix), Some(text)) => patch_line_text(this, &common, ix, text),
-                        _ => (None, None),
+                    let line = src_ix.zip(column.text(&row));
+                    let word_fills = line.map_or_else(
+                        || Arc::from([]),
+                        |(ix, text)| this.patch_line_word_fills(ix, text),
+                    );
+                    let (styled, streamed_spec) = match line {
+                        Some((ix, text)) => patch_line_text(this, &common, ix, text),
+                        None => (None, None),
                     };
                     line_row(
                         &common.style,
@@ -311,6 +328,7 @@ pub(super) fn render_patch_diff_split_rows(
                             tint: row_tint,
                             selected,
                             highlight,
+                            word_fills,
                             styled,
                             streamed_spec,
                             wrap,

@@ -15,7 +15,6 @@ const HIDDEN_REFS_TOOLTIP: &str = "Refs that coding agents, review systems and G
 struct DiffToggleRows {
     whitespace: Stateful<gpui::Div>,
     case: Stateful<gpui::Div>,
-    layout: Stateful<gpui::Div>,
     reveal_whitespace: Stateful<gpui::Div>,
     word_wrap: Stateful<gpui::Div>,
     line_numbers: Stateful<gpui::Div>,
@@ -1005,12 +1004,6 @@ impl SettingsWindowView {
                 self.diff_case_mode == DiffCaseMode::Ignore,
                 |this, cx| this.set_diff_case_mode(this.diff_case_mode.toggled(), cx),
             ),
-            layout: toggle(
-                "settings_window_diff_layout_mode",
-                "Ignore layout changes",
-                self.diff_layout_mode == DiffLayoutMode::Ignore,
-                |this, cx| this.set_diff_layout_mode(this.diff_layout_mode.toggled(), cx),
-            ),
             reveal_whitespace: toggle(
                 "settings_window_diff_reveal_whitespace_chars",
                 "Reveal whitespace characters",
@@ -1174,7 +1167,6 @@ impl SettingsWindowView {
         diff_card = diff_card
             .child(rows.whitespace)
             .child(rows.case)
-            .child(rows.layout)
             .child(rows.reveal_whitespace)
             .child(rows.word_wrap)
             .child(diff_tab_size_row);
@@ -1197,6 +1189,7 @@ impl SettingsWindowView {
         diff_card = diff_card
             .child(rows.line_numbers)
             .child(rows.italic_comments)
+            .children(self.diff_palette_rows(theme, cx))
             .child(rows.lens)
             .child(diff_scroll_sync_row);
 
@@ -1215,6 +1208,56 @@ impl SettingsWindowView {
             ));
         }
         diff_card.children(self.external_tool_settings(theme, cx))
+    }
+
+    /// The Diff colors row, then its choices while the row is expanded.
+    fn diff_palette_rows(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl Iterator<Item = Stateful<gpui::Div>> + use<> {
+        let selected = self.appearance_metrics.diff_palette;
+        let expanded = self.expanded_section == Some(SettingsSection::DiffPalette);
+        let row = self
+            .summary_row(
+                "settings_window_diff_palette",
+                "Diff colors",
+                selected.label().into(),
+                expanded,
+                theme,
+            )
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.toggle_section(SettingsSection::DiffPalette, cx)
+                }),
+            );
+        let choices = expanded.then(|| {
+            let palettes = DiffPalette::ALL.map(|palette| {
+                let detail = match palette {
+                    DiffPalette::RedGreen => "Removed lines in red, added lines in green",
+                    DiffPalette::OrangeBlue => {
+                        "Removed lines in orange, added lines in blue, for red-green color blindness"
+                    }
+                };
+                (
+                    palette,
+                    format!("settings_window_diff_palette_{}", palette.key()),
+                    palette.label(),
+                    detail,
+                )
+            });
+            self.choice_list(
+                "settings_window_diff_palette_list",
+                palettes,
+                selected,
+                Self::set_diff_palette,
+                theme,
+                cx,
+            )
+        });
+        std::iter::once(row).chain(choices)
     }
 
     fn diff_engine_row(

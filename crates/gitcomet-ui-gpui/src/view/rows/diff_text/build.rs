@@ -374,10 +374,11 @@ pub(super) fn segments_to_cached_styled_text(
     styled_text_to_cached(expanded_text, highlights)
 }
 
-/// Ordinary and streamed lines paint the theme's word background over the
-/// row fill. Added and removed words retain their syntax colors. On light
+/// The Diff Lens and the merge tool wash changed words into the text itself:
+/// the theme's word background, under the words' own syntax colors. On light
 /// themes the modified background has a paired foreground for plain text.
-pub(in crate::view::rows) fn word_highlight_colors(
+/// Diff rows paint the same background as fills under their text instead.
+pub(super) fn word_highlight_colors(
     theme: AppTheme,
     kind: crate::theme::DiffColorKind,
 ) -> (gpui::Rgba, Option<gpui::Rgba>) {
@@ -680,10 +681,6 @@ impl RowMarks {
             changed,
             moved: no_word_ranges(),
         }
-    }
-
-    pub(in crate::view) fn is_empty(&self) -> bool {
-        self.changed.is_empty() && self.moved.is_empty()
     }
 }
 

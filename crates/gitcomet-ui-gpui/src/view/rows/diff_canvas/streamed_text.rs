@@ -4,7 +4,6 @@ use super::super::diff_text::PreparedDocumentByteRangeHighlights;
 use super::super::diff_text::build_cached_diff_query_overlay_styled_text;
 use super::super::diff_text::build_cached_diff_styled_text;
 use super::super::diff_text::build_cached_diff_styled_text_from_relative_highlights;
-use super::super::diff_text::hash_rgba_bits as hash_rgba;
 use super::super::diff_text::syntax_highlights_for_streamed_line_slice_heuristic;
 use super::super::diff_text::whitespace_visible_line_styled_text;
 use super::super::diff_text::whitespace_visible_line_styled_text_for_raw;
@@ -20,12 +19,10 @@ use super::is_streamable_diff_text;
 use super::whitespace_visible_diff_offset_map;
 use crate::view::panes::diff::diff_search::DiffSearchOptions;
 use gpui::Bounds;
-use gpui::HighlightStyle;
 use gpui::Pixels;
 use gpui::TextStyle;
 use gpui::Window;
 use gpui::px;
-use palette::IntoColor;
 use rustc_hash::FxHasher;
 use std::borrow::Cow;
 use std::hash::Hash;
@@ -184,49 +181,6 @@ pub(super) fn streamed_diff_text_visible_slice_range(
     start.min(total_len)..end
 }
 
-fn clip_ranges_to_slice(ranges: &[Range<usize>], slice_range: &Range<usize>) -> Vec<Range<usize>> {
-    if ranges.is_empty() || slice_range.is_empty() {
-        return Vec::new();
-    }
-
-    let mut clipped = Vec::new();
-    for range in ranges {
-        let start = range.start.max(slice_range.start);
-        let end = range.end.min(slice_range.end);
-        if start < end {
-            clipped.push(
-                start.saturating_sub(slice_range.start)..end.saturating_sub(slice_range.start),
-            );
-        }
-    }
-    clipped
-}
-
-fn push_or_extend_highlight(
-    merged: &mut Vec<(Range<usize>, HighlightStyle)>,
-    range: Range<usize>,
-    style: HighlightStyle,
-) {
-    if range.is_empty() {
-        return;
-    }
-
-    if let Some(last) = merged.last_mut()
-        && last.0.end == range.start
-        && last.1 == style
-    {
-        last.0.end = range.end;
-        return;
-    }
-
-    merged.push((range, style));
-}
-
-fn hash_range(hasher: &mut FxHasher, range: &Range<usize>) {
-    range.start.hash(hasher);
-    range.end.hash(hasher);
-}
-
 fn streamed_diff_text_text_hash(spec: &StreamedDiffTextPaintSpec) -> u64 {
     spec.raw_text.identity_hash_without_loading()
 }
@@ -311,14 +265,6 @@ fn streamed_diff_text_highlights_hash(spec: &StreamedDiffTextPaintSpec) -> u64 {
     spec.query.as_ref().hash(&mut hasher);
     spec.query_options.hash(&mut hasher);
     spec.query_emphasis.hash(&mut hasher);
-    for range in spec.word_ranges.iter() {
-        hash_range(&mut hasher, range);
-    }
-    spec.moved_ranges.len().hash(&mut hasher);
-    for range in spec.moved_ranges.iter() {
-        hash_range(&mut hasher, range);
-    }
-    spec.word_kind.hash(&mut hasher);
     match &spec.syntax {
         StreamedDiffTextSyntaxSource::None => {
             0u8.hash(&mut hasher);
@@ -345,129 +291,6 @@ fn streamed_diff_text_highlights_hash(spec: &StreamedDiffTextPaintSpec) -> u64 {
         }
     }
     hasher.finish()
-}
-
-fn hash_overlay_ranges(
-    base_highlights_hash: u64,
-    ranges: &[Range<usize>],
-    background_color: gpui::Hsla,
-    foreground_color: Option<gpui::Hsla>,
-) -> u64 {
-    let mut hasher = FxHasher::default();
-    base_highlights_hash.hash(&mut hasher);
-    hash_rgba(&mut hasher, background_color.into_color());
-    if let Some(foreground_color) = foreground_color {
-        hash_rgba(&mut hasher, foreground_color.into_color());
-    }
-    for range in ranges {
-        range.start.hash(&mut hasher);
-        range.end.hash(&mut hasher);
-    }
-    hasher.finish()
-}
-
-/// Overlay the word background and keep any syntax foreground already in place.
-fn overlay_background_ranges_on_styled_text(
-    base: &CachedDiffStyledText,
-    ranges: &[Range<usize>],
-    background_color: gpui::Hsla,
-    foreground_color: Option<gpui::Hsla>,
-) -> CachedDiffStyledText {
-    if ranges.is_empty() || base.text.is_empty() {
-        return base.clone();
-    }
-
-    let base_highlights = base.highlights.as_ref();
-    if base_highlights.is_empty() {
-        let mut merged = Vec::with_capacity(ranges.len());
-        for range in ranges.iter().cloned() {
-            push_or_extend_highlight(
-                &mut merged,
-                range,
-                HighlightStyle {
-                    color: foreground_color,
-                    background_color: Some(background_color),
-                    ..HighlightStyle::default()
-                },
-            );
-        }
-        return CachedDiffStyledText {
-            text: base.text.clone(),
-            highlights: Arc::from(merged),
-            highlights_hash: hash_overlay_ranges(
-                base.highlights_hash,
-                ranges,
-                background_color,
-                foreground_color,
-            ),
-            text_hash: base.text_hash,
-        };
-    }
-
-    let mut merged = Vec::with_capacity(base_highlights.len() + ranges.len() * 2);
-    let mut base_ix = 0usize;
-    let mut range_ix = 0usize;
-    let mut cursor = 0usize;
-    let text_len = base.text.len();
-    let default_style = HighlightStyle::default();
-
-    while cursor < text_len {
-        while base_ix < base_highlights.len() && base_highlights[base_ix].0.end <= cursor {
-            base_ix += 1;
-        }
-        while range_ix < ranges.len() && ranges[range_ix].end <= cursor {
-            range_ix += 1;
-        }
-
-        let active_base = base_highlights
-            .get(base_ix)
-            .filter(|(range, _)| range.start <= cursor && range.end > cursor);
-        let active_range = ranges
-            .get(range_ix)
-            .filter(|range| range.start <= cursor && range.end > cursor);
-
-        let mut next_boundary = text_len;
-        if let Some((range, _)) = active_base {
-            next_boundary = next_boundary.min(range.end.min(text_len));
-        } else if let Some((range, _)) = base_highlights.get(base_ix) {
-            next_boundary = next_boundary.min(range.start.min(text_len));
-        }
-        if let Some(range) = active_range {
-            next_boundary = next_boundary.min(range.end.min(text_len));
-        } else if let Some(range) = ranges.get(range_ix) {
-            next_boundary = next_boundary.min(range.start.min(text_len));
-        }
-
-        if next_boundary <= cursor {
-            break;
-        }
-
-        let mut style = active_base.map(|(_, style)| *style).unwrap_or_default();
-        if active_range.is_some() {
-            style.background_color = Some(background_color);
-            if style.color.is_none() {
-                style.color = foreground_color;
-            }
-        }
-
-        if style != default_style {
-            push_or_extend_highlight(&mut merged, cursor..next_boundary, style);
-        }
-
-        cursor = next_boundary;
-    }
-
-    CachedDiffStyledText {
-        text: base.text.clone(),
-        highlights: Arc::from(merged),
-        highlights_hash: hash_overlay_ranges(
-            base.highlights_hash,
-            ranges,
-            background_color,
-            foreground_color,
-        ),
-        text_hash: base.text_hash,
-    }
 }
 
 fn should_apply_query_overlay_to_streamed_slice(
@@ -520,39 +343,6 @@ fn streamed_diff_text_relative_prepared_highlights(
         *language,
         abs_start..abs_end,
     )
-}
-
-/// Use the same theme colors for changed and moved words as ordinary rows,
-/// clipping each set of marks to the visible slice.
-fn overlay_word_washes(
-    theme: AppTheme,
-    mut base: CachedDiffStyledText,
-    spec: &StreamedDiffTextPaintSpec,
-    slice_range: &Range<usize>,
-) -> CachedDiffStyledText {
-    let washes = [
-        (spec.word_ranges.as_ref(), spec.word_kind),
-        (
-            spec.moved_ranges.as_ref(),
-            Some(crate::theme::DiffColorKind::Modified),
-        ),
-    ];
-    for (ranges, kind) in washes {
-        let Some(kind) = kind.filter(|_| !ranges.is_empty()) else {
-            continue;
-        };
-        let clipped = clip_ranges_to_slice(ranges, slice_range);
-        if !clipped.is_empty() {
-            let (background, foreground) = diff_text::word_highlight_colors(theme, kind);
-            base = overlay_background_ranges_on_styled_text(
-                &base,
-                clipped.as_slice(),
-                background.into_color(),
-                foreground.map(IntoColor::into_color),
-            );
-        }
-    }
-    base
 }
 
 pub(super) fn build_streamed_diff_slice_styled_text(
@@ -685,8 +475,6 @@ pub(super) fn build_streamed_diff_slice_styled_text(
             }
         }
     };
-
-    base = overlay_word_washes(theme, base, spec, &resolved_slice_range);
 
     if let Some(matcher) = spec.query_matcher.as_deref()
         && should_apply_query_overlay_to_streamed_slice(

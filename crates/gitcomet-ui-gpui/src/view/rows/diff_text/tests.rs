@@ -1,3 +1,4 @@
+use super::build::word_highlight_colors;
 use super::*;
 use palette::IntoColor;
 

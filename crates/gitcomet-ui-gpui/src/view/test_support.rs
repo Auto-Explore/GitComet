@@ -590,10 +590,6 @@ pub(in crate::view) fn diff_case_mode(view: &GitCometView, cx: &gpui::App) -> Di
     view.ui_model.read(cx).preferences.diff.case_mode
 }
 
-pub(in crate::view) fn diff_layout_mode(view: &GitCometView, cx: &gpui::App) -> DiffLayoutMode {
-    view.ui_model.read(cx).preferences.diff.layout_mode
-}
-
 pub(in crate::view) fn diff_reveal_whitespace_chars(view: &GitCometView) -> bool {
     view.diff_reveal_whitespace_chars
 }
@@ -610,10 +606,44 @@ pub(in crate::view) fn diff_show_line_numbers(view: &GitCometView) -> bool {
     view.diff_show_line_numbers
 }
 
+fn diff_pane_theme(view: &GitCometView, app: &App) -> AppTheme {
+    view.diff_renderer.read(app).theme
+}
+
+/// `view`, its window and its diff pane colour diffs with `palette`, as the
+/// view's theme defines it.
+pub(in crate::view) fn assert_diff_palette(
+    view: &GitCometView,
+    app: &App,
+    palette: crate::appearance::DiffPalette,
+) {
+    let metrics = crate::appearance::current(app);
+    assert_eq!(metrics.diff_palette, palette);
+    let colors = |diff_palette| {
+        let metrics = crate::appearance::Appearance {
+            diff_palette,
+            ..metrics
+        };
+        view.theme.with_appearance(metrics).colors.diff
+    };
+    let window_theme = AppTheme::for_window(app, view.window_handle.window_id()).unwrap();
+    for (owner, theme) in [
+        ("view", view.theme),
+        ("window", window_theme),
+        ("diff pane", diff_pane_theme(view, app)),
+    ] {
+        assert_eq!(theme.metrics.diff_palette, palette, "{owner}");
+        assert_eq!(theme.colors.diff, colors(palette), "{owner}");
+    }
+    for other in crate::appearance::DiffPalette::ALL {
+        assert_eq!(colors(other) == colors(palette), other == palette);
+    }
+}
+
 pub(in crate::view) fn assert_italic_comments(view: &GitCometView, app: &App, enabled: bool) {
     assert_eq!(crate::appearance::current(app).italic_comments, enabled);
     assert_eq!(view.theme.metrics.italic_comments, enabled);
-    let theme = view.diff_renderer.read(app).theme;
+    let theme = diff_pane_theme(view, app);
     assert_eq!(theme.metrics.italic_comments, enabled);
     let expected = if enabled {
         gpui::FontStyle::Italic

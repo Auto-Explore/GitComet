@@ -84,7 +84,7 @@ fn stash_collapsed_headers_scroll_with_text_while_hunk_checks_stay_pinned(
                 .find(|row| row.text.as_ref() == "inserted")
                 .unwrap();
             assert!(
-                added.highlights.iter().all(|(_, _, bg)| bg.is_none()),
+                added.word_fills.is_empty(),
                 "an insertion has no changed words on top of its line tint"
             );
         });

@@ -863,3 +863,68 @@ fn a_comparison_cancelled_mid_match_stops() {
     let new: Vec<u32> = (1000..1200).collect();
     assert!(matched_pairs(&old, &new, &cancel).is_err());
 }
+
+/// A comment line removed whole is marked whole: its continuation marker is
+/// layout only while some of the comment stays.
+#[test]
+fn a_comment_line_that_changed_whole_is_marked_with_its_marker() {
+    assert_eq!(
+        marked(
+            "// Tracking is process-wide. Tests can\n// inflate a sample.\nlet a = 1;",
+            "let a = 2;",
+            &RUST
+        ),
+        Some((
+            lines(&[
+                &["// Tracking is process-wide. Tests can"],
+                &["// inflate a sample."],
+                &["1"]
+            ]),
+            lines(&[&["2"]])
+        ))
+    );
+    // A rewrapped comment that kept a word on the line keeps its marker plain.
+    assert_eq!(
+        marked(
+            "// one two\n// three four",
+            "// one two\n// three five",
+            &RUST
+        ),
+        Some((lines(&[&[], &["four"]]), lines(&[&[], &["five"]])))
+    );
+}
+
+/// A continuation line reworded on both sides is still a comment, so its
+/// marker stays plain on both, as a comment's first line does.
+#[test]
+fn a_reworded_continuation_line_marks_only_its_words() {
+    assert_eq!(
+        marked("// one\n// two", "// one\n// three", &RUST),
+        Some((lines(&[&[], &["two"]]), lines(&[&[], &["three"]])))
+    );
+    assert_eq!(
+        marked("/* one\n * two */", "/* one\n * three */", &C_LIKE),
+        Some((lines(&[&[], &["two"]]), lines(&[&[], &["three"]])))
+    );
+}
+
+/// Code commented out or in under a comment keeps its words matched, so the
+/// marker is whitespace's to mark, once, with whitespace changes shown.
+#[test]
+fn uncommenting_a_line_under_a_comment_marks_no_text_twice() {
+    for (old, new) in [
+        ("// note\n// foo", "// note\nfoo"),
+        ("// note\nfoo", "// note\n// foo"),
+    ] {
+        for ignore_whitespace in [false, true] {
+            let marks =
+                marked_with(old, new, &RUST, false, ignore_whitespace).expect("a judged block");
+            for side in [&marks.0, &marks.1] {
+                assert!(
+                    side[1].iter().any(|text| text.contains("foo")),
+                    "{old:?} -> {new:?}: {marks:?}"
+                );
+            }
+        }
+    }
+}

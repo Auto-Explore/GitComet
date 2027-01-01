@@ -82,7 +82,6 @@ impl CommitMenuRefs {
 pub(in crate::view) enum DiffViewOption {
     Whitespace(DiffWhitespaceMode),
     Case(DiffCaseMode),
-    Layout(DiffLayoutMode),
     RevealWhitespace(bool),
     WordWrap(bool),
     LineNumbers(bool),

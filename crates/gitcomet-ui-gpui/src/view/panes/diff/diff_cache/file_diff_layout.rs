@@ -165,6 +165,12 @@ struct PlanBlock {
 }
 
 fn plan_blocks(plan: &FileDiffPlan) -> Vec<PlanBlock> {
+    // A one-for-one line edit can't rewrap text. Keep the line comparison
+    // there, and at EOF if changing the final newline needs to stay visible.
+    let candidate = |block: &PlanBlock| {
+        (block.old_lines.len() != 1 || block.new_lines.len() != 1)
+            && (block.split_rows.end != plan.row_count || plan.eof_newline.is_none())
+    };
     let mut blocks = Vec::new();
     let mut open: Option<PlanBlock> = None;
     let (mut split, mut inline, mut old, mut new) = (0, 0, 0, 0);
@@ -184,7 +190,7 @@ fn plan_blocks(plan: &FileDiffPlan) -> Vec<PlanBlock> {
             FileDiffPlanRun::Add { new_start, len } => (old, 0, new_start, len),
         };
         if matches!(run, FileDiffPlanRun::Context { .. }) {
-            blocks.extend(open.take());
+            blocks.extend(open.take().filter(candidate));
         } else {
             let block = open.get_or_insert(PlanBlock {
                 split_rows: split..split,
@@ -202,7 +208,7 @@ fn plan_blocks(plan: &FileDiffPlan) -> Vec<PlanBlock> {
         old = old_start + old_len;
         new = new_start + new_len;
     }
-    blocks.extend(open);
+    blocks.extend(open.filter(candidate));
     blocks
 }
 
@@ -258,7 +264,13 @@ pub(super) fn compare_layout(
     comparison: DiffComparison,
     cancel: &CancellationToken,
 ) -> Result<Option<LayoutTable>, FileDiffCacheError> {
-    let blocks = plan_blocks(plan);
+    if [old_source, new_source]
+        .iter()
+        .any(|side| side.source_len == 0 || side.source_len > super::LAYOUT_MAX_SIDE_BYTES)
+    {
+        return Ok(None);
+    }
+    let mut blocks = plan_blocks(plan);
     if blocks.is_empty() {
         return Ok(None);
     }
@@ -266,6 +278,20 @@ pub(super) fn compare_layout(
     else {
         return Ok(None);
     };
+    // A pure insertion or deletion can only be layout if it's blank.
+    // Check this before lexing the unchanged lines leading up to it.
+    let blank = |source: &IndexedFileDiffSource, text: &str, lines: &Range<usize>| {
+        lines.clone().all(|ix| {
+            source
+                .line_byte_range(ix)
+                .and_then(|range| text.get(range))
+                .is_some_and(|line| line.trim().is_empty())
+        })
+    };
+    blocks.retain(|block| {
+        (!block.old_lines.is_empty() || blank(new_source, &new_text, &block.new_lines))
+            && (!block.new_lines.is_empty() || blank(old_source, &old_text, &block.old_lines))
+    });
     let (Some(old_sides), Some(new_sides)) = (
         side_blocks(
             old_source,
@@ -299,7 +325,11 @@ pub(super) fn compare_layout(
             cancel,
         )
         .map_err(|_| FileDiffCacheError::Cancelled)?;
-        judged.extend(compared.map(|compared| LayoutBlock::new(block, compared)));
+        if let Some(compared) = compared
+            && compared.rewrapped
+        {
+            judged.push(LayoutBlock::new(block, compared));
+        }
     }
     Ok((!judged.is_empty()).then_some(LayoutTable { blocks: judged }))
 }

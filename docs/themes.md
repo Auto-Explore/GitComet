@@ -29,16 +29,22 @@ GitComet Dark.
 | Eldritch Cthulhu, Eldritch Abyss | Eldritch Dusk | [Eldritch](https://github.com/eldritch-theme/eldritch) |
 
 Ported themes keep their upstream backgrounds and hues. Every bundled theme
-meets WCAG AA: 4.5:1 for all text (including placeholders, line numbers and
-text on selected or hovered rows), and 3:1 for the focus ring, the selection
-indicator and syntax on diff, selection and search highlights. Where a colour
-falls short, GitComet shifts its lightness, or fades a highlight, until it
-reaches that ratio.
+meets WCAG AA: 4.5:1 for text (including placeholders, line numbers and text
+on selected or hovered rows; changed words are covered below), and 3:1 for the focus ring, the selection
+indicator and syntax on changed rows, selections and search highlights. Where
+a colour falls short, GitComet shifts its lightness, or fades a highlight,
+until it reaches that ratio.
 
-Each changed-word wash stands out from the row it is painted over, plain or
-selected. `diff.modified.word_background` also marks text a line break moved
-under [Ignore layout changes](diff-comparison.md#moved-text), and stands out over
-added and removed rows.
+A changed line's fills step up in strength: the row, the focused row, the
+line-number cells, then the changed words. Each changed-word fill stands out
+from the row it is painted over, plain or focused. `diff.modified.word_background`
+also marks [text moved by a line break](diff-comparison.md#moved-text) and
+stands out over added and removed rows.
+
+Plain code keeps 4.5:1 on a changed-word fill. One Dark Pro, Solarized Dark and
+Solarized Light have fainter text of their own, and keep 3:1 there. Syntax
+colours on a changed-word fill are not held to a ratio. The orange and blue
+diff colours meet the same rules as the red and green ones.
 
 ## Theme File Location
 
@@ -120,12 +126,55 @@ Each theme file is a bundle with a bundle name and one or more themes. The examp
           "search_match_background": "#3b2d1bff",
           "search_match_foreground": "#ffc06aff",
           "bracket_match_background": "#ffffff26",
-          "indent_guide": "#ffffff14"
+          "indent_guide": "#ffffff14",
+          "diff_filler_background": "#171a21ff",
+          "diff_filler_hatch": "#2f3239ff"
         },
         "diff": {
-          "added": { "foreground": "#b9f2c0ff", "background": "#163322ff", "word_background": "#b9f2c038", "focused_background": "#b9f2c033" },
-          "removed": { "foreground": "#ffc4ccff", "background": "#40171dff", "word_background": "#ffc4cc38", "focused_background": "#ffc4cc33" },
-          "modified": { "foreground": "#ffc06aff", "background": "#3b2d1bff", "word_background": "#ffc06a38", "focused_background": "#ffc06a33" }
+          "added": {
+            "foreground": "#b9f2c0ff",
+            "background": "#1e2527ff",
+            "focused_background": "#263030ff",
+            "gutter_background": "#2e3b38ff",
+            "word_background": "#384842ff"
+          },
+          "removed": {
+            "foreground": "#ffc4ccff",
+            "background": "#232128ff",
+            "focused_background": "#2f2a31ff",
+            "gutter_background": "#3b333aff",
+            "word_background": "#4a3e44ff"
+          },
+          "modified": {
+            "foreground": "#ffc06aff",
+            "background": "#232120ff",
+            "focused_background": "#2f2924ff",
+            "gutter_background": "#3b3228ff",
+            "word_background": "#4a3c2dff"
+          }
+        },
+        "diff_orange_blue": {
+          "added": {
+            "foreground": "#8cb8ffff",
+            "background": "#162031ff",
+            "focused_background": "#182843ff",
+            "gutter_background": "#1a3054ff",
+            "word_background": "#1b396aff"
+          },
+          "removed": {
+            "foreground": "#ffb667ff",
+            "background": "#291f14ff",
+            "focused_background": "#352717ff",
+            "gutter_background": "#412f1aff",
+            "word_background": "#54360eff"
+          },
+          "modified": {
+            "foreground": "#f199c3ff",
+            "background": "#261d21ff",
+            "focused_background": "#31242aff",
+            "gutter_background": "#3b2b33ff",
+            "word_background": "#48333eff"
+          }
         },
         "tooltip": { "background": "#0b0e14ff", "foreground": "#f5f7fbff" },
         "scrollbar": {
@@ -291,11 +340,11 @@ GitComet rejects files with misspelled tokens.
 - `editor`: `background`, `foreground`, `gutter_background`, `line_number`,
   `cursor`, `selection_background`, `search_match_background`,
   `search_match_foreground`, `bracket_match_background`,
-  `occurrence_highlight_background`, `indent_guide`
+  `occurrence_highlight_background`, `indent_guide`, `diff_filler_background`,
+  `diff_filler_hatch`
 - Each `diff` group (`added`, `removed`, `modified`) contains `foreground`,
-  `background`, `word_background`, and `focused_background`. Added and removed
-  lines use the group's `foreground` for line numbers. Code keeps its syntax
-  colors and uses `editor.foreground` for plain text, including changed words.
+  `background`, `focused_background`, `gutter_background`, and `word_background`
+- `diff_orange_blue` has the same groups and tokens as `diff`
 - `tooltip`: `background`, `foreground`
 - `scrollbar`: `thumb`, `thumb_hover`, `thumb_pressed` (accepted for compatibility;
   dragged thumbs use `accent.foreground`)
@@ -333,6 +382,31 @@ panels: History, the open diff, the details pane and the embedded terminal. The
 diff's own rules, under its header and above its bottom bar, use `stroke.subtle`,
 so the diff's edge stays clearer than they are.
 
+### Diff colors
+
+A changed row is filled with its group's `background`, or `focused_background`
+under the keyboard focus. `gutter_background` fills its line-number cells and
+`word_background` its changed words. Added and removed lines use the group's
+`foreground` for line numbers, and a wholly added or removed file for the bar at
+its left edge. Code keeps its
+syntax colors and uses `editor.foreground` for plain text, including changed words.
+
+GitComet draws the diff with `diff_orange_blue` instead of `diff` when
+[Diff colors](appearance-and-push.md#diff-colors) is **Orange and blue**. Its
+`modified` group marks moved text on added and removed rows. The bundled themes
+use a pink there, which readers who cannot tell red from green can tell from
+both orange and blue.
+
+In a split diff, `editor.diff_filler_background` fills the side of a row that
+has no line, and `editor.diff_filler_hatch` draws diagonal lines over it.
+
+A theme that omits `gutter_background`, `diff_orange_blue` or the filler tokens
+gets washes over its own editor instead of the bundled values.
+`gutter_background` is the group's `foreground` at 18%, and the filler and its
+hatch are `editor.foreground` at 3% and 14%. Without `diff_orange_blue`,
+GitComet uses its own orange, blue and pink at 8%, 13%, 18% and 24% for the
+row, focused row, line-number cells and changed words.
+
 ### Color value format
 
 Most color fields accept either:
@@ -350,8 +424,8 @@ channels, multiplied by alpha, must be at least 0.125 on a scale of 0 to 1.
 Sidebar colors, syntax colors, graph lanes and the documented radius extensions
 have their own defaults. If you omit both `graph_lane_palette` and
 `graph_lane_hues`, GitComet generates lane colors for your `appearance`.
-For other semantic UI colors, GitComet uses the matching bundled theme’s
-values. Set those colors explicitly to keep the palette consistent.
+Apart from the [derived diff tokens](#diff-colors), GitComet uses the matching
+bundled theme’s values for other semantic UI colors. Set those colors explicitly to keep the palette consistent.
 
 ## Syntax Schema
 

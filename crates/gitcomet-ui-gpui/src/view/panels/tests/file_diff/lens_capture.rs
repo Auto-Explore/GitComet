@@ -1,10 +1,10 @@
 //! GPU captures of the Diff Lens (#872) under the split diff, for looking at
 //! rather than asserting.
 
+#[cfg(target_os = "linux")]
+use super::capture_support::{capture, draw_frame, wait_for_pane};
 use super::*;
 use gitcomet_core::file_diff::FileDiffRowKind;
-
-const CAPTURE_ROUNDS: usize = 50;
 
 /// The reporter's example (a line where only its end changed), a pure
 /// insertion, and a line long enough that its change starts out of view.
@@ -46,27 +46,6 @@ fn atlas_fixture() -> (String, String, String) {
          +{long}and the new ending.\n"
     );
     (old, new, patch)
-}
-
-#[cfg(target_os = "linux")]
-fn capture(
-    cx: &mut gpui::HeadlessAppContext,
-    handle: gpui::WindowHandle<super::super::super::GitCometView>,
-    path: &std::path::Path,
-) {
-    // Twice: a row's first frame can place the lens's scroll on the next.
-    for _ in 0..2 {
-        cx.run_until_parked();
-        cx.update_window(handle.into(), |_, window, app| {
-            window.refresh();
-            let _ = window.draw(app);
-        })
-        .unwrap();
-    }
-    cx.capture_screenshot(handle.into())
-        .unwrap()
-        .save(path)
-        .unwrap();
 }
 
 #[test]
@@ -135,19 +114,9 @@ fn diff_lens_visual_capture() {
             });
         })
         .unwrap();
-    for _ in 0..CAPTURE_ROUNDS {
-        cx.run_until_parked();
-        let ready = handle
-            .read_with(&cx, |view, app| {
-                let pane = view.diff_pane().read(app);
-                pane.file_diff_cache_target == Some(target.clone()) && pane.diff_visible_len() > 0
-            })
-            .unwrap();
-        if ready {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
+    wait_for_pane(&mut cx, handle, "the Markdown diff rows", |pane| {
+        pane.file_diff_cache_target == Some(target.clone()) && pane.diff_visible_len() > 0
+    });
 
     // The visible rows of each changed kind, in order.
     let rows_of = |cx: &mut gpui::HeadlessAppContext, kind: FileDiffRowKind| {
@@ -199,6 +168,8 @@ fn diff_lens_visual_capture() {
                     });
                 })
                 .unwrap();
+            // Twice: a row's first frame can place the lens's scroll on the next.
+            draw_frame(&mut cx, handle);
             capture(
                 &mut cx,
                 handle,

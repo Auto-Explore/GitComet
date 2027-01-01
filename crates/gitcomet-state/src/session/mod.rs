@@ -49,6 +49,8 @@ macro_rules! settings_struct {
             pub editor_font_family: Option<String>,
             pub use_font_ligatures: Option<bool>,
             pub italic_comments: Option<bool>,
+            /// The key of the colour pair that marks removed and added lines.
+            pub diff_palette: Option<String>,
             pub date_time_format: Option<String>,
             pub timezone: Option<String>,
             pub show_timezone: Option<bool>,
@@ -63,7 +65,6 @@ macro_rules! settings_struct {
             pub diff_stream: Option<bool>,
             pub diff_whitespace_mode: Option<String>,
             pub diff_case_mode: Option<String>,
-            pub diff_layout_mode: Option<String>,
             pub diff_engine: Option<String>,
             pub diff_view_mode: Option<String>,
             pub annotate_enabled: Option<bool>,
@@ -298,6 +299,8 @@ pub(crate) struct UiSessionFile {
     #[serde(default, deserialize_with = "lenient")]
     italic_comments: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
+    diff_palette: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     date_time_format: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     timezone: Option<String>,
@@ -323,8 +326,6 @@ pub(crate) struct UiSessionFile {
     diff_whitespace_mode: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     diff_case_mode: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    diff_layout_mode: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     diff_engine: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -652,6 +653,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         font_fallback_families: file.font_fallback_families.unwrap_or_default(),
         use_font_ligatures: file.use_font_ligatures,
         italic_comments: file.italic_comments,
+        diff_palette: file.diff_palette,
         date_time_format: file.date_time_format,
         timezone: file.timezone,
         show_timezone: file.show_timezone,
@@ -665,7 +667,6 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         diff_stream: file.diff_stream,
         diff_whitespace_mode: file.diff_whitespace_mode,
         diff_case_mode: file.diff_case_mode,
-        diff_layout_mode: file.diff_layout_mode,
         diff_engine: file.diff_engine,
         diff_view_mode: file.diff_view_mode,
         annotate_enabled: file.annotate_enabled,

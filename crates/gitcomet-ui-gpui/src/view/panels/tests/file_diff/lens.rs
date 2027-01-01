@@ -71,7 +71,9 @@ fn land_on(
             });
         });
     });
-    draw_and_drain_test_window(cx);
+    // Let a change in scrollbar visibility settle without forcing a redraw.
+    cx.update(|window, app| window.simulate_next_frame(app));
+    cx.run_until_parked();
 }
 
 #[gpui::test]
@@ -92,7 +94,7 @@ fn the_diff_lens_shows_only_when_chosen_and_in_split(cx: &mut gpui::TestAppConte
 
     assert!(cx.debug_bounds("diff_lens").is_none(), "off until chosen");
     set_lens(cx, &view, true);
-    assert!(cx.debug_bounds("diff_lens").is_some(), "on in Split");
+    let strip = cx.debug_bounds("diff_lens").expect("on in Split");
     // The text area scrolls, so it clips: it must hold both lines whole.
     let row_height = cx.update(|_window, app| {
         let percent = crate::ui_scale::UiScale::current(app).percent();
@@ -102,13 +104,18 @@ fn the_diff_lens_shows_only_when_chosen_and_in_split(cx: &mut gpui::TestAppConte
             .theme
             .editor_row_height(percent)
     });
+    let text = cx
+        .debug_bounds("diff_lens_text")
+        .expect("the lens text area");
+    assert_eq!(text.size.height, row_height * 2.0);
     assert_eq!(
-        cx.debug_bounds("diff_lens_text")
-            .expect("the lens text area")
-            .size
-            .height,
-        row_height * 2.0
+        text.top() - strip.top() - px(1.0),
+        strip.bottom() - text.bottom(),
+        "short lines have equal padding inside the top border"
     );
+    land_on(cx, &view, 0);
+    assert_eq!(lens_sides(cx, &view), None);
+    assert_eq!(cx.debug_bounds("diff_lens"), Some(strip), "empty lens");
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -817,6 +824,18 @@ index 1111111..2222222 100644
         offset < px(-1.0),
         "the far change scrolls into view: {offset:?}"
     );
+    let height = |cx: &mut gpui::VisualTestContext| {
+        cx.debug_bounds("diff_lens").expect("the lens").size.height
+    };
+    let with_scrollbar = height(cx);
+    land_on(cx, &view, 0);
+    assert_eq!(
+        with_scrollbar,
+        height(cx) + crate::view::components::Scrollbar::gutter(),
+        "leaving the long line releases the scrollbar space"
+    );
+    land_on(cx, &view, stops[0]);
+    assert_eq!(height(cx), with_scrollbar);
 }
 
 /// The lens text starts where the rows' text does: past the line numbers

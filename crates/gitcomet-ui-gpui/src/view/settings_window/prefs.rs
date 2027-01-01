@@ -809,20 +809,6 @@ impl SettingsWindowView {
         cx.notify();
     }
 
-    pub(super) fn set_diff_layout_mode(
-        &mut self,
-        next: DiffLayoutMode,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.diff_layout_mode == next {
-            return;
-        }
-
-        self.diff_layout_mode = next;
-        self.save_and_broadcast(PreferenceChange::DiffLayoutMode(next), cx);
-        cx.notify();
-    }
-
     pub(super) fn set_diff_view_mode(&mut self, next: DiffViewMode, cx: &mut gpui::Context<Self>) {
         if self.diff_view_mode == next {
             return;
@@ -1488,6 +1474,17 @@ impl SettingsWindowView {
         }
         next.italic_comments = enabled;
         self.appearance_metrics = next;
+        self.publish_appearance(cx);
+    }
+
+    pub(super) fn set_diff_palette(&mut self, palette: DiffPalette, cx: &mut gpui::Context<Self>) {
+        let mut next = crate::appearance::current(cx);
+        if next.diff_palette == palette {
+            return;
+        }
+        next.diff_palette = palette;
+        self.appearance_metrics = next;
+        self.expanded_section = None;
         self.publish_appearance(cx);
     }
 

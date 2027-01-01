@@ -366,18 +366,23 @@ impl DiffRenderer {
     }
 
     /// The theme diff rows paint with: a hosted pane's own row colours over
-    /// the window's theme.
+    /// the window's theme. A row the host recolours takes its line-number
+    /// cells with it, so they do not keep the theme's tint.
     pub(in crate::view) fn row_theme(&self) -> AppTheme {
         let mut theme = self.theme;
         let Some(decor) = self.hosted_decor.as_ref() else {
             return theme;
         };
         let style = decor.options.style;
-        if let Some(color) = style.added_background {
-            theme.colors.diff.added.background = color.into_color();
-        }
-        if let Some(color) = style.removed_background {
-            theme.colors.diff.removed.background = color.into_color();
+        let diff = &mut theme.colors.diff;
+        for (set, background) in [
+            (&mut diff.added, style.added_background),
+            (&mut diff.removed, style.removed_background),
+        ] {
+            if let Some(color) = background {
+                set.background = color.into_color();
+                set.gutter_background = set.background;
+            }
         }
         if let Some(color) = style.context_background {
             theme.colors.editor.background = color.into_color();

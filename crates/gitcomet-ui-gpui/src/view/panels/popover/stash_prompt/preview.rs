@@ -239,7 +239,6 @@ impl PopoverHost {
         diff.engine = DiffEngine::LineByLine;
         diff.whitespace_mode = Default::default();
         diff.case_mode = Default::default();
-        diff.layout_mode = Default::default();
         diff.annotate_enabled = false;
         diff
     }
@@ -537,7 +536,6 @@ impl Draft {
             diff.content_mode = pane.diff_content_mode;
             diff.whitespace_mode = pane.diff_comparison.whitespace;
             diff.case_mode = pane.diff_comparison.case;
-            diff.layout_mode = pane.diff_comparison.layout;
             diff.lens = pane.diff_lens.enabled;
             diff.reveal_whitespace_chars = pane.reveal_whitespace_chars;
             diff.word_wrap = pane.diff_word_wrap;

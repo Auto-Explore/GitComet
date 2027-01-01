@@ -1,4 +1,4 @@
-//! Ignore layout changes (#883) in the diff viewer: the reporter's rewrap
+//! Automatic layout comparison (#883) in the diff viewer: the reporter's rewrap
 //! marks only its real edit, a line break that may change meaning marks the
 //! text it moved, and every write takes the whole compared block.
 
@@ -143,12 +143,11 @@ fn change_repo(
     repo
 }
 
-/// A change's whole-file diff in `diff_view`, compared under `layout`.
+/// A change's whole-file diff using the default comparison.
 fn open_change<'a>(
     cx: &'a mut gpui::TestAppContext,
     change: &Change,
     diff_view: DiffViewMode,
-    layout: DiffLayoutMode,
 ) -> (
     gpui::Entity<super::super::GitCometView>,
     &'a mut gpui::VisualTestContext,
@@ -173,19 +172,17 @@ fn open_change<'a>(
             // A Markdown file opens in its preview; these tests read its text.
             pane.rendered_preview_modes
                 .set(RenderedPreviewKind::Markdown, RenderedPreviewMode::Source);
-            pane.diff_view = diff_view;
-            pane.set_diff_layout_mode(layout, cx);
+            pane.set_diff_view_mode(diff_view, cx);
             cx.notify();
         });
     });
     wait_for_main_pane_condition(
         cx,
         &view,
-        "the change's file diff under the chosen comparison",
+        "the change's file diff",
         |pane| {
             pane.is_file_diff_view_active()
                 && pane.file_diff_cache_inflight.is_none()
-                && pane.file_diff_cache_comparison.layout == layout
                 && pane.diff_visible_len() > 0
                 && !pane.diff_nav_entries().is_empty()
         },
@@ -267,7 +264,7 @@ fn assert_whole_block(patch: &str, case: &str) {
 
 #[gpui::test]
 fn the_rewrap_marks_only_the_renamed_column_in_split(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = open_change(cx, &REWRAP, DiffViewMode::Split, DiffLayoutMode::Ignore);
+    let (view, cx) = open_change(cx, &REWRAP, DiffViewMode::Split);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_pane().update(cx, |pane, _cx| {
@@ -308,7 +305,7 @@ fn the_rewrap_marks_only_the_renamed_column_in_split(cx: &mut gpui::TestAppConte
 
 #[gpui::test]
 fn the_rewrap_marks_only_the_renamed_column_in_inline(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = open_change(cx, &REWRAP, DiffViewMode::Inline, DiffLayoutMode::Ignore);
+    let (view, cx) = open_change(cx, &REWRAP, DiffViewMode::Inline);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_pane().update(cx, |pane, _cx| {
@@ -338,31 +335,12 @@ fn the_rewrap_marks_only_the_renamed_column_in_inline(cx: &mut gpui::TestAppCont
     });
 }
 
-/// The ordinary comparison marks the rewrap's whole tail, which the mode
-/// leaves out.
-#[gpui::test]
-fn the_ordinary_comparison_marks_the_wrap_too(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = open_change(cx, &REWRAP, DiffViewMode::Split, DiffLayoutMode::Exact);
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            this.diff_pane().update(cx, |pane, _cx| {
-                let from = visible_ix_for_line(pane, "FROM Messages;");
-                let from_row = pane.diff_mapped_ix_for_visible_ix(from).unwrap();
-                assert_eq!(
-                    pane.file_diff_split_visual_kind(from_row),
-                    FileDiffRowKind::Add
-                );
-            });
-        });
-    });
-}
-
 /// Every write touching the block takes all of it, so the rewrap is never
 /// staged halfway: the changed row alone would leave `FROM Messages;` out.
 #[gpui::test]
 fn writes_take_the_whole_compared_block(cx: &mut gpui::TestAppContext) {
     for diff_view in [DiffViewMode::Split, DiffViewMode::Inline] {
-        let (view, cx) = open_change(cx, &REWRAP, diff_view, DiffLayoutMode::Ignore);
+        let (view, cx) = open_change(cx, &REWRAP, diff_view);
         let case = format!("{diff_view:?}");
         let (focused, selected, gutter, discard) = cx.update(|_window, app| {
             view.update(app, |this, cx| {
@@ -388,15 +366,15 @@ fn writes_take_the_whole_compared_block(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn the_stage_gutter_says_it_stages_the_block(cx: &mut gpui::TestAppContext) {
-    for (layout, expected) in [
-        (DiffLayoutMode::Exact, "Stage line"),
-        (DiffLayoutMode::Ignore, "Stage block"),
+fn the_stage_gutter_distinguishes_rewraps_from_line_edits(cx: &mut gpui::TestAppContext) {
+    for (change, line, expected) in [
+        (&REWRAP, "SELECT Id, State", "Stage block"),
+        (&STRUCTURAL, "    let a = 2;", "Stage line"),
     ] {
-        let (view, cx) = open_change(cx, &REWRAP, DiffViewMode::Inline, layout);
+        let (view, cx) = open_change(cx, change, DiffViewMode::Inline);
         let cell = cx.update(|_window, app| {
             let pane = view.read(app).diff_pane().read(app);
-            let visible_ix = visible_ix_for_line(pane, "SELECT Id, State");
+            let visible_ix = visible_ix_for_line(pane, line);
             *pane
                 .diff_stage_gutter_cells
                 .get(&(visible_ix, DiffStageSlot::Inline))
@@ -407,43 +385,14 @@ fn the_stage_gutter_says_it_stages_the_block(cx: &mut gpui::TestAppContext) {
         assert_eq!(
             crate::view::test_support::tooltip_text(cx, &view).as_deref(),
             Some(expected),
-            "{layout:?}"
+            "{line:?}"
         );
     }
 }
 
+/// A directory has only Git's hunks, so the rewrapped line stays an addition.
 #[gpui::test]
-fn the_cog_sets_ignore_layout_changes(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = open_change(cx, &REWRAP, DiffViewMode::Split, DiffLayoutMode::Exact);
-    cx.simulate_resize(gpui::size(px(1000.0), px(640.0)));
-    draw_and_drain_test_window(cx);
-    let modes = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_window, app| {
-            let view = view.read(app);
-            (
-                crate::view::test_support::diff_layout_mode(view, app),
-                view.diff_pane().read(app).diff_comparison.layout,
-            )
-        })
-    };
-    let menu = cx
-        .debug_bounds("diff_action_menu")
-        .expect("the diff action menu button");
-    focus_diff_panel(cx, &view);
-    cx.simulate_click(menu.center(), Modifiers::default());
-    draw_and_drain_test_window(cx);
-    let entry = cx
-        .debug_bounds("context_menu_ignore_layout_changes")
-        .expect("the Ignore layout changes entry");
-    cx.simulate_click(entry.center(), Modifiers::default());
-    draw_and_drain_test_window(cx);
-    assert_eq!(modes(cx), (DiffLayoutMode::Ignore, DiffLayoutMode::Ignore));
-}
-
-/// A directory's diff has only Git's hunks, so the mode cannot know where a
-/// block starts; the cog says so instead of offering it.
-#[gpui::test]
-fn a_view_of_hunks_alone_disables_ignore_layout_changes(cx: &mut gpui::TestAppContext) {
+fn a_directory_keeps_the_ordinary_patch_comparison(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
         super::super::GitCometView::new(store, events, None, window, cx)
@@ -491,27 +440,19 @@ fn a_view_of_hunks_alone_disables_ignore_layout_changes(cx: &mut gpui::TestAppCo
             )
         },
     );
-    draw_and_drain_test_window(cx);
-    let menu = cx
-        .debug_bounds("diff_action_menu")
-        .expect("the diff action menu button");
-    focus_diff_panel(cx, &view);
-    cx.simulate_click(menu.center(), Modifiers::default());
-    draw_and_drain_test_window(cx);
-    assert!(
-        cx.debug_bounds("context_menu_layout_comparison_needs_full_text")
-            .is_some(),
-        "the cog says why the mode is unavailable"
-    );
-    assert!(
-        cx.debug_bounds("context_menu_ignore_layout_changes")
-            .is_none()
-    );
+    cx.update(|_, app| {
+        let pane = view.read(app).diff_pane().read(app);
+        assert!((0..pane.patch_diff_row_len()).any(|row| {
+            pane.patch_diff_row(row).is_some_and(|line| {
+                line.text.contains("FROM Messages;")
+                    && pane.patch_visual_line_kind(row) == DiffLineKind::Add
+            })
+        }));
+    });
     std::fs::remove_dir_all(&workdir).expect("cleanup the directory target");
 }
 
-/// A structural result has no lines to compare whitespace, case or layout
-/// on, so the cog names why each is unavailable.
+/// A structural result owns the comparison of whitespace and case.
 #[gpui::test]
 fn difftastic_disables_the_comparison_options(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::diff_engine::DiffEngine;
@@ -571,7 +512,6 @@ diff --git a/src/lib.rs b/src/lib.rs
     for selector in [
         "context_menu_whitespace_comparison_is_syntax_based",
         "context_menu_case_comparison_is_syntax_based",
-        "context_menu_layout_comparison_is_syntax_based",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }
@@ -588,7 +528,7 @@ fn row_for_line(pane: &DiffRenderer, text: &str) -> usize {
 /// parentheses stays layout.
 #[gpui::test]
 fn a_risky_break_marks_its_text_moved_in_split(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = open_change(cx, &MOVED, DiffViewMode::Split, DiffLayoutMode::Ignore);
+    let (view, cx) = open_change(cx, &MOVED, DiffViewMode::Split);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_pane().update(cx, |pane, _cx| {
@@ -650,10 +590,19 @@ fn inline_shows_a_compared_blocks_old_lines_then_its_new_lines(cx: &mut gpui::Te
     let old = |line: u32| (Some(line), None);
     let new = |line: u32| (None, Some(line));
     let both = |old: u32, new: u32| (Some(old), Some(new));
-    for (layout, expected, old_line_4_row, new_line_3_row) in [
-        (
-            DiffLayoutMode::Ignore,
-            vec![
+    let (view, cx) = open_change(cx, &MOVED_PROSE, DiffViewMode::Inline);
+    cx.update(|_window, app| {
+        let pane = view.read(app).diff_pane().read(app);
+        let lines: Vec<_> = (0..pane.diff_visible_len())
+            .filter_map(|visible_ix| {
+                let row = pane.diff_mapped_ix_for_visible_ix(visible_ix)?;
+                let line = pane.file_diff_inline_render_data(row)?;
+                Some((line.old_line, line.new_line))
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
                 both(1, 1),
                 both(2, 2),
                 old(3),
@@ -666,91 +615,47 @@ fn inline_shows_a_compared_blocks_old_lines_then_its_new_lines(cx: &mut gpui::Te
                 old(8),
                 old(9),
                 new(6),
-            ],
-            3,
-            6,
-        ),
-        (
-            DiffLayoutMode::Exact,
-            vec![
-                both(1, 1),
-                both(2, 2),
-                old(3),
-                new(3),
-                old(4),
-                new(4),
-                old(5),
-                old(6),
-                both(7, 5),
-                old(8),
-                new(6),
-                old(9),
-            ],
-            4,
-            3,
-        ),
-    ] {
-        let (view, cx) = open_change(cx, &MOVED_PROSE, DiffViewMode::Inline, layout);
-        cx.update(|_window, app| {
-            let pane = view.read(app).diff_pane().read(app);
-            let lines: Vec<_> = (0..pane.diff_visible_len())
-                .filter_map(|visible_ix| {
-                    let row = pane.diff_mapped_ix_for_visible_ix(visible_ix)?;
-                    let line = pane.file_diff_inline_render_data(row)?;
-                    Some((line.old_line, line.new_line))
-                })
-                .collect();
-            assert_eq!(lines, expected, "{layout:?}");
-            assert_eq!(
-                pane.file_diff_old_line_to_inline_row.get(3),
-                Some(old_line_4_row),
-                "{layout:?}: old line 4"
-            );
-            assert_eq!(
-                pane.file_diff_new_line_to_inline_row.get(2),
-                Some(new_line_3_row),
-                "{layout:?}: new line 3"
-            );
-        });
-    }
+            ]
+        );
+        assert_eq!(pane.file_diff_old_line_to_inline_row.get(3), Some(3));
+        assert_eq!(pane.file_diff_new_line_to_inline_row.get(2), Some(6));
+    });
 }
 
-/// The modified wash where the drawn inline row shows `text`'s byte
-/// `offset`, if any.
-fn inline_wash_at(pane: &DiffRenderer, text: &str, offset: usize) -> Option<gpui::Hsla> {
-    let row = row_for_line(pane, text);
-    let kind = pane
-        .file_diff_inline_render_data(row)
-        .expect("inline render data")
-        .kind;
-    let styled = pane
-        .diff_text_segments_cache_get(row, pane.file_diff_style_cache_epochs.inline_epoch(kind))
-        .expect("the drawn row's styled text");
-    styled
-        .highlights
-        .iter()
+/// The fill the drawn inline row paints under `text`'s byte `offset`, if any.
+fn inline_fill_at(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::GitCometView>,
+    text: &str,
+    offset: usize,
+) -> Option<gpui::Rgba> {
+    let visible_ix =
+        cx.update(|_window, app| visible_ix_for_line(view.read(app).diff_pane().read(app), text));
+    draw_paint_record_for_visible_ix(cx, view, visible_ix, DiffTextRegion::Inline)
+        .word_fills
+        .into_iter()
         .find(|(range, _)| range.contains(&offset))
-        .and_then(|(_, style)| style.background_color)
+        .map(|(_, color)| color)
 }
 
 #[gpui::test]
 fn a_risky_break_marks_its_text_moved_in_inline(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = open_change(cx, &MOVED, DiffViewMode::Inline, DiffLayoutMode::Ignore);
+    let (view, cx) = open_change(cx, &MOVED, DiffViewMode::Inline);
     cx.run_until_parked();
-    cx.update(|window, app| {
-        let _ = window.draw(app);
+    // The drawn rows fill the moved text, not just the lookup.
+    let moved_fill = cx.update(|_window, app| {
+        let theme = view.read(app).diff_pane().read(app).theme;
+        theme.colors.diff.modified.word_background
     });
+    assert_eq!(
+        inline_fill_at(cx, &view, "    return result", "    return ".len()),
+        Some(moved_fill)
+    );
+    assert_eq!(inline_fill_at(cx, &view, "    result", 4), Some(moved_fill));
+    assert_eq!(inline_fill_at(cx, &view, "    return result", 4), None);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_pane().update(cx, |pane, _cx| {
-                // The drawn rows wear the moved wash, not just the lookup.
-                let moved_wash: gpui::Hsla =
-                    pane.theme.colors.diff.modified.word_background.into_color();
-                assert_eq!(
-                    inline_wash_at(pane, "    return result", "    return ".len()),
-                    Some(moved_wash)
-                );
-                assert_eq!(inline_wash_at(pane, "    result", 4), Some(moved_wash));
                 let kind_and_moved = |pane: &mut DiffRenderer, text: &str| {
                     let row = row_for_line(pane, text);
                     (
@@ -779,7 +684,7 @@ fn a_risky_break_marks_its_text_moved_in_inline(cx: &mut gpui::TestAppContext) {
 /// wash there too; the row's layout-only side shows beside it, unmarked.
 #[gpui::test]
 fn the_lens_paints_moved_text_as_moved(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = open_change(cx, &MOVED, DiffViewMode::Split, DiffLayoutMode::Ignore);
+    let (view, cx) = open_change(cx, &MOVED, DiffViewMode::Split);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_pane().update(cx, |pane, cx| {
@@ -797,7 +702,7 @@ fn the_lens_paints_moved_text_as_moved(cx: &mut gpui::TestAppContext) {
                 assert!(!line.unmarked);
                 assert_eq!(new.text.as_ref(), "    return");
                 assert!(new.unmarked, "the row shows its new side unmarked");
-                assert!(new.marks.is_empty());
+                assert!(new.marks.changed.is_empty() && new.marks.moved.is_empty());
                 let styled =
                     pane.diff_lens_styled_text(&line, crate::theme::DiffColorKind::Removed, cx);
                 let wash = styled
@@ -813,8 +718,7 @@ fn the_lens_paints_moved_text_as_moved(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// GPU captures of the reporter's rewrap with the mode off and on, and of the
-/// cog menu offering it, for looking at rather than asserting.
+/// GPU captures of the rewrap in both views and of the diff menu.
 #[test]
 #[cfg(target_os = "linux")]
 #[ignore = "renders the layout comparison using the native text backend and a GPU"]
@@ -867,38 +771,29 @@ fn layout_changes_visual_capture() {
             .unwrap();
     };
     for diff_view in [DiffViewMode::Split, DiffViewMode::Inline] {
-        for layout in [DiffLayoutMode::Exact, DiffLayoutMode::Ignore] {
-            // Through the window, as the cog and Settings set it, so the
-            // menu's check follows too.
-            handle
-                .update(&mut cx, |view, _, cx| {
-                    view.diff_pane().update(cx, |pane, cx| {
-                        pane.set_diff_view_mode(diff_view, cx);
-                    });
-                    view.set_diff_layout_mode(layout, cx);
+        handle
+            .update(&mut cx, |view, _, cx| {
+                view.diff_pane().update(cx, |pane, cx| {
+                    pane.set_diff_view_mode(diff_view, cx);
+                });
+            })
+            .unwrap();
+        for _ in 0..CAPTURE_ROUNDS {
+            cx.run_until_parked();
+            let ready = handle
+                .read_with(&cx, |view, app| {
+                    let pane = view.diff_pane().read(app);
+                    pane.file_diff_cache_inflight.is_none()
+                        && pane.is_file_diff_view_active()
+                        && pane.diff_visible_len() > 0
                 })
                 .unwrap();
-            for _ in 0..CAPTURE_ROUNDS {
-                cx.run_until_parked();
-                let ready = handle
-                    .read_with(&cx, |view, app| {
-                        let pane = view.diff_pane().read(app);
-                        pane.file_diff_cache_inflight.is_none()
-                            && pane.file_diff_cache_comparison.layout == layout
-                            && pane.diff_visible_len() > 0
-                    })
-                    .unwrap();
-                if ready {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(50));
+            if ready {
+                break;
             }
-            let mode = match layout {
-                DiffLayoutMode::Exact => "exact",
-                DiffLayoutMode::Ignore => "ignore",
-            };
-            capture(&mut cx, &format!("{diff_view:?}-{mode}").to_lowercase());
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
+        capture(&mut cx, &format!("{diff_view:?}").to_lowercase());
     }
     handle
         .update(&mut cx, |view, window, cx| {
@@ -943,11 +838,6 @@ fn moved_text_visual_capture() {
     let handle = cx
         .open_window(gpui::size(px(1600.0), px(440.0)), |window, app| {
             app.new(|cx| super::super::GitCometView::new(store.clone(), events, None, window, cx))
-        })
-        .unwrap();
-    handle
-        .update(&mut cx, |view, _, cx| {
-            view.set_diff_layout_mode(DiffLayoutMode::Ignore, cx);
         })
         .unwrap();
 
@@ -1005,7 +895,6 @@ fn moved_text_visual_capture() {
                         .read_with(&cx, |view, app| {
                             let pane = view.diff_pane().read(app);
                             pane.file_diff_cache_inflight.is_none()
-                                && pane.file_diff_cache_comparison.layout == DiffLayoutMode::Ignore
                                 && pane.file_diff_cache_path.as_deref()
                                     == Some(std::path::Path::new(change.path))
                                 && pane.diff_visible_len() > 0
@@ -1213,11 +1102,6 @@ fn review_states_visual_capture() {
     };
     let light = AppTheme::gitcomet_light();
     let dark = AppTheme::gitcomet_dark();
-    handle
-        .update(&mut cx, |view, _, cx| {
-            view.set_diff_layout_mode(DiffLayoutMode::Ignore, cx)
-        })
-        .unwrap();
 
     for (name, theme) in [("light", light), ("dark", dark)] {
         // The lens on a layout row: both sides, the layout side unfilled.
@@ -1323,7 +1207,7 @@ fn review_states_visual_capture() {
         capture(&mut cx, &format!("stage-tooltip-{name}"));
         pointer(&mut cx, None);
 
-        // A directory's hunks: the cog says the mode needs full text.
+        // A directory's hunks have only patch rows.
         let mut repo = change_repo(RepoId(70975), &workdir, &REWRAP);
         set_test_file_status(
             &mut repo,
@@ -1372,7 +1256,7 @@ fn review_states_visual_capture() {
             pane.set_diff_engine_default(DiffEngine::LineByLine, cx)
         });
 
-        // The Settings window's Diff page, with its two new rows.
+        // The Settings window's Diff page.
         let settings = cx
             .open_window(gpui::size(px(1000.0), px(900.0)), |window, app| {
                 app.new(|cx| crate::view::settings_window::SettingsWindowView::new(window, cx))

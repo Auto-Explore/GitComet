@@ -126,6 +126,7 @@ pub(super) fn apply_ui_settings(
     apply_setting!(editor_font_family);
     apply_setting!(use_font_ligatures);
     apply_setting!(italic_comments);
+    apply_setting!(diff_palette);
     apply_setting!(date_time_format);
     apply_setting!(timezone);
     apply_setting!(show_timezone);
@@ -145,7 +146,6 @@ pub(super) fn apply_ui_settings(
     apply_setting!(diff_stream);
     apply_setting!(diff_whitespace_mode);
     apply_setting!(diff_case_mode);
-    apply_setting!(diff_layout_mode);
     apply_setting!(diff_engine);
     apply_setting!(diff_view_mode);
     apply_setting!(annotate_enabled);

@@ -1160,10 +1160,7 @@ fn ignore_case_applies_to_every_live_file(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn the_stream_cog_compares_layout_and_shows_one_lens_for_the_active_file(
-    cx: &mut gpui::TestAppContext,
-) {
-    use crate::view::DiffLayoutMode;
+fn the_stream_cog_shows_one_lens_for_the_active_file(cx: &mut gpui::TestAppContext) {
     use crate::view::test_support::click_with;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -1188,11 +1185,7 @@ fn the_stream_cog_compares_layout_and_shows_one_lens_for_the_active_file(
     });
     assert!(cx.debug_bounds("diff_lens").is_none());
     focus_diff_panel(cx, &view);
-    for button in [
-        "diff_action_menu",
-        "context_menu_ignore_layout_changes",
-        "context_menu_show_diff_lens",
-    ] {
+    for button in ["diff_action_menu", "context_menu_show_diff_lens"] {
         click_with(cx, button, Default::default());
         draw_and_drain_test_window(cx);
     }
@@ -1208,7 +1201,6 @@ fn the_stream_cog_compares_layout_and_shows_one_lens_for_the_active_file(
         assert_eq!(renderers.len(), 2);
         for renderer in renderers {
             let pane = renderer.read(app);
-            assert_eq!(pane.diff_comparison.layout, DiffLayoutMode::Ignore);
             assert!(pane.diff_lens.enabled);
         }
     });

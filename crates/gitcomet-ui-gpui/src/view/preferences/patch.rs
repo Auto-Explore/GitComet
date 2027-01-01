@@ -48,7 +48,6 @@ impl PreferenceChange {
             Self::DiffContentMode(v) => patch.diff_content_mode = Some(v.key().to_owned()),
             Self::DiffWhitespaceMode(v) => patch.diff_whitespace_mode = Some(v.key().to_owned()),
             Self::DiffCaseMode(v) => patch.diff_case_mode = Some(v.key().to_owned()),
-            Self::DiffLayoutMode(v) => patch.diff_layout_mode = Some(v.key().to_owned()),
             Self::DiffViewMode(v) => patch.diff_view_mode = Some(v.key().to_owned()),
             Self::DiffEngine(v) => patch.diff_engine = Some(v.key().to_owned()),
             Self::DiffRevealWhitespaceChars(v) => patch.diff_reveal_whitespace_chars = Some(*v),

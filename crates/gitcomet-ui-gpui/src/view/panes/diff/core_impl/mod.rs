@@ -1117,19 +1117,6 @@ impl DiffRenderer {
         self.diff_comparison_changed(cx);
     }
 
-    pub(in crate::view) fn set_diff_layout_mode(
-        &mut self,
-        next: DiffLayoutMode,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.diff_comparison.layout == next {
-            return;
-        }
-
-        self.diff_comparison.layout = next;
-        self.diff_comparison_changed(cx);
-    }
-
     /// The rows that show as changed, and the words highlighted in them,
     /// follow the comparison: both are rebuilt.
     fn diff_comparison_changed(&mut self, cx: &mut gpui::Context<Self>) {
@@ -2250,6 +2237,7 @@ impl DiffRenderer {
             syntax_epoch,
             query_generation: 0,
             styled: value,
+            word_fills: None,
         });
         if self.query_overlay.segments.len() > key {
             self.query_overlay.segments[key] = None;
@@ -2258,6 +2246,40 @@ impl DiffRenderer {
             .as_ref()
             .map(|entry| &entry.styled)
             .expect("just set")
+    }
+
+    /// The changed-word fills of the row whose text is cached at `key`,
+    /// built once for that text so a repaint only reads them. A row with no
+    /// cached text, such as a streamed line, builds them each time.
+    pub(in crate::view) fn diff_row_word_fills(
+        &mut self,
+        key: usize,
+        syntax_epoch: u64,
+        build: impl FnOnce(&mut Self) -> Vec<rows::DiffWordFill>,
+    ) -> Arc<[rows::DiffWordFill]> {
+        if let Some(fills) = self
+            .diff_row_text_entry(key, syntax_epoch)
+            .and_then(|entry| entry.word_fills.clone())
+        {
+            return fills;
+        }
+        let fills: Arc<[rows::DiffWordFill]> = build(self).into();
+        if let Some(entry) = self.diff_row_text_entry(key, syntax_epoch) {
+            entry.word_fills = Some(Arc::clone(&fills));
+        }
+        fills
+    }
+
+    /// The text cached at `key`, while it is current.
+    fn diff_row_text_entry(
+        &mut self,
+        key: usize,
+        syntax_epoch: u64,
+    ) -> Option<&mut VersionedCachedDiffStyledText> {
+        self.diff_text_segments_cache
+            .get_mut(key)
+            .and_then(Option::as_mut)
+            .filter(|entry| entry.syntax_epoch == syntax_epoch)
     }
 }
 
@@ -2310,6 +2332,7 @@ impl DiffRenderer {
                 syntax_epoch: self.worktree_preview_style_cache_epoch,
                 query_generation: 0,
                 styled: value,
+                word_fills: None,
             },
         );
     }

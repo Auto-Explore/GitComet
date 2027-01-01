@@ -18,6 +18,7 @@ pub(crate) fn appearance_preferences(session: &UiSession) -> AppearancePreferenc
         editor_font_size_px: session.editor_font_size_px,
         markdown_preview_font_size_px: session.markdown_preview_font_size_px,
         italic_comments: session.italic_comments,
+        diff_palette: session.diff_palette.as_deref(),
     }
 }
 
@@ -81,7 +82,7 @@ pub(crate) fn font_preferences(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::appearance::UiDensity;
+    use crate::appearance::{DiffPalette, UiDensity};
 
     #[gpui::test]
     fn new_windows_inherit_the_latest_marker_preference(cx: &mut gpui::TestAppContext) {
@@ -131,10 +132,12 @@ mod tests {
             ui_font_size_px: Some(20),
             editor_font_size_px: Some(200),
             markdown_preview_font_size_px: Some(13),
+            diff_palette: Some(DiffPalette::OrangeBlue.key().to_string()),
             ..UiSession::default()
         };
         let appearance = appearance(&session);
         assert_eq!(appearance.density, UiDensity::Spacious);
+        assert_eq!(appearance.diff_palette, DiffPalette::OrangeBlue);
         assert_eq!(
             (
                 appearance.ui_font_size_px,

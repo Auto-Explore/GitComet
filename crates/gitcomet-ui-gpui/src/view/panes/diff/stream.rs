@@ -568,7 +568,6 @@ impl DiffStreamView {
         );
         pane.set_diff_whitespace_mode(preferences.whitespace_mode, cx);
         pane.set_diff_case_mode(preferences.case_mode, cx);
-        pane.set_diff_layout_mode(preferences.layout_mode, cx);
         pane.set_diff_reveal_whitespace_chars(preferences.reveal_whitespace_chars, cx);
         pane.set_default_tab_size(preferences.tab_size, cx);
     }
