@@ -112,8 +112,11 @@ The confirmation stays open with its button busy while the host waits for those 
 
 An extension that holds credentials for a Git host registers `Registrar::git_credential_provider(local, provider)`. At most one extension may. The host asks it before Git runs, on the thread that runs Git, so a command signs in on its first attempt. [Provided credentials](../crates/gitcomet-core/src/auth/provided.rs)
 
-- **When it is asked:** before `clone`, `fetch`, `pull`, `push`, `ls-remote`, `submodule`, `lfs` and `annex`, background fetch included. Where the Git LFS filter is configured, for the repository, the user or the whole machine, as Git for Windows does, it is also asked before a command that writes the working tree, such as `checkout`, `merge` or `stash pop`, since that can download objects. The first checkout of a fresh clone counts. No other local command asks: `worktree list` and the `reset` that unstages a file are two.
+- **When it is asked:** before `clone`, `fetch`, `pull`, `push`, `ls-remote`, `submodule`, `lfs` and `annex`, background fetch included.
+- **With the Git LFS filter:** also before a command that writes the working tree, such as `checkout`, `merge` or `stash pop`, which can download objects. This covers a fresh clone's first checkout. The filter counts when configured for the repository, the user or the whole machine, as Git for Windows does.
+- **Otherwise:** no local command asks, including `worktree list` and the `reset` that unstages a file.
 - **What it is told:** the repository's working directory, or the address a clone is about to read, and whether the operation was cancelled.
+- **Cancelled:** Git does not start for an operation cancelled by the time the provider answers.
 - **What it answers:** a `GitCredentialAnswer`. Each `ProvidedGitCredential` names the `http` or `https` address it is for, a user name, a secret and one sentence saying whose it is. An `unavailable` entry is one sentence about a credential the extension should have had and why it has none.
 
 A credential is passed in the environment of one Git command, so every program that command starts inherits it, hooks and filters included. Git offers it only for its own address and what lies under it, such as the repository's LFS endpoint. It is never written to a file, a remote URL or Git's configuration. For that address Git asks none of the user's own credential helpers, and they are not told to store it.

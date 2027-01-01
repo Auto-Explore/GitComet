@@ -1,5 +1,6 @@
 use super::askpass::PromptAuth;
 use super::{AuthChallenge, AuthOutcome, GitAuthKind};
+use crate::error::{Error, ErrorKind};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
@@ -108,8 +109,18 @@ impl GitCredentialSource {
         cmd: &mut Command,
         request: &GitCredentialRequest<'_>,
         auth: Option<&PromptAuth>,
-    ) -> std::io::Result<Option<ProvidedGitCredentials>> {
-        ProvidedGitCredentials::configure(cmd, (self.0)(request), auth)
+    ) -> Result<Option<ProvidedGitCredentials>, Error> {
+        let answer = (self.0)(request);
+        if request.is_cancelled() {
+            return Err(Error::new(ErrorKind::Cancelled));
+        }
+        ProvidedGitCredentials::configure(cmd, answer, auth).map_err(|error| {
+            let repository = match request.target {
+                GitCredentialTarget::Repository(workdir) => Some(workdir),
+                GitCredentialTarget::Clone(_) => None,
+            };
+            Error::from(error).with_context("provide Git credentials", repository)
+        })
     }
 }
 

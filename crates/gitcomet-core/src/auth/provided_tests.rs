@@ -1035,6 +1035,36 @@ fn network_commands_ask_the_provider_and_working_tree_writers_only_with_lfs() {
 }
 
 #[test]
+fn a_lookup_that_ends_cancelled_configures_nothing_of_what_the_provider_answered() {
+    let source = GitCredentialSource(Arc::new(|_| {
+        answering(vec![credential_as(
+            TEAM_API,
+            "x-access-token",
+            "test-token",
+        )])
+    }));
+    let mut command = fetch();
+
+    let cancelled = source
+        .provide(
+            &mut command,
+            &GitCredentialRequest {
+                target: GitCredentialTarget::Clone(TEAM_API),
+                cancelled: &|| true,
+            },
+            None,
+        )
+        .err()
+        .expect("the lookup was cancelled");
+
+    assert!(matches!(
+        cancelled.kind(),
+        crate::error::ErrorKind::Cancelled
+    ));
+    assert_eq!(command.get_envs().count(), 0);
+}
+
+#[test]
 fn the_provider_is_told_what_runs_and_can_see_it_cancelled() {
     static SEEN: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
     let source = GitCredentialSource(Arc::new(|request| {
@@ -1056,16 +1086,21 @@ fn the_provider_is_told_what_runs_and_can_see_it_cancelled() {
         ),
         (GitCredentialTarget::Clone(TEAM_API), true),
     ] {
-        source
-            .provide(
-                &mut command,
-                &GitCredentialRequest {
-                    target,
-                    cancelled: &|| cancelled,
-                },
-                None,
-            )
-            .expect("nothing to configure");
+        let provided = source.provide(
+            &mut command,
+            &GitCredentialRequest {
+                target,
+                cancelled: &|| cancelled,
+            },
+            None,
+        );
+        assert_eq!(
+            provided
+                .err()
+                .is_some_and(|error| matches!(error.kind(), crate::error::ErrorKind::Cancelled)),
+            cancelled,
+            "{target:?}"
+        );
     }
 
     assert_eq!(

@@ -512,6 +512,40 @@ fn metadata_output_observes_attached_cancellation_before_spawn() {
 }
 
 #[test]
+fn a_command_cancelled_while_its_credentials_are_looked_up_is_never_started() {
+    fn cancelled_during_the_lookup(run: impl FnOnce(Command, &CancellationToken) -> Error) {
+        const WORKDIR: &str = "/work/cancelled-during-lookup";
+        let cancellation = CancellationToken::new();
+        let cancelling = cancellation.clone();
+        let _installed =
+            gitcomet_core::test_support::git_credentials::install(Some(Arc::new(move |request| {
+                if matches!(
+                    request.target,
+                    GitCredentialTarget::Repository(workdir) if workdir == Path::new(WORKDIR)
+                ) {
+                    cancelling.cancel();
+                }
+                gitcomet_core::auth::provided::GitCredentialAnswer::default()
+            })));
+        let mut fetch = Command::new("gitcomet-command-that-must-not-be-spawned");
+        fetch.args(["-C", WORKDIR, "fetch"]);
+
+        let error = run(fetch, &cancellation);
+
+        assert!(matches!(error.kind(), ErrorKind::Cancelled), "{error:?}");
+    }
+
+    cancelled_during_the_lookup(|fetch, cancellation| {
+        run_git_background_output(fetch, "git fetch", cancellation)
+            .expect_err("the fetch was cancelled")
+    });
+    cancelled_during_the_lookup(|fetch, cancellation| {
+        run_git_parsed_stdout_cancellable(fetch, "git fetch", false, cancellation, |_| Ok(()))
+            .expect_err("the fetch was cancelled")
+    });
+}
+
+#[test]
 fn run_git_with_output_failure_preserves_structured_details() {
     let err = run_git_with_output(failing_command_with_streams(), "git synthetic")
         .expect_err("expected failing command");

@@ -728,18 +728,14 @@ impl CommandCredentials {
             None
         };
         let provided = match (credentials, workdir.as_deref()) {
-            (Some(credentials), Some(workdir)) => credentials
-                .provide(
-                    cmd,
-                    &GitCredentialRequest {
-                        target: GitCredentialTarget::Repository(workdir),
-                        cancelled,
-                    },
-                    prompt.as_ref().and_then(|(_, auth)| auth.as_ref()),
-                )
-                .map_err(|error| {
-                    Error::from(error).with_context("provide Git credentials", Some(workdir))
-                })?,
+            (Some(credentials), Some(workdir)) => credentials.provide(
+                cmd,
+                &GitCredentialRequest {
+                    target: GitCredentialTarget::Repository(workdir),
+                    cancelled,
+                },
+                prompt.as_ref().and_then(|(_, auth)| auth.as_ref()),
+            )?,
             _ => None,
         };
         Ok((prompt.is_some() || provided.is_some()).then_some(Self { prompt, provided }))

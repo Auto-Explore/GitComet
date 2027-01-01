@@ -334,16 +334,14 @@ impl CloneCredentials {
         })?;
         configure_git_auth_prompt(cmd, prompt.as_ref(), &askpass);
         let provided = match git_credential_source(cmd, || false) {
-            Some(credentials) => credentials
-                .provide(
-                    cmd,
-                    &GitCredentialRequest {
-                        target: GitCredentialTarget::Clone(url),
-                        cancelled,
-                    },
-                    prompt.as_ref(),
-                )
-                .map_err(|e| Error::from(e).with_context("provide Git credentials", None))?,
+            Some(credentials) => credentials.provide(
+                cmd,
+                &GitCredentialRequest {
+                    target: GitCredentialTarget::Clone(url),
+                    cancelled,
+                },
+                prompt.as_ref(),
+            )?,
             None => None,
         };
         Ok(Self {
@@ -372,7 +370,6 @@ pub(super) fn schedule_clone_repo(
     let active_clone = Arc::new(ActiveCloneHandle::new());
     let registration =
         ActiveCloneRegistration::new(request.dest.clone(), Arc::clone(&active_clone));
-    let dest_preexisted = request.dest.exists();
 
     executor.spawn(move || {
         let _registration = registration;
@@ -417,6 +414,7 @@ pub(super) fn schedule_clone_repo(
 
         let command_str = clone_command_label(url, dest, options);
 
+        let dest_preexisted = dest.exists();
         let child = match cmd.spawn() {
             Ok(child) => child,
             Err(e) => {
@@ -1083,6 +1081,37 @@ mod tests {
                     GitAuthKind::UsernamePassword,
                     format!("Username for '{host}': "),
                 )))
+            );
+        }
+
+        #[test]
+        fn a_clone_aborted_while_its_credentials_are_looked_up_leaves_the_destination_alone() {
+            const URL: &str = "https://forge.test/team/aborted-during-lookup.git";
+            let root = tempfile::tempdir().expect("fixture directory");
+            let dest = root.path().join("clone");
+            let appeared = dest.clone();
+            let _installed = git_credentials::install(Some(Arc::new(move |request| {
+                if matches!(request.target, GitCredentialTarget::Clone(url) if url == URL) {
+                    fs::create_dir(&appeared).expect("someone else makes the directory");
+                    fs::write(appeared.join("theirs.txt"), "kept\n").expect("and a file in it");
+                    let (sender, _messages) = std::sync::mpsc::channel();
+                    schedule_abort_clone_repo(
+                        StoreWorkerSender::for_test_msg_sender(sender),
+                        appeared.clone(),
+                    );
+                }
+                GitCredentialAnswer::default()
+            })));
+
+            let aborted = clone(URL, &dest).expect_err("the clone was aborted");
+
+            assert!(
+                matches!(aborted.kind(), ErrorKind::Cancelled),
+                "{aborted:?}"
+            );
+            assert_eq!(
+                fs::read_to_string(dest.join("theirs.txt")).expect("the other file"),
+                "kept\n"
             );
         }
 
