@@ -186,6 +186,65 @@ fn empty_gitlinks_skip_git_but_child_initialization_and_dirt_restore_it() {
 }
 
 #[test]
+fn failed_submodule_filters_do_not_make_the_parent_look_clean() {
+    let dir = empty_gitlink_fixture();
+    let root = dir.path();
+    let child = root.join(CHILD);
+    commit_child(root, CHILD, true);
+    write_file(&child, ".gitattributes", "tracked.txt filter=asset\n");
+    git_success(&child, &["add", ".gitattributes"]);
+    git_success(&child, &["commit", "-qm", "add filter"]);
+    git_success(root, &["add", "--", CHILD]);
+    git_success(root, &["commit", "-qm", "record child"]);
+    let repo = open_repo(root);
+    let token = CancellationToken::new();
+    git_success(&child, &["config", "filter.asset.required", "true"]);
+    write_file(&child, "tracked.txt", "edit\n");
+    crate::test_support::set_file_mtime(
+        child.join("tracked.txt"),
+        filetime::FileTime::from_unix_time(1_600_000_000, 0),
+    )
+    .unwrap();
+    // A staged pointer uses the parent query for combined status. A plain
+    // checkout and the worktree-only lane ask the child directly.
+    for staged in [false, true] {
+        if staged {
+            git_success(&child, &["commit", "--allow-empty", "-qm", "advance"]);
+            git_success(root, &["add", "--", CHILD]);
+        }
+        git_success(&child, &["config", "filter.asset.clean", "exit 42"]);
+        crate::test_support::git_expect_failure(
+            root,
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v2",
+                "--ignore-submodules=none",
+            ],
+        );
+        let combined = repo.status_impl().unwrap_err();
+        let worktree = repo.worktree_status_cancellable_impl(&token).unwrap_err();
+        assert_eq!(worktree.context().unwrap().path(), Some(Path::new(CHILD)));
+        for error in [combined, worktree] {
+            assert!(
+                matches!(error.kind(), gitcomet_core::error::ErrorKind::Git(_)),
+                "{error:?}"
+            );
+        }
+        // The index remains readable, and a repaired checkout is queried
+        // again on the same handle.
+        assert_eq!(
+            repo.staged_status_cancellable_impl(&token).unwrap().len(),
+            usize::from(staged)
+        );
+        git_success(&child, &["config", "filter.asset.clean", "cat"]);
+        let (_, worktree) = assert_gitlink_lanes_match_git(root, &repo, (true, true));
+        assert_eq!(worktree[0].path, Path::new(CHILD));
+        assert!(worktree[0].submodule.as_ref().unwrap().tracked_changes);
+    }
+}
+
+#[test]
 fn gitlink_status_disables_fsmonitor_in_parent_and_child() {
     let dir = empty_gitlink_fixture();
     let root = dir.path();
@@ -948,7 +1007,6 @@ fn a_checkout_is_asked_without_the_variables_of_the_repository_above() {
         super::GitlinkAsk::Checkout(Path::new("child")),
         &token,
     )
-    .unwrap()
     .expect("Git answers for the checkout");
     let status = String::from_utf8(status).unwrap();
     assert!(
@@ -981,9 +1039,11 @@ fn a_checkout_is_never_answered_for_by_the_repository_above_it() {
     let token = CancellationToken::new();
     let ask = |path: &str| {
         super::gitlink_status_output(root, super::GitlinkAsk::Checkout(Path::new(path)), &token)
-            .unwrap()
     };
-    assert_eq!(ask("untracked"), None);
+    assert!(matches!(
+        ask("untracked").unwrap_err().kind(),
+        gitcomet_core::error::ErrorKind::Git(_)
+    ));
     let oid = commit_child(root, "child", false);
     let status = String::from_utf8(ask("child").unwrap()).unwrap();
     assert!(
@@ -1086,7 +1146,7 @@ fn checked_out_gitlinks_read_as_git_reads_them_in_one_query() {
     write_file(root, "untracked.txt", "new\n");
     let everything = super::RepositoryQuery::Everything;
     let records = super::run_repository_query(root, everything, &token);
-    let record = records[0].as_ref().unwrap().as_ref().unwrap();
+    let record = records[0].as_ref().unwrap();
     let records: Vec<_> = record.split(|byte| *byte == 0).collect();
     assert!(!records.iter().any(|record| record.starts_with(b"? ")));
     let gitlinks = |number: usize| {

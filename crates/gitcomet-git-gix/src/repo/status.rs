@@ -1621,28 +1621,28 @@ enum GitlinkAsk<'a> {
 
 const GITLINK_STATUS: &str = "git status --porcelain=v2";
 
-/// What one `git status` printed. `None` when Git could not say: the
-/// supplement is best-effort parity glue on top of the primary gix status,
-/// which then stands as it is.
+/// The gix walk deliberately skips submodule contents. A failed Git query
+/// leaves their status unknown, so it must fail the refresh too.
 fn gitlink_status_output(
     workdir: &Path,
     ask: GitlinkAsk<'_>,
     cancellation: &CancellationToken,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Vec<u8>> {
     cancellation.check_cancelled()?;
     let command = gitlink_status_command(workdir, ask);
-    match run_git_background_output(command, GITLINK_STATUS, cancellation) {
-        Ok(output) => Ok(output.status.success().then_some(output.stdout)),
-        // Also when the subprocess itself times out.
-        Err(err) if matches!(err.kind(), ErrorKind::Git(_)) => Ok(None),
-        Err(err) => Err(err),
+    let output = run_git_background_output(command, GITLINK_STATUS, cancellation)?;
+    if !output.status.success() {
+        return Err(crate::util::git_command_failed_error(
+            GITLINK_STATUS,
+            output,
+        ));
     }
+    Ok(output.stdout)
 }
 
 /// What changed in the submodule checked out at `path`, `None` when its
 /// gitlink is unmodified, from its status read as Git prints it: a checkout
 /// can hold any number of changed files, and none of them is kept.
-/// Unanswered counts as unchanged, as with [`gitlink_status_output`].
 fn checkout_changes(
     workdir: &Path,
     path: &Path,
@@ -1655,7 +1655,9 @@ fn checkout_changes(
         read_checkout_changes(std::io::BufReader::new(stdout), &recorded).map_err(Error::from)
     };
     match run_git_parsed_stdout_cancellable(command, GITLINK_STATUS, false, cancellation, read) {
-        Err(err) if matches!(err.kind(), ErrorKind::Git(_)) => Ok(None),
+        Err(error) if matches!(error.kind(), ErrorKind::Git(_)) => {
+            Err(error.with_context("read submodule status", Some(path)))
+        }
         result => result,
     }
 }
@@ -1861,7 +1863,7 @@ fn gitlink_query(
 
 struct GitlinkOutputs {
     /// What each query of this repository printed.
-    records: Vec<Result<Option<Vec<u8>>>>,
+    records: Vec<Result<Vec<u8>>>,
     /// The checkouts asked directly whose gitlink is modified.
     modified: Result<Vec<(PathBuf, SubmoduleChanges)>>,
 }
@@ -1899,7 +1901,7 @@ fn run_repository_query(
     workdir: &Path,
     query: RepositoryQuery,
     cancellation: &CancellationToken,
-) -> Vec<Result<Option<Vec<u8>>>> {
+) -> Vec<Result<Vec<u8>>> {
     let ask = |paths| gitlink_status_output(workdir, GitlinkAsk::Repository(paths), cancellation);
     match query {
         RepositoryQuery::Nothing => Vec::new(),
@@ -1969,9 +1971,7 @@ fn apply_gitlink_outputs(
         });
     }
     for output in outputs.records {
-        let Some(output) = output? else {
-            continue;
-        };
+        let output = output?;
         let mut records = output.split(|b| *b == 0).peekable();
         while let Some(record) = records.next() {
             if record.is_empty() {
