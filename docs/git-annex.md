@@ -45,6 +45,8 @@ git-annex refuses to drop content when it cannot verify enough copies elsewhere.
 
 GitComet never lets git-annex commit. Sync runs with `--no-commit`, so your changes stay in the working tree until you commit them. The one exception is the webapp, which you start on purpose: it runs the git-annex assistant, which adds and commits changes by itself until you stop it. GitComet asks before starting it.
 
+GitComet can run up to ten webapp commands at once across all windows. If you reach that limit, stop an assistant before starting another webapp.
+
 **Find unused content** lists old versions no branch or tag uses any more, corrupt copies `fsck` set aside, and partial downloads, with their sizes. **Drop** keeps anything git-annex cannot verify in another repository; **Drop without verified copies** deletes it anyway. Both refresh the list first, so they drop what is unused at that moment.
 
 To add a special remote, enter the name, the type and its `key=value` parameters, for example:
