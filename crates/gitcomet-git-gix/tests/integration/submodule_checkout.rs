@@ -3,58 +3,20 @@
 //! moved pointers.
 
 use super::submodules::{
-    add_submodule_raw, in_isolated_submodule_config_of, init_repo_with_seed, setup_submodule_test,
+    Fixture, add_submodule_raw, commit_all, commit_in, fixture, fixture_with_child,
+    in_isolated_submodule_config_of, init_repo_with_seed,
 };
 use crate::git_cli::{git_stdout, run_git};
 use gitcomet_core::domain::{SubmoduleChanges, SubmoduleDrift, SubmoduleStatus, SubmoduleSync};
 use gitcomet_core::error::{Error, ErrorKind};
-use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
-use gitcomet_core::services::{
-    CancellationToken, GitBackend, GitRepository, SubmoduleTrustDecision,
-};
+use gitcomet_core::services::{CancellationToken, GitRepository, SubmoduleTrustDecision};
 use gitcomet_core::submodule_checkout::{
     DiscardTarget, SubmoduleCheckoutPolicy, SubmoduleCheckoutReport, SubmoduleCheckoutRisk,
 };
-use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-/// `parent` records `child` at `mods/child`; `child` records `grand` at
-/// `nested/grand`. Every checkout is loaded and in sync.
-struct Fixture {
-    _dir: tempfile::TempDir,
-    parent: PathBuf,
-}
-
-impl Fixture {
-    fn child(&self) -> PathBuf {
-        self.parent.join("mods/child")
-    }
-
-    fn grand(&self) -> PathBuf {
-        self.child().join("nested/grand")
-    }
-
-    fn open_parent(&self) -> Arc<dyn GitRepository> {
-        GixBackend.open(&self.parent).expect("open repository")
-    }
-}
-
-fn commit_all(repo: &Path, message: &str) {
-    run_git(repo, &["add", "-A"]);
-    run_git(
-        repo,
-        &["-c", "commit.gpgsign=false", "commit", "-q", "-m", message],
-    );
-}
-
-fn commit_in(repo: &Path, file: &str, contents: &str) -> String {
-    fs::write(repo.join(file), contents).expect("write file");
-    commit_all(repo, file);
-    head_of(repo)
-}
 
 fn head_of(repo: &Path) -> String {
     git_stdout(repo, &["rev-parse", "HEAD"])
@@ -64,24 +26,17 @@ fn recorded_in_index(parent: &Path, path: &str) -> String {
     git_stdout(parent, &["rev-parse", &format!(":{path}")])
 }
 
-fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().expect("create tempdir");
-    let root = canonicalize_or_original(dir.path().to_path_buf());
-    let grand = root.join("grand");
-    let child = root.join("child");
-    let parent = root.join("parent");
-    for repo in [&grand, &child, &parent] {
-        fs::create_dir_all(repo).expect("create repository directory");
-    }
-    init_repo_with_seed(&grand, "grand.txt", "grand\n", "seed grand");
-    init_repo_with_seed(&child, "child.txt", "child\n", "seed child");
-    init_repo_with_seed(&parent, "parent.txt", "parent\n", "seed parent");
-    add_submodule_raw(&child, &grand, Path::new("nested/grand"), None);
-    commit_all(&child, "add grand");
-    add_submodule_raw(&parent, &child, Path::new("mods/child"), None);
-    commit_all(&parent, "add child");
+/// Only the drift test needs a second checkout nested inside the first.
+fn nested_fixture() -> Fixture {
+    let fixture = fixture_with_child(|root, child| {
+        let grand = root.join("grand");
+        fs::create_dir(&grand).unwrap();
+        init_repo_with_seed(&grand, "grand.txt", "grand\n", "seed grand");
+        add_submodule_raw(child, &grand, Path::new("nested/grand"), None);
+        run_git(child, &["commit", "-q", "-m", "add grand"]);
+    });
     run_git(
-        &parent,
+        &fixture.parent,
         &[
             "-c",
             "protocol.file.allow=always",
@@ -91,13 +46,8 @@ fn fixture() -> Fixture {
             "--recursive",
         ],
     );
-    for checkout in [
-        parent.join("mods/child"),
-        parent.join("mods/child/nested/grand"),
-    ] {
-        crate::git_cli::configure_submodule_test_commits(&checkout);
-    }
-    Fixture { _dir: dir, parent }
+    crate::git_cli::configure_submodule_test_commits(&fixture.child().join("nested/grand"));
+    fixture
 }
 
 fn discard(
@@ -124,8 +74,7 @@ fn blocked_risks(error: Error) -> Vec<SubmoduleCheckoutRisk> {
 
 #[test]
 fn first_level_rows_count_drift_and_nested_rows_do_not() {
-    let _guard = setup_submodule_test();
-    let fixture = fixture();
+    let fixture = nested_fixture();
     let parent = fixture.open_parent();
     let list = || {
         parent
@@ -142,6 +91,8 @@ fn first_level_rows_count_drift_and_nested_rows_do_not() {
 
     let rows = list();
     assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].path, Path::new("mods/child"));
+    assert_eq!(rows[1].path, Path::new("mods/child/nested/grand"));
     assert!(!rows[0].nested && rows[1].nested);
     assert_eq!(rows[0].sync, sync(0, 0));
     assert_eq!(rows[1].sync, None, "deeper levels carry no sync facts");
@@ -161,7 +112,7 @@ fn first_level_rows_count_drift_and_nested_rows_do_not() {
     );
     assert_eq!(list()[0].sync, sync(0, 2));
 
-    commit_in(&fixture.grand(), "deep.txt", "deep\n");
+    commit_in(&fixture.child().join("nested/grand"), "deep.txt", "deep\n");
     let rows = list();
     let nested = rows.iter().find(|row| row.nested).unwrap();
     assert_eq!(nested.status, SubmoduleStatus::HeadMismatch);
@@ -170,14 +121,9 @@ fn first_level_rows_count_drift_and_nested_rows_do_not() {
 
 #[test]
 fn the_parent_status_says_what_changed_inside_a_submodule() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let parent = fixture.open_parent();
-    let path = parent
-        .list_submodules(&CancellationToken::new())
-        .expect("list submodules")[0]
-        .path
-        .clone();
+    let path = Path::new("mods/child");
     let changes = || {
         parent
             .status(&CancellationToken::new())
@@ -208,7 +154,6 @@ fn the_parent_status_says_what_changed_inside_a_submodule() {
 
 #[test]
 fn discarding_a_moved_pointer_checks_the_submodule_out_at_the_recorded_commit() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let recorded = head_of(&fixture.child());
     commit_in(&fixture.child(), "a.txt", "a\n");
@@ -222,7 +167,6 @@ fn discarding_a_moved_pointer_checks_the_submodule_out_at_the_recorded_commit() 
 
 #[test]
 fn the_plain_discard_is_guarded_too() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let moved = commit_in(&fixture.child(), "a.txt", "a\n");
     fs::write(fixture.child().join("child.txt"), "edited\n").unwrap();
@@ -241,7 +185,6 @@ fn the_plain_discard_is_guarded_too() {
 
 #[test]
 fn discarding_a_staged_pointer_restores_the_index_and_the_checkout() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let recorded = head_of(&fixture.child());
     let moved = commit_in(&fixture.child(), "a.txt", "a\n");
@@ -261,7 +204,6 @@ fn discarding_a_staged_pointer_restores_the_index_and_the_checkout() {
 
 #[test]
 fn discarding_a_moved_checkout_keeps_the_staged_pointer() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let staged = commit_in(&fixture.child(), "a.txt", "a\n");
     run_git(&fixture.parent, &["add", "mods/child"]);
@@ -287,7 +229,6 @@ fn discarding_a_moved_checkout_keeps_the_staged_pointer() {
 
 #[test]
 fn the_staged_lists_discard_takes_a_staged_pointer_and_a_moved_checkout_to_head() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let recorded = head_of(&fixture.child());
     commit_in(&fixture.child(), "a.txt", "a\n");
@@ -312,7 +253,6 @@ fn the_staged_lists_discard_takes_a_staged_pointer_and_a_moved_checkout_to_head(
 
 #[test]
 fn a_dirty_submodule_blocks_the_discard_until_the_user_picks_how() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let recorded = head_of(&fixture.child());
     let moved = commit_in(&fixture.child(), "a.txt", "a\n");
@@ -353,7 +293,6 @@ fn a_dirty_submodule_blocks_the_discard_until_the_user_picks_how() {
 
 #[test]
 fn a_commit_on_no_branch_is_kept_on_a_branch_before_the_checkout_moves() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let recorded = head_of(&fixture.child());
     run_git(&fixture.child(), &["checkout", "-q", "--detach"]);
@@ -377,7 +316,6 @@ fn a_commit_on_no_branch_is_kept_on_a_branch_before_the_checkout_moves() {
 
 #[test]
 fn a_failed_checkout_after_stashing_gives_the_changes_back() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let child = fixture.child();
     commit_in(&child, "extra.txt", "theirs\n");
@@ -418,9 +356,8 @@ fn a_failed_checkout_after_stashing_gives_the_changes_back() {
 
 #[test]
 fn a_failed_checkout_still_reports_what_the_other_submodules_did() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
-    let source = fixture.parent.parent().unwrap().join("other");
+    let source = fixture.root.join("other");
     fs::create_dir_all(&source).unwrap();
     init_repo_with_seed(&source, "other.txt", "other\n", "seed other");
     add_submodule_raw(&fixture.parent, &source, Path::new("mods/other"), None);
@@ -462,7 +399,6 @@ fn a_failed_checkout_still_reports_what_the_other_submodules_did() {
 
 #[test]
 fn the_plain_discard_fails_when_a_submodule_checkout_fails() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     // The recorded commit tracks extra.txt, untracked in the checkout.
     let child = fixture.child();
@@ -491,7 +427,6 @@ fn discarding_an_unloaded_submodules_pointer_restores_only_the_pointer() {
     ) {
         return;
     }
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let parent = fixture.open_parent();
     // Its source is approved, so loading it would need no question.
@@ -540,7 +475,6 @@ fn discarding_an_unloaded_submodules_pointer_restores_only_the_pointer() {
 
 #[test]
 fn update_to_recorded_moves_only_the_checkout_and_is_guarded() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let recorded = head_of(&fixture.child());
     let moved = commit_in(&fixture.child(), "a.txt", "a\n");
@@ -566,7 +500,6 @@ fn update_to_recorded_moves_only_the_checkout_and_is_guarded() {
 #[test]
 fn the_guard_sees_changes_the_ignore_setting_hides() {
     for ignore in ["dirty", "all"] {
-        let _guard = setup_submodule_test();
         let fixture = fixture();
         let moved = commit_in(&fixture.child(), "a.txt", "a\n");
         run_git(
@@ -592,7 +525,6 @@ fn the_guard_sees_changes_the_ignore_setting_hides() {
 
 #[test]
 fn a_submodule_dirty_under_an_ignore_setting_stays_put_when_its_pointer_moves() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let (original, _) = side_branch_moves_the_pointer(&fixture);
     run_git(
@@ -628,7 +560,6 @@ fn side_branch_moves_the_pointer(fixture: &Fixture) -> (String, String) {
 
 #[test]
 fn submodules_in_sync_follow_their_pointer_after_a_parent_checkout() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let (_, newer) = side_branch_moves_the_pointer(&fixture);
     let parent = fixture.open_parent();
@@ -650,7 +581,6 @@ fn submodules_in_sync_follow_their_pointer_after_a_parent_checkout() {
 
 #[test]
 fn a_dirty_submodule_stays_put_when_its_pointer_moves() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let (original, _) = side_branch_moves_the_pointer(&fixture);
     let parent = fixture.open_parent();
@@ -666,7 +596,6 @@ fn a_dirty_submodule_stays_put_when_its_pointer_moves() {
 
 #[test]
 fn a_submodule_moved_away_before_the_operation_does_not_follow() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let (_, _) = side_branch_moves_the_pointer(&fixture);
     let own = commit_in(&fixture.child(), "mine.txt", "mine\n");
@@ -683,7 +612,6 @@ fn a_submodule_moved_away_before_the_operation_does_not_follow() {
 
 #[test]
 fn a_conflicted_submodule_is_not_discarded() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let original = head_of(&fixture.child());
     run_git(&fixture.parent, &["checkout", "-q", "-b", "side"]);
@@ -711,9 +639,8 @@ fn a_conflicted_submodule_is_not_discarded() {
 
 #[test]
 fn a_new_submodule_with_a_moved_checkout_goes_back_to_its_staged_pointer() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
-    let source = fixture.parent.parent().unwrap().join("child");
+    let source = fixture.root.join("child");
     add_submodule_raw(&fixture.parent, &source, Path::new("libs/again"), None);
     let again = fixture.parent.join("libs/again");
     crate::git_cli::configure_submodule_test_commits(&again);

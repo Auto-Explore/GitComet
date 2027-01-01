@@ -33,8 +33,7 @@ pub(super) fn write_pathspec_file<'a>(
 pub(super) fn write_replacing_destination(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = destination_staging_file(dest)?;
     file.write_all(bytes)?;
-    file.persist(dest).map_err(|error| error.error)?;
-    Ok(())
+    gitcomet_core::fs_utils::persist_replacing_file(file, dest)
 }
 
 /// Stage beside the destination so persisting the file replaces a symlink

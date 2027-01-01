@@ -249,6 +249,7 @@ shlex = "2"
 skrifa = "0.50"
 smallvec = "2.0.0"
 smol = "2.0.2"
+socket2 = "0.6.7"
 stats_alloc = { version = "0.1.10", features = ["nightly"] }
 streaming-iterator = "0.1.9"
 strsim = "0.11.1"

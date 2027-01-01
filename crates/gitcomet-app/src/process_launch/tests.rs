@@ -339,6 +339,7 @@ fn signals_fall_back_to_their_default_action_after_supervision() {
     let status = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", TEST, "--nocapture"])
         .env(CHILD, "1")
+        .stdout(Stdio::null())
         .status()
         .unwrap();
     use std::os::unix::process::ExitStatusExt as _;
@@ -373,6 +374,7 @@ fn ctrl_c_reaches_the_crash_handler_after_a_failed_detach() {
     let status = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", TEST, "--nocapture"])
         .env(CHILD, "1")
+        .stdout(Stdio::null())
         .env("GITCOMET_PROFILE_ROOT", profile.path())
         .status()
         .unwrap();

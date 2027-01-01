@@ -2740,6 +2740,7 @@ dependencies = [
  "serde_json",
  "smallvec 2.0.0",
  "smol",
+ "socket2",
  "strum 0.28.0",
  "tempfile",
  "uuid",

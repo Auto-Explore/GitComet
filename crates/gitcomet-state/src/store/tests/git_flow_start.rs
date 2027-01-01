@@ -537,7 +537,6 @@ fn needs_sign_in(command: &str) -> Error {
 
 #[test]
 fn cancelling_sign_in_finishes_the_dialog_fetch_with_a_warning() {
-    let _lock = crate::store::tests::staged_auth_test_lock();
     let mut state = configured_state();
     let mut repos = RepositoryRuntimes::default();
     let ids = AtomicU64::new(2);
@@ -561,7 +560,6 @@ fn cancelling_sign_in_finishes_the_dialog_fetch_with_a_warning() {
 
 #[test]
 fn a_fetch_the_sign_in_prompt_takes_stays_running_until_its_retry_finishes() {
-    let _lock = crate::store::tests::staged_auth_test_lock();
     let mut state = configured_state();
     let mut repos = RepositoryRuntimes::default();
     let ids = AtomicU64::new(2);

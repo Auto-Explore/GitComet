@@ -30,6 +30,15 @@ pub mod localized_git;
 pub mod script;
 pub mod symlink;
 
+/// Deadlock guard for tests awaiting real disk or Git work, including time
+/// queued behind other writers. With parallel Git for Windows processes,
+/// even starting each command in a multi-step operation can take seconds.
+pub const IO_TIMEOUT: std::time::Duration = if cfg!(windows) {
+    std::time::Duration::from_secs(60)
+} else {
+    std::time::Duration::from_secs(10)
+};
+
 fn unsupported<T>() -> Result<T> {
     Err(Error::new(ErrorKind::Unsupported(
         "test repository: this operation is not configured",
