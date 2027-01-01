@@ -141,6 +141,7 @@ pub enum RepositoryListingBody {
 /// A menu in a listing's header, such as a choice of account. `label` names
 /// what is chosen now.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct RepositoryListingMenu {
     pub label: SharedString,
     pub items: RepositoryMenu,

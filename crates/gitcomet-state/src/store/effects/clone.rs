@@ -338,10 +338,7 @@ impl CloneCredentials {
         let provided = match git_credential_source(cmd, || false) {
             Some(credentials) => credentials.provide(
                 cmd,
-                &GitCredentialRequest {
-                    target: GitCredentialTarget::Clone(url),
-                    cancelled,
-                },
+                &GitCredentialRequest::new(GitCredentialTarget::Clone(url), cancelled),
                 prompt.as_ref(),
             )?,
             None => None,
@@ -1337,10 +1334,7 @@ mod tests {
                     }
                     _ => Vec::new(),
                 };
-                GitCredentialAnswer {
-                    credentials,
-                    unavailable: Vec::new(),
-                }
+                GitCredentialAnswer::new(credentials)
             })))
         }
 

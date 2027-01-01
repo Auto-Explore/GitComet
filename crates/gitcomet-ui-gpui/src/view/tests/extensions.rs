@@ -148,9 +148,9 @@ fn an_extensions_git_credential_provider_answers_git_once_the_registry_is_instal
         fn register(&self, registrar: &mut Registrar) {
             registrar.git_credential_provider(
                 "sign-in",
-                Arc::new(|_| GitCredentialAnswer {
-                    credentials: Vec::new(),
-                    unavailable: vec!["The example connection is signed out.".into()],
+                Arc::new(|_| {
+                    GitCredentialAnswer::default()
+                        .with_unavailable(vec!["The example connection is signed out.".into()])
                 }),
             );
         }
@@ -169,10 +169,10 @@ fn an_extensions_git_credential_provider_answers_git_once_the_registry_is_instal
         .expect("the extension's provider answers network commands")
         .provide(
             &mut fetch,
-            &GitCredentialRequest {
-                target: GitCredentialTarget::Repository(Path::new("/work/api")),
-                cancelled: &|| false,
-            },
+            &GitCredentialRequest::new(
+                GitCredentialTarget::Repository(Path::new("/work/api")),
+                &|| false,
+            ),
             None,
         )
         .expect("nothing to configure")

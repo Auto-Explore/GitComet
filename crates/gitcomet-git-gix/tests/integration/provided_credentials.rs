@@ -6,9 +6,11 @@ use gitcomet_core::auth::{
     AuthChallenge, AuthOutcome, GitAuthKind, StagedGitAuth, clear_staged_git_auth,
     stage_git_auth_for_current_thread,
 };
+use gitcomet_core::domain::CommitId;
 use gitcomet_core::error::ErrorKind;
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{CancellationToken, GitBackend, PullFetchScope, PullMode};
+use gitcomet_core::tag_push::{TagPushMode, TagPushRequest};
 use gitcomet_core::test_support::git_credentials::{self, InstalledGitCredentialProvider};
 use gitcomet_core::test_support::git_lfs::{LFS_FILTER, git_lfs_available};
 use gitcomet_core::test_support::http_remote::HttpRemote;
@@ -66,10 +68,7 @@ impl Provided {
                     .unwrap_or_else(|e| e.into_inner())
                     .push(workdir.to_path_buf());
             }
-            GitCredentialAnswer {
-                credentials: vec![credential.clone()],
-                unavailable: Vec::new(),
-            }
+            GitCredentialAnswer::new(vec![credential.clone()])
         })));
         Self {
             asked,
@@ -177,6 +176,45 @@ fn a_background_fetch_signs_in_with_the_provided_credential_too() {
     assert_eq!(
         git_stdout(&served.local, &["rev-parse", "origin/main"]),
         served.latest
+    );
+    assert!(!served.own_helper_calls.exists());
+}
+
+#[test]
+fn a_tag_push_preview_signs_in_with_the_provided_credential_and_asks_no_other_helper() {
+    let served = served_repository();
+    let head = commit(&served.local, "file.txt", "local\n");
+    let request = TagPushRequest {
+        mode: TagPushMode::All,
+        remote: "origin".into(),
+        expected_destinations: None,
+        branch: "main".into(),
+        local_branch: "main".into(),
+        head: CommitId(head.into()),
+        set_upstream: false,
+    };
+    let opened = GixBackend.open(&served.local).expect("open repository");
+    let preview = || {
+        opened
+            .preview_tag_push(&request, &CancellationToken::new())
+            .expect_err("the fixture server takes no push")
+    };
+
+    {
+        let _provided = Provided::nothing();
+        preview();
+        assert_eq!(served.server.authorized_requests(), [] as [String; 0]);
+    }
+    let _provided = Provided::signing_in(&served.server.url(), TOKEN);
+    preview();
+
+    assert_eq!(
+        served
+            .server
+            .authorized_requests()
+            .first()
+            .map(String::as_str),
+        Some("GET info/refs")
     );
     assert!(!served.own_helper_calls.exists());
 }

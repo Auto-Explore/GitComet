@@ -813,10 +813,7 @@ impl CommandCredentials {
         let provided = match (credentials, workdir.as_deref()) {
             (Some(credentials), Some(workdir)) => credentials.provide(
                 cmd,
-                &GitCredentialRequest {
-                    target: GitCredentialTarget::Repository(workdir),
-                    cancelled,
-                },
+                &GitCredentialRequest::new(GitCredentialTarget::Repository(workdir), cancelled),
                 prompt.as_ref().and_then(|(_, auth)| auth.as_ref()),
             )?,
             _ => None,

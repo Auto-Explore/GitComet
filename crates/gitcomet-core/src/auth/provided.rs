@@ -61,26 +61,48 @@ pub fn writes_the_working_tree(subcommand: &str, arguments: std::process::Comman
 }
 
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub enum GitCredentialTarget<'a> {
     Repository(&'a Path),
     Clone(&'a str),
 }
 
+#[non_exhaustive]
 pub struct GitCredentialRequest<'a> {
     pub target: GitCredentialTarget<'a>,
     pub cancelled: &'a dyn Fn() -> bool,
 }
 
-impl GitCredentialRequest<'_> {
+impl<'a> GitCredentialRequest<'a> {
+    pub fn new(target: GitCredentialTarget<'a>, cancelled: &'a dyn Fn() -> bool) -> Self {
+        Self { target, cancelled }
+    }
+
     pub fn is_cancelled(&self) -> bool {
         (self.cancelled)()
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GitCredentialAnswer {
     pub credentials: Vec<ProvidedGitCredential>,
     pub unavailable: Vec<String>,
+}
+
+impl GitCredentialAnswer {
+    pub fn new(credentials: Vec<ProvidedGitCredential>) -> Self {
+        Self {
+            credentials,
+            unavailable: Vec::new(),
+        }
+    }
+
+    /// One sentence for each credential the extension should have had.
+    pub fn with_unavailable(mut self, unavailable: Vec<String>) -> Self {
+        self.unavailable = unavailable;
+        self
+    }
 }
 
 pub type GitCredentialProvider =
@@ -358,6 +380,16 @@ fn helper_script(index: usize) -> String {
     )
 }
 
+/// Keeps every credential helper the user configured out of `cmd`. A
+/// provided credential still answers, since its settings come after this
+/// one. One given with `git -c` would come last and turn it off too.
+pub fn ask_no_configured_helper(cmd: &mut Command) {
+    let place = existing_setting_count(cmd);
+    cmd.env(format!("GIT_CONFIG_KEY_{place}"), "credential.helper");
+    cmd.env(format!("GIT_CONFIG_VALUE_{place}"), "");
+    cmd.env(CONFIG_COUNT_ENV, (place + 1).to_string());
+}
+
 fn existing_setting_count(cmd: &Command) -> usize {
     let set_on_the_command = cmd
         .get_envs()
@@ -446,6 +478,7 @@ pub struct ProvidedGitCredential {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum InvalidGitCredential {
     #[error(
         "a provided Git credential needs an http or https address with no login, query or fragment"
