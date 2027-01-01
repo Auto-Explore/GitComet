@@ -5,7 +5,7 @@ use super::util::{
 use crate::model::{
     AppNotificationKind, AppState, CommitMultiSelection, ComparisonSource, ConflictFileLoadMode,
     DiagnosticKind, FileBrowserSettings, ForeignDiffOrigin, LoadKind, Loadable,
-    PendingFileBrowserReopen, RangeSelection, RepoId, RepoState, RevealResult, SelectedWorkingTree,
+    PendingFileBrowserReopen, RangeSelection, RepoId, RepoState, SelectedWorkingTree,
     SidebarDataRequest, SidebarMode, WorktreeDirtyScope,
 };
 use crate::msg::{CommitSelectMode, Effect, WorktreeListRead};
@@ -933,7 +933,7 @@ pub(super) fn compare_range_with_options(
         };
         match source {
             ComparisonSource::Explicit => {
-                repo_state.set_reveal_target(None);
+                repo_state.clear_reveal_target();
                 repo_state.set_commit_multi_selection(CommitMultiSelection::default());
             }
             ComparisonSource::MergedSelection | ComparisonSource::SelectedPair => {}
@@ -3170,51 +3170,47 @@ pub(super) fn reveal_commit(
     state: &mut AppState,
     repo_id: RepoId,
     reference: CommitId,
+    request: u64,
 ) -> Vec<Effect> {
     let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
         return Vec::new();
     };
-    repo_state.set_reveal_target(Some(reference.clone()));
+    repo_state.begin_reveal(reference.clone(), request);
     vec![Effect::ResolveCommitForReveal { repo_id, reference }]
 }
 
+/// History found no row for the commit the reveal resolved to: its details
+/// stay open, held through reloads, and a note says why no row is selected.
 pub(super) fn commit_outside_log(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
-    reference: CommitId,
+    commit_id: CommitId,
 ) -> Vec<Effect> {
     let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
         return Vec::new();
     };
-    let Some(target) = &repo.history_state.reveal_target else {
+    // A report about any other commit belongs to a reveal already replaced.
+    if repo.history_state.revealed_commit() != Some(&commit_id) {
         return Vec::new();
-    };
-    match &repo.history_state.reveal_result {
-        None if *target == reference => {
-            repo.history_state.reveal_result = Some(RevealResult::OutsideLog);
-        }
-        Some(RevealResult::Resolved(original)) if *original == reference => {
-            let short = target.short().to_owned();
-            repo.set_reveal_target(None);
-            hold_restored_selection(repo);
-            push_notification(
-                inputs,
-                state,
-                AppNotificationKind::Info,
-                format!(
-                    "Showing details for {short}. Commits outside the visible refs or filters have no graph row."
-                ),
-            );
-        }
-        _ => {}
     }
+    repo.clear_reveal_target();
+    hold_restored_selection(repo);
+    let short = commit_id.short();
+    push_notification(
+        inputs,
+        state,
+        AppNotificationKind::Info,
+        format!(
+            "Showing details for {short}. Commits outside the visible refs or filters have no graph row."
+        ),
+    );
     Vec::new()
 }
 
 pub(super) fn finish_commit_reveal(state: &mut AppState, repo_id: RepoId) -> Vec<Effect> {
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-        repo_state.set_reveal_target(None);
+        repo_state.clear_reveal_target();
     }
     Vec::new()
 }
@@ -3289,7 +3285,7 @@ pub(super) fn commit_reveal_resolved(
     let details = match result {
         Ok(details) => details,
         Err(e) => {
-            repo_state.set_reveal_target(None);
+            repo_state.clear_reveal_target();
             push_notification(
                 inputs,
                 state,
@@ -3303,12 +3299,7 @@ pub(super) fn commit_reveal_resolved(
     // Publish the details before selecting: the selection path then sees them
     // already loaded and does not ask git for the same commit twice.
     let commit_id = details.id.clone();
-    let outside_log = matches!(
-        repo_state.history_state.reveal_result,
-        Some(RevealResult::OutsideLog)
-    );
-    repo_state.set_reveal_target(Some(commit_id.clone()));
-    repo_state.history_state.reveal_result = Some(RevealResult::Resolved(reference.clone()));
+    repo_state.resolve_reveal(commit_id.clone());
     repo_state.set_commit_details(Loadable::Ready(Arc::new(details)));
     let signature_effect = super::util::verify_commit_signatures_effect(
         signature_formats,
@@ -3317,9 +3308,6 @@ pub(super) fn commit_reveal_resolved(
         [commit_id.clone()],
     );
     let mut effects = select_commit(inputs, state, repo_id, commit_id);
-    if outside_log {
-        commit_outside_log(inputs, state, repo_id, reference);
-    }
     effects.extend(signature_effect);
     effects
 }

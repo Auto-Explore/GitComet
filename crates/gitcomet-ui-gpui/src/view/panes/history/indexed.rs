@@ -1476,13 +1476,17 @@ impl HistoryView {
                             == Some(&shown.graph.projection.index.snapshot),
                     )
                 });
-            match indexed_reveal_miss(
+            let miss = indexed_reveal_miss(
                 pending.fallback_scope,
                 shown.key.history_scope,
                 !shown.key.history_focus.is_empty(),
                 repo_focused,
                 snapshot_current,
-            ) {
+            );
+            if miss != IndexedRevealMiss::Wait && self.reveal_waits_for_store(&pending) {
+                return true;
+            }
+            match miss {
                 IndexedRevealMiss::ClearFocus => self.store.dispatch(HistoryFilterMsg::SetFocus {
                     repo_id: pending.repo_id,
                     focus: Default::default(),
@@ -1494,7 +1498,7 @@ impl HistoryView {
                     if self.retry_missed_reveal(&pending, None) {
                         return true;
                     }
-                    self.note_missed_reveal(&pending, cx);
+                    self.report_missed_reveal(&pending, cx);
                     self.cancel_history_scroll_reveal();
                 }
                 IndexedRevealMiss::Wait => {}

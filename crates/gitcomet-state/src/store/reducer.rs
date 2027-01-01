@@ -507,7 +507,7 @@ fn reduce_message(
             repo_id,
             request_id,
             ..
-        }) => Some((*repo_id, *request_id)),
+        }) => request_id.map(|id| (*repo_id, id)),
         _ => None,
     };
 
@@ -550,15 +550,7 @@ fn reduce_message(
     if let Some((repo_id, request_id)) = selection_request
         && let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id)
     {
-        if let Some(request_id) = request_id {
-            repo.history_state.selection_ack = Some(request_id);
-        }
-        if matches!(
-            repo.history_state.reveal_result,
-            Some(crate::model::RevealResult::OutsideLog)
-        ) {
-            repo.set_reveal_target(None);
-        }
+        repo.history_state.selection_ack = Some(request_id);
     }
 
     effects
@@ -1298,11 +1290,13 @@ fn reduce_inner(
         Msg::BrowseRepositoryAtCommit { repo_id, commit_id } => {
             effects::browse_repository_at_commit(state, repo_id, commit_id)
         }
-        Msg::RevealCommit { repo_id, reference } => {
-            effects::reveal_commit(state, repo_id, reference)
-        }
-        Msg::CommitOutsideLog { repo_id, reference } => {
-            effects::commit_outside_log(inputs, state, repo_id, reference)
+        Msg::RevealCommit {
+            repo_id,
+            reference,
+            request,
+        } => effects::reveal_commit(state, repo_id, reference, request),
+        Msg::CommitOutsideLog { repo_id, commit_id } => {
+            effects::commit_outside_log(inputs, state, repo_id, commit_id)
         }
         Msg::FinishCommitReveal { repo_id } => effects::finish_commit_reveal(state, repo_id),
         Msg::ResolveCommitLookup {
