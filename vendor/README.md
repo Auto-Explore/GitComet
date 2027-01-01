@@ -16,6 +16,11 @@ child. Normal shutdown still closes the pipes and waits for Git-compatible
 exit. A pipeline remembers failed process starts until shutdown so a
 missing helper cannot trigger a new attempt on every file.
 
+Required filters fail if they lack the requested operation. A process
+must send a status before its output. Only an empty trailer can inherit
+success. Empty reads and reads after the trailer leave subsequent files'
+packets intact.
+
 For synchronous status walks the backend also installs a reservation on
 each worker's first filter launch. The worker keeps that reservation until
 its driver cache has shut down. If the number of configured drivers exceeds

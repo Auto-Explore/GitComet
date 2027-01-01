@@ -50,8 +50,8 @@ impl State {
     /// Each call to this method will cause the corresponding filter to be invoked unless `driver` indicates a `process` filter,
     /// which is only launched once and maintained using this state.
     ///
-    /// Note that it's not an error if there is no filter process for `operation` or if a long-running process doesn't support
-    /// the desired capability.
+    /// Missing operations and unsupported capabilities leave optional filters inactive.
+    /// Required filters must provide the requested operation.
     ///
     /// Spawn and handshake errors provide the metadata documented in [`Self::maybe_launch_process()`].
     /// Failed exits of required single-file drivers are reported by the returned reader as IO errors containing a
@@ -135,6 +135,12 @@ impl State {
             Some(Process::MultiFile { client, key }) => {
                 let command = operation.as_str();
                 if !client.capabilities().contains(command) {
+                    if driver.required {
+                        bail!(message!(
+                            "Required filter '{}' does not support '{command}'",
+                            driver.name
+                        ));
+                    }
                     return Ok(None);
                 }
 
@@ -195,6 +201,11 @@ impl State {
                     Err(message!("The invoked command '{command}' in process indicated an error: {status:?}").raise())
                 }
             }
+            None if driver.required => bail!(message!(
+                "Required filter '{}' has no '{}' command",
+                driver.name,
+                operation.as_str()
+            )),
             None => Ok(None),
         }
     }

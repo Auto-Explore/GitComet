@@ -140,6 +140,10 @@ fn abandoning_a_one_shot_filter_reaps_its_child() {
 // The startup packets are fixed. Consume input until the pipeline closes
 // stdin so we can inspect the lifetime of a successfully cached client.
 fn process_driver(name: &str, response: &str) -> Driver {
+    scripted_driver(name, &[response, ""])
+}
+
+fn scripted_driver(name: &str, responses: &[&str]) -> Driver {
     let mut replies = String::new();
     for line in [
         "git-filter-server\n",
@@ -147,9 +151,10 @@ fn process_driver(name: &str, response: &str) -> Driver {
         "",
         "capability=clean\n",
         "",
-        response,
-        "",
-    ] {
+    ]
+    .into_iter()
+    .chain(responses.iter().copied())
+    {
         if line.is_empty() {
             replies.push_str("0000");
         } else {
@@ -245,23 +250,110 @@ fn more_drivers_than_slots_reap_the_previous_client_before_reuse() {
     assert_eq!(BUDGET.in_use(), 0);
 }
 
-#[test]
-fn invalid_status_reaps_an_established_filter_immediately() {
-    let dir = tempfile::tempdir().unwrap();
-    init_test_repo(dir.path());
-    let mut worker = pipeline(dir.path());
-    let driver = process_driver("invalid", "status=unexpected\n");
-    let output = worker.driver_state_mut().apply(
-        &driver,
+fn apply<'a>(
+    state: &'a mut driver::State,
+    filter: &Driver,
+    operation: driver::Operation,
+) -> gix::Result<Option<Box<dyn std::io::Read + 'a>>> {
+    state.apply(
+        filter,
         &mut &b"content"[..],
-        driver::Operation::Clean,
+        operation,
         driver::apply::Context {
             rela_path: "file".into(),
             ref_name: None,
             treeish: None,
             blob: None,
         },
-    );
-    assert!(output.is_err());
+    )
+}
+
+#[test]
+fn required_filter_must_provide_the_requested_operation() {
+    let dir = tempfile::tempdir().unwrap();
+    init_test_repo(dir.path());
+    let mut worker = pipeline(dir.path());
+    let state = worker.driver_state_mut();
+    // Both programs only support clean. Only optional filters may pass the
+    // original bytes through unmodified for a missing smudge operation.
+    let single = Driver {
+        name: "single".into(),
+        clean: Some("cat".into()),
+        smudge: None,
+        process: None,
+        required: true,
+    };
+    for mut filter in [single, process_driver("persistent", "")] {
+        assert!(apply(state, &filter, driver::Operation::Smudge).is_err());
+        filter.required = false;
+        assert!(
+            apply(state, &filter, driver::Operation::Smudge)
+                .unwrap()
+                .is_none()
+        );
+    }
+    drop(worker);
+    assert_eq!(assert_reaped(dir.path()), 1);
+}
+
+#[test]
+fn invalid_status_reaps_an_established_filter_immediately() {
+    let dir = tempfile::tempdir().unwrap();
+    init_test_repo(dir.path());
+    let mut worker = pipeline(dir.path());
+    for (name, status) in [("invalid", "status=unexpected\n"), ("missing", "")] {
+        let filter = process_driver(name, status);
+        assert!(apply(worker.driver_state_mut(), &filter, driver::Operation::Clean).is_err());
+    }
+    assert_eq!(assert_reaped(dir.path()), 2);
+}
+
+#[test]
+fn process_reads_stop_at_each_trailer_across_packet_and_buffer_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    init_test_repo(dir.path());
+    let mut worker = pipeline(dir.path());
+    // Vary packet and reader boundaries independently on the same connection.
+    // Both an empty trailer and an explicit success complete a file.
+    let mut seed = 0x714_u64;
+    let mut width = || {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        1 + ((seed >> 33) % 13) as usize
+    };
+    let data = "abcdefghijklmnopqrstuvwxyz012345";
+    let mut replies = Vec::new();
+    for len in 0..=data.len() {
+        replies.extend(["status=success\n", ""]);
+        let mut start = 0;
+        while start < len {
+            let end = (start + width()).min(len);
+            replies.push(&data[start..end]);
+            start = end;
+        }
+        replies.push("");
+        if len % 2 == 0 {
+            replies.push("status=success\n");
+        }
+        replies.push("");
+    }
+    let filter = scripted_driver("many", &replies);
+    for len in 0..=data.len() {
+        let mut reader = apply(worker.driver_state_mut(), &filter, driver::Operation::Clean)
+            .unwrap()
+            .unwrap();
+        let mut output = Vec::new();
+        let mut buffer = [0; 13];
+        loop {
+            assert_eq!(reader.read(&mut []).unwrap(), 0);
+            let read = reader.read(&mut buffer[..width()]).unwrap();
+            if read == 0 {
+                break;
+            }
+            output.extend_from_slice(&buffer[..read]);
+        }
+        assert_eq!(output, &data.as_bytes()[..len]);
+        assert_eq!(reader.read(&mut [0]).unwrap(), 0);
+    }
+    drop(worker);
     assert_eq!(assert_reaped(dir.path()), 1);
 }

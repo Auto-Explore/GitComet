@@ -176,13 +176,13 @@ impl Client {
         self.out.reset_with(&[gix_packetline::PacketLineRef::Flush]);
         ReadProcessOutputAndStatus {
             inner: self.out.as_read(),
+            finished: false,
         }
     }
 
-    /// Read a `status=` line from the process output until it is exhausted.
-    /// Note that the last sent status line wins and no status line means that the `Previous` still counts.
+    /// Read a command's initial status. Only a trailer can inherit a previous status.
     pub fn read_status(&mut self) -> std::io::Result<process::Status> {
-        read_status(&mut self.out.as_read())
+        read_status(&mut self.out.as_read(), process::Status::Unset)
     }
 }
 
@@ -209,8 +209,7 @@ impl Client {
     }
 }
 
-fn read_status(read: &mut PacketlineReader<'_>) -> std::io::Result<process::Status> {
-    let mut status = process::Status::Previous;
+fn read_status(read: &mut PacketlineReader<'_>, mut status: process::Status) -> std::io::Result<process::Status> {
     let mut buf = String::new();
     let mut count = 0;
     loop {
@@ -233,14 +232,21 @@ fn read_status(read: &mut PacketlineReader<'_>) -> std::io::Result<process::Stat
 
 struct ReadProcessOutputAndStatus<'a> {
     inner: PacketlineReader<'a>,
+    finished: bool,
 }
 
 impl std::io::Read for ReadProcessOutputAndStatus<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // An empty destination isn't EOF. Once we've consumed the trailer,
+        // further reads must not wait for or consume the next file's packets.
+        if buf.is_empty() || self.finished {
+            return Ok(0);
+        }
         let num_read = self.inner.read(buf)?;
         if num_read == 0 {
+            self.finished = true;
             self.inner.reset_with(&[gix_packetline::PacketLineRef::Flush]);
-            let status = read_status(&mut self.inner)?;
+            let status = read_status(&mut self.inner, process::Status::Previous)?;
             if status.is_success() {
                 Ok(0)
             } else {
