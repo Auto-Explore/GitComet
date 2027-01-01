@@ -532,11 +532,13 @@ pub(super) fn schedule_clone_repo(
         let mut stderr_bytes = stderr_handle.join().unwrap_or_default();
         let success = status.as_ref().is_ok_and(|status| status.success());
         // Git removes what a failed transfer made, and keeps the repository
-        // where only the checkout failed. A login would clone into it again.
-        let left_a_repository = !success && !had_repository && dest.join(".git").exists();
+        // once it has fetched it. A login would clone into it again.
+        let kept = (!success && !had_repository)
+            .then(|| kept_repository_failure(dest))
+            .flatten();
         let auth_outcome = if timed_out || active_clone.cancel_requested() {
             AuthOutcome::Unknown
-        } else if left_a_repository {
+        } else if kept.is_some() {
             credentials.note_failure(stdout_str.as_bytes(), &mut stderr_bytes);
             AuthOutcome::NotRequested
         } else {
@@ -568,7 +570,7 @@ pub(super) fn schedule_clone_repo(
                         Err(Error::new(ErrorKind::Git(
                             GitFailure::new(
                                 out.command,
-                                GitFailureId::CommandFailed,
+                                kept.unwrap_or(GitFailureId::CommandFailed),
                                 out.exit_code,
                                 out.stdout.into_bytes(),
                                 out.stderr.into_bytes(),
@@ -589,21 +591,43 @@ pub(super) fn schedule_clone_repo(
 
         let cloned = result.is_ok();
         send_or_log(&msg_tx, finished(result));
-        if let Some(open) = repository_to_open(request, cloned, left_a_repository && !aborted) {
+        if let Some(open) = repository_to_open(request, cloned, kept.filter(|_| !aborted)) {
             send_or_log(&msg_tx, open);
         }
     });
 }
 
+/// How a clone failed that left a repository at `dest`, or `None` where it
+/// left none. Git writes the index once every file is written, so a
+/// repository without one stopped during the checkout, and one with it
+/// failed after that.
+fn kept_repository_failure(dest: &Path) -> Option<GitFailureId> {
+    let git_dir = dest.join(".git");
+    git_dir.exists().then(|| {
+        if git_dir.join("index").exists() {
+            GitFailureId::CloneFailedAfterCheckout
+        } else {
+            GitFailureId::CloneCheckoutFailed
+        }
+    })
+}
+
 /// What opens once a clone has ended: the clone, or the repository Git kept
-/// where only its checkout failed, so the checkout can be finished there.
-fn repository_to_open(request: CloneRequest, cloned: bool, kept_by_git: bool) -> Option<Msg> {
-    match (cloned, kept_by_git) {
+/// once it had fetched it. One that is whole has its submodules updated
+/// where that was asked for. One stopped during its checkout may not have
+/// its `.gitmodules` yet.
+fn repository_to_open(
+    request: CloneRequest,
+    cloned: bool,
+    kept: Option<GitFailureId>,
+) -> Option<Msg> {
+    let whole = cloned || kept == Some(GitFailureId::CloneFailedAfterCheckout);
+    match (whole, kept) {
         (true, _) if request.options.update_submodules => {
             Some(Msg::OpenRepoThenUpdateSubmodules(request.dest))
         }
-        (true, _) | (false, true) => Some(Msg::OpenRepo(request.dest)),
-        (false, false) => None,
+        (true, _) | (false, Some(_)) => Some(Msg::OpenRepo(request.dest)),
+        (false, None) => None,
     }
 }
 
@@ -1097,6 +1121,97 @@ mod tests {
         assert_eq!(answer(&["rev-parse", "--is-shallow-repository"]), "true");
     }
 
+    #[test]
+    fn a_kept_repository_has_its_submodules_updated_only_where_it_is_whole() {
+        let asked_to_update = || CloneRequest {
+            url: "https://example.com/team/example.git".to_owned(),
+            dest: PathBuf::from("/tmp/example"),
+            options: CloneOptions {
+                update_submodules: true,
+                ..CloneOptions::default()
+            },
+        };
+        let opens = |cloned, kept| repository_to_open(asked_to_update(), cloned, kept);
+
+        assert!(matches!(
+            opens(true, None),
+            Some(Msg::OpenRepoThenUpdateSubmodules(_))
+        ));
+        assert!(matches!(
+            opens(false, Some(GitFailureId::CloneFailedAfterCheckout)),
+            Some(Msg::OpenRepoThenUpdateSubmodules(_))
+        ));
+        assert!(matches!(
+            opens(false, Some(GitFailureId::CloneCheckoutFailed)),
+            Some(Msg::OpenRepo(_))
+        ));
+        assert!(opens(false, None).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_clone_whose_hook_fails_after_the_checkout_is_whole_and_says_so() {
+        use gitcomet_core::test_support::git_tool::{commit_all, init_repo, write_file};
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut fixture = None;
+        let with_the_hook_as_the_users_own = gitcomet_core::test_support::child_test::in_child(
+            "GITCOMET_CLONE_TEST_HOOK_FAILS",
+            module_path!(),
+            "a_clone_whose_hook_fails_after_the_checkout_is_whole_and_says_so",
+            |child| {
+                let root = tempfile::tempdir().expect("fixture directory");
+                let hooks = root.path().join("template/hooks");
+                fs::create_dir_all(&hooks).expect("a template directory");
+                let hook = hooks.join("post-checkout");
+                fs::write(&hook, "#!/bin/sh\nexit 1\n").expect("a hook that fails");
+                fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))
+                    .expect("make the hook runnable");
+                let users_config = root.path().join("gitconfig");
+                fs::write(
+                    &users_config,
+                    format!(
+                        "[init]\n\ttemplateDir = {}\n",
+                        root.path().join("template").display()
+                    ),
+                )
+                .expect("the user's Git configuration");
+                child
+                    .env("GIT_CONFIG_GLOBAL", &users_config)
+                    .env("GIT_CONFIG_NOSYSTEM", "1");
+                fixture = Some(root);
+            },
+        );
+        if !with_the_hook_as_the_users_own {
+            return;
+        }
+        let root = tempfile::tempdir().expect("fixture directory");
+        let source = root.path().join("source");
+        fs::create_dir(&source).expect("create the source repository");
+        init_repo(&source);
+        write_file(&source, "file.txt", "first\n");
+        commit_all(&source, "a file");
+        let dest = root.path().join("clone");
+
+        let told = clone_messages(
+            &source.to_string_lossy(),
+            &dest,
+            CloneOptions::default(),
+            RemoteUrlPolicy::default(),
+        );
+
+        assert_eq!(
+            fs::read_to_string(dest.join("file.txt")).expect("the checked out file"),
+            "first\n"
+        );
+        assert_eq!(opened(&told), [dest.as_path()]);
+        let failed = how_it_finished(told).expect_err("the hook failed the clone");
+        let ErrorKind::Git(failure) = failed.kind() else {
+            panic!("a Git failure: {failed:?}");
+        };
+        assert_eq!(failure.id(), GitFailureId::CloneFailedAfterCheckout);
+        assert_eq!(failure.auth_outcome(), Some(&AuthOutcome::NotRequested));
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_clone_aborted_during_its_checkout_opens_nothing() {
@@ -1358,6 +1473,7 @@ mod tests {
             let ErrorKind::Git(failure) = failed.kind() else {
                 panic!("a Git failure: {failed:?}");
             };
+            assert_eq!(failure.id(), GitFailureId::CloneCheckoutFailed);
             assert!(
                 !matches!(
                     failure.auth_outcome(),

@@ -6,7 +6,7 @@ use super::navigation::Destination;
 use super::util::{
     EffectAccumulator, SelectedConflictTarget, append_auto_background_metadata_effects,
     append_refresh_full_effects, append_refresh_primary_effects,
-    background_metadata_effect_capacity, format_failure_summary, push_diagnostic,
+    background_metadata_effect_capacity, failure_details, format_failure_summary, push_diagnostic,
     push_notification, refresh_full_effect_capacity, refresh_full_effects,
     refresh_primary_effect_capacity, selected_conflict_target, selected_diff_load_plan,
 };
@@ -22,7 +22,7 @@ use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repo_load_trace;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::RepoSpec;
-use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::error::{Error, ErrorKind, GitFailureId};
 use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{CommandOutput, GitRepository};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1604,6 +1604,33 @@ pub(super) fn clone_repo_progress(
     Vec::new()
 }
 
+/// What a failed clone's notice says. Once Git has fetched the repository
+/// it keeps it and it is opened, so the notice leads with that and with
+/// what is left to do, ahead of Git's own output.
+fn clone_failure_summary(error: &Error) -> String {
+    let kept = match error.kind() {
+        ErrorKind::Git(failure) => match failure.id() {
+            GitFailureId::CloneCheckoutFailed => Some((
+                "Repository cloned, but its files could not be checked out",
+                "It is open without its files. Fix what Git reports, then use Reset hard on its latest commit.",
+            )),
+            GitFailureId::CloneFailedAfterCheckout => Some((
+                "Repository cloned, but Git reported an error afterwards",
+                "It is open with its files. Git's report says what failed after the checkout.",
+            )),
+            _ => None,
+        },
+        _ => None,
+    };
+    match kept {
+        Some((what_happened, what_is_left)) => format!(
+            "{what_happened}\n\n{what_is_left}\n\n{}",
+            failure_details(error)
+        ),
+        None => format_failure_summary("Clone", error),
+    }
+}
+
 pub(super) fn clone_repo_finished(
     state: &mut AppState,
     url: String,
@@ -1624,7 +1651,7 @@ pub(super) fn clone_repo_finished(
                 CloneOpStatus::Cancelled
             }
             Err(_) if handled_by_auth_prompt => CloneOpStatus::WaitingForAuthentication,
-            Err(e) => CloneOpStatus::FinishedErr(format_failure_summary("Clone", &e)),
+            Err(e) => CloneOpStatus::FinishedErr(clone_failure_summary(&e)),
         };
         op.seq = op.seq.wrapping_add(1);
     } else {
@@ -1634,7 +1661,7 @@ pub(super) fn clone_repo_finished(
             status: match result {
                 Ok(_) => CloneOpStatus::FinishedOk,
                 Err(_) if handled_by_auth_prompt => CloneOpStatus::WaitingForAuthentication,
-                Err(e) => CloneOpStatus::FinishedErr(format_failure_summary("Clone", &e)),
+                Err(e) => CloneOpStatus::FinishedErr(clone_failure_summary(&e)),
             },
             progress: CloneProgressMeter::default(),
             seq: 1,

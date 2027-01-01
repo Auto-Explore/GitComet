@@ -153,6 +153,12 @@ pub enum GitFailureId {
     /// `git branch -d` refused a branch its upstream, or HEAD without one,
     /// does not contain.
     BranchNotFullyMerged,
+    /// `git clone` fetched the repository and could not check its files
+    /// out. Git kept the repository.
+    CloneCheckoutFailed,
+    /// `git clone` checked every file out and reported an error after
+    /// that, as where a `post-checkout` hook fails. The repository is whole.
+    CloneFailedAfterCheckout,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

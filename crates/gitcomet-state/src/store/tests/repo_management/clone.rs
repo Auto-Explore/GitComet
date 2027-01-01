@@ -618,6 +618,82 @@ fn clone_repo_finished_updates_existing_operation_for_success_and_error() {
 }
 
 #[test]
+fn a_clone_that_fetched_and_could_not_check_out_says_so_and_what_to_do() {
+    use gitcomet_core::error::{GitFailure, GitFailureId};
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let output = "Cloning into 'example'...\n\
+                  fatal: a.bin: smudge filter lfs failed\n\
+                  warning: Clone succeeded, but checkout failed.\n";
+    let finished = |id| {
+        Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
+            request: crate::model::CloneRequest {
+                url: "https://example.com/team/example.git".to_string(),
+                dest: PathBuf::from("/tmp/example"),
+                options: Default::default(),
+            },
+            result: Err(Error::new(ErrorKind::Git(GitFailure::new(
+                "git clone https://example.com/team/example.git /tmp/example",
+                id,
+                Some(128),
+                Vec::new(),
+                output.as_bytes().to_vec(),
+                Some(output.to_owned()),
+            )))),
+        })
+    };
+    let said = |state: &AppState| match &state.clone.as_ref().expect("clone op set").status {
+        CloneOpStatus::FinishedErr(message) => message.clone(),
+        other => panic!("expected clone error status, got {other:?}"),
+    };
+
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        finished(GitFailureId::CloneCheckoutFailed),
+    );
+    assert_eq!(
+        said(&state),
+        "Repository cloned, but its files could not be checked out\n\n\
+         It is open without its files. Fix what Git reports, then use Reset hard on its latest commit.\n\n\
+         \x20   git clone https://example.com/team/example.git /tmp/example\n\n\
+         \x20   Cloning into 'example'...\n\
+         \x20   fatal: a.bin: smudge filter lfs failed\n\
+         \x20   warning: Clone succeeded, but checkout failed."
+    );
+
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        finished(GitFailureId::CloneFailedAfterCheckout),
+    );
+    assert!(
+        said(&state).starts_with(
+            "Repository cloned, but Git reported an error afterwards\n\n\
+             It is open with its files. Git's report says what failed after the checkout.\n\n\
+             \x20   git clone "
+        ),
+        "a clone that is whole: {}",
+        said(&state)
+    );
+
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        finished(GitFailureId::CommandFailed),
+    );
+    assert!(
+        said(&state).starts_with("Clone failed:\n\n    git clone "),
+        "a clone that left nothing: {}",
+        said(&state)
+    );
+}
+
+#[test]
 fn clone_repo_finished_maps_cancelling_error_to_cancelled() {
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(1);
