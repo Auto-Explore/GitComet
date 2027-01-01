@@ -1149,7 +1149,6 @@ mod tests {
             let rejected = clone(&server.url(), &root.path().join("clone"))
                 .expect_err("the server refuses the revoked token");
 
-            let host = server.url().replace("/repo.git", "");
             let ErrorKind::Git(failure) = rejected.kind() else {
                 panic!("a Git failure: {rejected:?}");
             };
@@ -1157,7 +1156,7 @@ mod tests {
                 failure.auth_outcome(),
                 Some(&AuthOutcome::Rejected(AuthChallenge::from_prompt(
                     GitAuthKind::UsernamePassword,
-                    format!("Username for '{host}': "),
+                    format!("Username for '{}': ", server.url()),
                 )))
             );
         }

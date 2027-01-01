@@ -131,14 +131,9 @@ fn served_repository() -> Served {
 }
 
 fn login_challenge(server: &HttpRemote) -> AuthChallenge {
-    let host = server
-        .url()
-        .strip_suffix("/repo.git")
-        .expect("the fixture's address")
-        .to_owned();
     AuthChallenge::from_prompt(
         GitAuthKind::UsernamePassword,
-        format!("Username for '{host}': "),
+        format!("Username for '{}': ", server.url()),
     )
 }
 
