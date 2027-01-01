@@ -310,7 +310,14 @@ fn a_hook_name_that_is_not_one_file_name_runs_nothing() {
         hooks_path: None,
     };
 
-    for name in ["pre-flow-x/../../evil-start", "../evil-start", "", "."] {
+    for name in [
+        "pre-flow-x/../../evil-start",
+        "../evil-start",
+        "",
+        ".",
+        "pre-flow-y-start/",
+        "pre-flow-y-start/.",
+    ] {
         let error = opened
             .run_git_flow_hook(&request(name), &CancellationToken::new())
             .unwrap_err();

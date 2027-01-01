@@ -266,22 +266,23 @@ impl GixRepo {
         hooks: GitHooks,
     ) -> Result<CommandOutput> {
         self.validate_push_after_commit_target(target)?;
+        // A branch or tag can have the same name as a full object ID.
+        // Both Git and Git LFS prefer that ref for a bare push source.
+        let source = format!("{}^{{commit}}", target.local_head);
         // Git LFS uploads objects from its `pre-push` hook, and `--no-verify`
         // skips that hook too. Upload them first, as the hook would have, so
         // the pushed commits never point at objects the server lacks.
         if !hooks.skipped() || !skips_lfs_upload(&self.reopen_repo()?, target)? {
-            return self.push_after_commit_target_once(target, set_upstream, hooks);
+            return self.push_after_commit_target_once(target, set_upstream, hooks, &source);
         }
         // Both commands answer the same credentials prompt.
         crate::util::with_shared_git_auth(|| {
-            let local_head = target.local_head.to_string();
             let mut cmd = self.git_workdir_cmd();
-            cmd.args(["lfs", "push"])
-                .arg(&target.remote)
-                .arg(&local_head);
-            let label = format!("git lfs push {} {local_head}", target.remote);
+            cmd.args(["lfs", "push"]).arg(&target.remote).arg(&source);
+            let label = format!("git lfs push {} {source}", target.remote);
             let uploaded = run_git_with_output(cmd, &label)?;
-            let pushed = self.push_after_commit_target_once(target, set_upstream, hooks)?;
+            let pushed =
+                self.push_after_commit_target_once(target, set_upstream, hooks, &source)?;
             let label = format!("{label} && {}", pushed.command);
             Ok(super::lfs::combine(&label, vec![uploaded, pushed]))
         })
@@ -292,14 +293,11 @@ impl GixRepo {
         target: &SafePushAfterCommitTarget,
         set_upstream: bool,
         hooks: GitHooks,
+        source: &str,
     ) -> Result<CommandOutput> {
-        let source = target.local_head.to_string();
         let refspec = format!("{source}:refs/heads/{}", target.branch);
         let flags = if hooks.skipped() { " --no-verify" } else { "" };
-        let command_label = format!(
-            "git push{flags} {} {}:refs/heads/{}",
-            target.remote, source, target.branch
-        );
+        let command_label = format!("git push{flags} {} {refspec}", target.remote);
 
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("push");
