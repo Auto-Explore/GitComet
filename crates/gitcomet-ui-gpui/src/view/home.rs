@@ -710,6 +710,7 @@ impl HomeView {
                 .scroll_to_item_strict(0, ScrollStrategy::Top);
             self.listed_scroll
                 .scroll_to_item_strict(0, ScrollStrategy::Top);
+            self.page_scroll.set_offset(Point::default());
             cx.notify();
             return;
         }

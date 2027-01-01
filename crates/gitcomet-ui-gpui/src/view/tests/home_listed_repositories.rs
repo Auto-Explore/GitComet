@@ -340,6 +340,38 @@ fn the_page_scrolls_to_a_row_the_keyboard_selects_out_of_view(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn typing_a_search_brings_the_search_box_back_into_view(cx: &mut gpui::TestAppContext) {
+    let (_forge, view, cx) = listed_home(cx, |_| twelve_listed());
+    cx.simulate_resize(crate::app::main_window_min_size_for_percent(100));
+    test_support::redraw(cx);
+    let page = cx.debug_bounds("home_scroll").unwrap();
+    let search_box = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        test_support::redraw(cx);
+        cx.debug_bounds("home_search").unwrap()
+    };
+
+    press(cx, "up");
+    assert_eq!(selected(&view, cx), Some(13), "the last listed repository");
+    let out_of_view = search_box(cx);
+    assert!(
+        out_of_view.bottom() <= page.top(),
+        "the page scrolled the search box away: {out_of_view:?} above {page:?}"
+    );
+
+    cx.update(|_window, app| {
+        let input = view.read(app).home.read(app).search_input.clone();
+        input.update(app, |input, cx| input.set_text("team", cx));
+    });
+
+    let typed_into = search_box(cx);
+    assert!(
+        typed_into.top() >= page.top() && typed_into.bottom() <= page.bottom(),
+        "{typed_into:?} is in view of {page:?}"
+    );
+}
+
+#[gpui::test]
 fn arrows_walk_the_listed_repositories_as_part_of_one_run(cx: &mut gpui::TestAppContext) {
     let (_forge, view, cx) = listed_home(cx, |forge| repositories(vec![api(forge), web()]));
     assert_eq!(selected(&view, cx), Some(0));
