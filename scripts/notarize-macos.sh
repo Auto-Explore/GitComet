@@ -187,13 +187,15 @@ fi
 
 echo "Submitting $dmg_path for notarization"
 submit_log="$(mktemp -t gitcomet-notary-submit.XXXXXX)"
+trap 'rm -f "$submit_log"' EXIT
 set +e
 xcrun notarytool submit "$dmg_path" "${notary_args[@]}" --wait --timeout "$wait_timeout" 2>&1 | tee "$submit_log"
 submit_status=${PIPESTATUS[0]}
 set -e
+submission_id="$(sed -n 's/^  id: //p' "$submit_log" | tail -n1)"
+notary_status="$(sed -n 's/^  status: //p' "$submit_log" | tail -n1)"
 
 if [[ $submit_status -ne 0 ]]; then
-  submission_id="$(sed -n 's/^  id: //p' "$submit_log" | tail -n1)"
   if [[ -n "$submission_id" ]]; then
     echo "Submission did not complete successfully; current status for $submission_id:"
     xcrun notarytool info "$submission_id" "${notary_args[@]}" || true
@@ -201,16 +203,46 @@ if [[ $submit_status -ne 0 ]]; then
     echo "Submission did not complete successfully and no submission id could be parsed from notarytool output." >&2
   fi
   echo "Apple's notary service can hold uploads for additional analysis. If this stays in progress for many hours, treat it as an Apple-side queue or account issue rather than a local packaging failure." >&2
-  rm -f "$submit_log"
   exit "$submit_status"
 fi
-rm -f "$submit_log"
+
+if [[ -z "$notary_status" ]]; then
+  echo "::error title=Notarization status unknown::notarytool exited 0 without a '  status:' line, so whether Apple accepted the DMG is unknown; its output is above." >&2
+  exit 1
+fi
+
+if [[ "$notary_status" != "Accepted" ]]; then
+  if [[ -z "$submission_id" ]]; then
+    echo "::error title=Notarization not accepted::Apple returned '${notary_status}' without a submission ID. Cannot fetch the notarization log." >&2
+    exit 1
+  fi
+  echo "::error title=Notarization not accepted::Apple's notary service reported status '${notary_status}' for submission ${submission_id}, so there is no ticket to staple. Its log follows." >&2
+  xcrun notarytool log "$submission_id" "${notary_args[@]}" || true
+  exit 1
+fi
+
+run_stapler() {
+  local action="$1" target="$2"
+  local attempt=1 max_attempts=5 delay=10 status
+
+  until xcrun stapler "$action" -v "$target"; do
+    status=$?
+    if [[ $attempt -ge $max_attempts ]]; then
+      echo "::error title=Stapler failed::xcrun stapler ${action} failed ${attempt} times for ${target} (last exit status ${status}) after Apple accepted the notarization; see docs/macos-release-signing.md." >&2
+      return "$status"
+    fi
+    echo "::warning title=Stapler retry::xcrun stapler ${action} failed for ${target} (exit ${status}); retrying in ${delay}s (attempt $((attempt + 1)) of ${max_attempts})."
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay * 2))
+  done
+}
 
 echo "Stapling notarization tickets"
-xcrun stapler staple "$app_path"
-xcrun stapler staple "$dmg_path"
-xcrun stapler validate "$app_path"
-xcrun stapler validate "$dmg_path"
+run_stapler staple "$app_path"
+run_stapler staple "$dmg_path"
+run_stapler validate "$app_path"
+run_stapler validate "$dmg_path"
 
 echo "Verifying signed macOS artifacts"
 codesign --verify --deep --strict --verbose=2 "$app_path"

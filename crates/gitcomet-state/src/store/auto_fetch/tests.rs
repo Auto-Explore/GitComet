@@ -1,6 +1,8 @@
 use super::*;
 use crate::model::AutoFetchInterval;
+use crate::store::tests::wait_for_store;
 use gitcomet_core::test_support::UnconfiguredRepository;
+use gitcomet_core::test_support::git_fixture;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -394,11 +396,9 @@ fn shutdown_cancels_and_waits_for_active_backend_cleanup() {
 }
 
 fn git(path: &Path, args: &[&str]) -> String {
-    let output = gitcomet_core::test_support::git_fixture::git_command()
-        .current_dir(path)
-        .args(args)
-        .output()
-        .unwrap();
+    let mut command = git_fixture::git_command();
+    git_fixture::apply_isolated_git_config_env(&mut command);
+    let output = command.current_dir(path).args(args).output().unwrap();
     assert!(
         output.status.success(),
         "git {args:?}: {}",
@@ -415,9 +415,14 @@ fn remote_fixture() -> (tempfile::TempDir, PathBuf, PathBuf, String) {
     let clone = root.join("clone");
     std::fs::create_dir_all(&source).unwrap();
     git(&source, &["init", "-q", "-b", "main"]);
-    git(&source, &["config", "user.name", "Fetch Test"]);
-    git(&source, &["config", "user.email", "fetch@example.com"]);
-    git(&source, &["config", "commit.gpgsign", "false"]);
+    git_fixture::append_config(
+        &source,
+        &[
+            ("user.name", "Fetch Test"),
+            ("user.email", "fetch@example.com"),
+            ("commit.gpgsign", "false"),
+        ],
+    );
     std::fs::write(source.join("file"), "first").unwrap();
     git(&source, &["add", "file"]);
     git(&source, &["commit", "-qm", "first"]);
@@ -434,30 +439,6 @@ fn remote_fixture() -> (tempfile::TempDir, PathBuf, PathBuf, String) {
     git(&source, &["commit", "-qam", "second"]);
     let latest = git(&source, &["rev-parse", "HEAD"]);
     (temp, source, clone, latest)
-}
-
-fn wait_for_store(
-    store: &super::super::AppStore,
-    events: &smol::channel::Receiver<super::super::StoreEvent>,
-    ready: impl Fn(&crate::model::AppState) -> bool,
-) {
-    smol::block_on(smol::future::or(
-        async {
-            loop {
-                if ready(&store.snapshot()) {
-                    return;
-                }
-                events.recv().await.unwrap();
-            }
-        },
-        async {
-            smol::Timer::after(Duration::from_secs(10)).await;
-            panic!(
-                "automatic fetch store condition did not complete: {:?}",
-                store.snapshot()
-            );
-        },
-    ));
 }
 
 #[test]
@@ -954,18 +935,24 @@ fn a_host_keeps_the_longest_block_any_of_its_remotes_earned() {
     }
 }
 
-/// A local HTTP port nothing listens on: connecting fails at once.
-fn refused_remote_url() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
-    format!("http://127.0.0.1:{port}/repository.git")
+/// Keep the port bound but never listen. Dropping a listener before Git
+/// connects leaves a window for another parallel test to claim the port.
+fn refused_remote() -> (String, socket2::Socket) {
+    use socket2::{Domain, Socket, Type};
+    use std::net::{Ipv4Addr, SocketAddrV4};
+
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+    socket
+        .bind(&SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0).into())
+        .unwrap();
+    let address = socket.local_addr().unwrap().as_socket().unwrap();
+    (format!("http://{address}/repository.git"), socket)
 }
 
 #[test]
 fn an_unreachable_host_is_contacted_once_until_its_block_expires() {
     let temp = tempfile::tempdir().unwrap();
-    let url = refused_remote_url();
+    let (url, _reserved_port) = refused_remote();
     let host = policy::remote_host(&url).unwrap();
     let coordinator = AutoFetchCoordinator::new();
     let backend = Arc::new(gitcomet_git_gix::GixBackend) as Arc<dyn GitBackend>;
@@ -1581,32 +1568,38 @@ fn refresh_recorder() -> (EventSink, Arc<Mutex<Vec<RepoLifetime>>>) {
     (sink, refreshed)
 }
 
-/// A local HTTP server that answers every request with 401.
-fn sign_in_remote_url() -> String {
-    use std::io::{Read, Write};
+/// Add a local HTTP server that answers every request with 401. Dropping
+/// the task cancels the accept loop, including if the test panics.
+fn add_sign_in_remote(workdir: &Path) -> (String, smol::Task<()>) {
+    use smol::io::{AsyncReadExt, AsyncWriteExt};
 
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    // The backend runs its own Git commands, outside the fixture's environment.
+    // Reset inherited helpers so Git Credential Manager can't cache the server's
+    // random port in the user's global config while other tests are reading it.
+    git_fixture::append_config(workdir, &[("credential.helper", "")]);
+    let listener = smol::block_on(smol::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else {
-                continue;
-            };
+    let server = smol::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
             let mut request = Vec::new();
             let mut buffer = [0; 1024];
             while !request.ends_with(b"\r\n\r\n") {
-                match stream.read(&mut buffer) {
+                match stream.read(&mut buffer).await {
                     Ok(0) | Err(_) => break,
                     Ok(read) => request.extend_from_slice(&buffer[..read]),
                 }
             }
-            let _ = stream.write_all(
-                b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\"\r\n\
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\"\r\n\
                   Content-Length: 0\r\nConnection: close\r\n\r\n",
-            );
+                )
+                .await;
         }
     });
-    format!("http://127.0.0.1:{port}/repository.git")
+    let url = format!("http://127.0.0.1:{port}/repository.git");
+    git(workdir, &["remote", "add", "private", &url]);
+    (url, server)
 }
 
 #[test]
@@ -1615,8 +1608,7 @@ fn a_background_fetch_that_cannot_ask_for_credentials_pauses_the_remote() {
     let workdir = canonicalize_or_original(temp.path().to_path_buf()).join("repo");
     std::fs::create_dir_all(&workdir).unwrap();
     git(&workdir, &["init", "-q", "-b", "main"]);
-    let private = sign_in_remote_url();
-    git(&workdir, &["remote", "add", "private", &private]);
+    let (private, _server) = add_sign_in_remote(&workdir);
     let coordinator = AutoFetchCoordinator::new();
     subscribe_unopened(&coordinator, &[&workdir], Arc::new(|_| {}));
     assert!(run_job(&coordinator, UNIX_EPOCH).is_some());
@@ -1640,9 +1632,8 @@ fn each_failed_remote_of_one_fetch_is_charged_with_its_own_failure() {
     let workdir = canonicalize_or_original(temp.path().to_path_buf()).join("repo");
     std::fs::create_dir_all(&workdir).unwrap();
     git(&workdir, &["init", "-q", "-b", "main"]);
-    let private = sign_in_remote_url();
-    let offline = refused_remote_url();
-    git(&workdir, &["remote", "add", "private", &private]);
+    let (private, _server) = add_sign_in_remote(&workdir);
+    let (offline, _reserved_port) = refused_remote();
     git(&workdir, &["remote", "add", "offline", &offline]);
     let coordinator = AutoFetchCoordinator::new();
     subscribe_unopened(&coordinator, &[&workdir], Arc::new(|_| {}));
@@ -1666,7 +1657,7 @@ fn each_failed_remote_of_one_fetch_is_charged_with_its_own_failure() {
 
 #[test]
 fn a_worktree_whose_own_configuration_changes_leaves_the_shared_fetch() {
-    let (_temp, source, clone, _latest) = remote_fixture();
+    let (_temp, source, clone, latest) = remote_fixture();
     let linked = add_worktree(&clone, "linked");
     let coordinator = AutoFetchCoordinator::new();
     let statuses = Arc::new(Mutex::new(HashMap::new()));
@@ -1683,11 +1674,20 @@ fn a_worktree_whose_own_configuration_changes_leaves_the_shared_fetch() {
     };
     let lifetimes = subscribe_unopened(&coordinator, &[&clone, &linked], sink);
     while run_job(&coordinator, UNIX_EPOCH).is_some() {}
-    let same_group = || {
+    let groups = || {
         let state = coordinator.inner.state.lock().unwrap();
-        state.entries[&clone].group == state.entries[&linked].group
+        (
+            state.entries[&clone].group.clone(),
+            state.entries[&linked].group.clone(),
+        )
     };
-    assert!(same_group(), "both worktrees fetch the same refs");
+    let (main_group, linked_group) = groups();
+    assert_eq!(
+        main_group,
+        linked_group,
+        "both worktrees fetch the same refs: {:?}",
+        statuses.lock().unwrap()
+    );
     // Only the linked worktree's own configuration fetches a second remote.
     git(&clone, &["config", "extensions.worktreeConfig", "true"]);
     let url = source.to_str().unwrap();
@@ -1703,8 +1703,9 @@ fn a_worktree_whose_own_configuration_changes_leaves_the_shared_fetch() {
     );
     let later = UNIX_EPOCH + AutoFetchInterval::default().duration();
     assert_eq!(run_job(&coordinator, later).as_deref(), Some(&*clone));
-    assert!(
-        !same_group(),
+    let (main_group, linked_group) = groups();
+    assert_ne!(
+        main_group, linked_group,
         "the linked worktree fetches more remotes now"
     );
     assert!(
@@ -1720,12 +1721,11 @@ fn a_worktree_whose_own_configuration_changes_leaves_the_shared_fetch() {
         "it fetches at once"
     );
     assert!(run_job(&coordinator, later).is_none());
-    let extra = gitcomet_core::test_support::git_fixture::git_command()
-        .current_dir(&linked)
-        .args(["rev-parse", "--verify", "-q", "refs/remotes/extra/main"])
-        .output()
-        .unwrap();
-    assert!(extra.status.success(), "its extra remote was fetched");
+    let extra = git(
+        &linked,
+        &["rev-parse", "--verify", "refs/remotes/extra/main"],
+    );
+    assert_eq!(extra, latest, "its extra remote was fetched");
 }
 
 #[test]
@@ -1825,7 +1825,8 @@ fn a_successful_fetch_after_a_failure_reloads_counts_it_left_stale() {
     fetch_when_due();
     assert_eq!(take(), lifetimes, "the behind clone moved");
     let set_url = |url: &str| git(&clone, &["remote", "set-url", "origin", url]);
-    set_url(&refused_remote_url());
+    let (offline, _reserved_port) = refused_remote();
+    set_url(&offline);
     fetch_when_due();
     assert!(matches!(
         group_of(&coordinator.inner.state.lock().unwrap(), &clone)
@@ -1863,7 +1864,7 @@ fn a_remote_that_fetch_all_skips_is_never_charged_with_a_failure() {
         &["remote", "add", "origin", "https://skipped.example/r.git"],
     );
     git(&workdir, &["config", "remote.origin.skipFetchAll", "true"]);
-    let offline = refused_remote_url();
+    let (offline, _reserved_port) = refused_remote();
     git(&workdir, &["remote", "add", "offline", &offline]);
     let coordinator = AutoFetchCoordinator::new();
     subscribe_unopened(&coordinator, &[&workdir], Arc::new(|_| {}));

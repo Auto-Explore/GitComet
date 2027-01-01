@@ -19,6 +19,8 @@ on:
       - "scripts/.shellcheckrc"
       - "scripts/cargo-flatten-dupes.sh"
       - "scripts/package-macos.sh"
+      - "scripts/notarize-macos.sh"
+      - "scripts/test-notarize-macos.sh"
       - "scripts/macos-cargo-config.sh"
       - "scripts/generate-homebrew-cask.sh"
       - "scripts/build-apt-repo.sh"
@@ -30,6 +32,7 @@ on:
       - "packaging/linux/**"
       - "assets/linux/**"
       - "scripts/emit-breakpad-symbols.sh"
+      - "scripts/test-emit-breakpad-symbols.sh"
       - "scripts/install-dump-syms.sh"
       - "scripts/dump-syms-pins.sh"
       - "scripts/lib/cli.sh"
@@ -61,6 +64,8 @@ on:
       - "scripts/.shellcheckrc"
       - "scripts/cargo-flatten-dupes.sh"
       - "scripts/package-macos.sh"
+      - "scripts/notarize-macos.sh"
+      - "scripts/test-notarize-macos.sh"
       - "scripts/macos-cargo-config.sh"
       - "scripts/generate-homebrew-cask.sh"
       - "scripts/build-apt-repo.sh"
@@ -72,6 +77,7 @@ on:
       - "packaging/linux/**"
       - "assets/linux/**"
       - "scripts/emit-breakpad-symbols.sh"
+      - "scripts/test-emit-breakpad-symbols.sh"
       - "scripts/install-dump-syms.sh"
       - "scripts/dump-syms-pins.sh"
       - "scripts/lib/cli.sh"
@@ -109,6 +115,7 @@ jobs:
           bash -n scripts/cargo-flatten-dupes.sh
           bash -n scripts/package-macos.sh
           bash -n scripts/notarize-macos.sh
+          bash -n scripts/test-notarize-macos.sh
           bash -n scripts/macos-cargo-config.sh
           bash -n scripts/generate-homebrew-cask.sh
           bash -n scripts/build-apt-repo.sh
@@ -119,6 +126,7 @@ jobs:
           bash -n scripts/check-linux-runtime-deps.sh
           bash -n scripts/test-linux-runtime-deps.sh
           bash -n scripts/emit-breakpad-symbols.sh
+          bash -n scripts/test-emit-breakpad-symbols.sh
           bash -n scripts/install-dump-syms.sh
           bash -n scripts/dump-syms-pins.sh
           bash -n scripts/lib/cli.sh
@@ -230,6 +238,12 @@ jobs:
             echo "dump_syms $triple -> $asset ($sha)"
           done
           grep -Fq 'setup-dump-syms' .github/workflows/build-release-artifacts.yml
+
+      - name: Test macOS notarization script
+        run: scripts/test-notarize-macos.sh
+
+      - name: Test Breakpad symbol emission
+        run: scripts/test-emit-breakpad-symbols.sh
 
       - name: Install actionlint for Microsoft Store workflow tests
         env:

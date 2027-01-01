@@ -53,6 +53,7 @@ repository lifetimes, and document ownership.
 - `crates/gitcomet-http`: the HTTP client behind GPUI's `HttpClient`: reqwest on its own tokio runtime, with no GitComet dependency so downstream products share it.
 - `crates/gitcomet-diagrams`: offline Mermaid recognition and rendering, independent of GPUI.
 - `crates/gitcomet-fonts`: bundled font assets shared by diagram rendering and the UI kit.
+- `crates/gitcomet-test-startup`: raises the file descriptor limit before `main` in every test binary that uses the core test support, as `AppLaunch` does for the app.
 - `crates/gitcomet-tree-sitter-alloc`: installs the allocator hooks used by tree-sitter, and has the allocator with which the UI tests measure memory.
 - `crates/gitcomet-perf`: performance measurement records (sidecars) written by benchmarks and probes, and the `perf_budget_report` binary that checks them against budgets.
 - `crates/gitcomet-ui-kit`: GPUI foundations reusable without the app: runtime policy (`ui_runtime`, installed live by the app at launch, deterministic otherwise), appearance, UI scale, themes, fonts, interaction primitives, keyboard focus order (`focus_order`), text inputs, tooltips, icons, client-side window chrome (frame, title-bar geometry and drag, resize edges, window controls), and components (buttons, pickers, menus, settings rows, navigation tabs, interstitials). Builds on `gitcomet-base`, with no dependency on core, state, the application, or the UI host.
@@ -164,6 +165,26 @@ Run the same commands with
 `--context example` to check the downstream extension product in its separate
 feature context. Recompile a context after changing its code.
 
+To check for tests that depend on execution order, run the full workspace
+repeatedly with Rust's seeded shuffle.
+
+```bash
+python3 scripts/dev/shuffled_tests.py --workspace --runs 10
+python3 scripts/dev/shuffled_tests.py --workspace --seed 12345
+```
+
+The first command picks a fresh 64-bit seed for every run. Use the printed
+seed in the second command to replay one run. With both `--seed` and `--runs`,
+the seed increments after each pass. Omit `--workspace` to test only Cargo's
+default members. Each test binary shuffles its tests with the usual
+parallelism, so thread scheduling can still vary. Cargo runs the binaries
+and doctests in its usual order. Each binary gets a fresh temporary directory
+for fixtures and caches. The runner sets `RUSTC_BOOTSTRAP=1` only for test
+executables to enable libtest's experimental shuffle on the pinned toolchain. It
+stops on the first failure and saves each run's output under
+`target/shuffled-tests/`. Keep the machine awake during long runs. Windows
+standby can trigger Git command timeouts.
+
 Put tests that use Git and fixture scripts alone in
 [`git_tool_contracts`](crates/gitcomet-core/tests/git_tool_contracts.rs).
 Both `core` and `workspace` run them. Tests that launch GitComet belong in
@@ -192,7 +213,7 @@ Formatting, Clippy, dependency boundaries, grammar symbols and the licence list 
 
 ```bash
 cargo fmt --all --check
-cargo clippy --locked -p gitcomet-core -p gitcomet-diagrams -p gitcomet-state -p gitcomet-git-gix -p gitcomet-tree-sitter-alloc -p difftastic -- -D warnings
+cargo clippy --locked -p gitcomet-core -p gitcomet-diagrams -p gitcomet-state -p gitcomet-git-gix -p gitcomet-test-startup -p gitcomet-tree-sitter-alloc -p difftastic -- -D warnings
 cargo clippy --locked -p gitcomet -p gitcomet-app --no-default-features --features gix -- -D warnings
 cargo clippy --locked -p gitcomet-http -p gitcomet-ui-kit -p gitcomet-extension-api -p gitcomet-extension-example -p gitcomet-ui-gpui -p gitcomet-app -- -D warnings
 python3 scripts/ci/boundaries.py

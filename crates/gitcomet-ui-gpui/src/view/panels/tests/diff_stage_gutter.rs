@@ -906,7 +906,7 @@ fn open_generated_diff_view_with_status(
 ///
 /// `GITCOMET_BENCH_DIFF_LINES` (3000) lines, every fifth one changed;
 /// `GITCOMET_BENCH_DIFF_SPLIT` set draws the split view. Run with
-/// `--ignored --nocapture` and one test thread for clean allocation counts.
+/// `--ignored --nocapture` and one test thread for clean timings.
 #[gpui::test]
 #[ignore]
 fn diff_view_real_frame_benchmark(cx: &mut gpui::TestAppContext) {

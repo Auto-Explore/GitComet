@@ -18,7 +18,7 @@ fn indexed_gitlink_replaced_by_file_keeps_healthy_monitoring() {
     let mut rules = load_gitignore_rules(&root);
     assert!(!rules.failed);
     assert!(rules.state.inputs.inputs.contains(&child.join(".git")));
-    let (watcher, outcome, _rx) = rules.start_watcher(&root);
+    let (watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
     drop(watcher);
 

@@ -1,36 +1,8 @@
 use super::*;
-use crate::process::{
-    GitExecutablePreference, current_git_executable_preference, install_git_executable_preference,
-    lock_git_runtime_test,
-};
-
-// Keep merge-extraction tests isolated from process::tests, which mutate
-// the shared git executable preference under this same mutex.
-struct SystemGitRuntimeGuard {
-    _lock: std::sync::MutexGuard<'static, ()>,
-    original: GitExecutablePreference,
-}
-
-impl SystemGitRuntimeGuard {
-    fn new() -> Self {
-        let lock = lock_git_runtime_test();
-        let original = current_git_executable_preference();
-        let _ = install_git_executable_preference(GitExecutablePreference::SystemPath);
-        Self {
-            _lock: lock,
-            original,
-        }
-    }
-}
-
-impl Drop for SystemGitRuntimeGuard {
-    fn drop(&mut self) {
-        let _ = install_git_executable_preference(self.original.clone());
-    }
-}
+use crate::test_support::git_fixture;
 
 fn run_git(repo: &Path, args: &[&str]) {
-    let output = crate::test_support::git_fixture::git_command()
+    let output = git_fixture::git_command()
         .arg("-c")
         .arg("commit.gpgsign=false")
         .args(args)
@@ -45,18 +17,34 @@ fn run_git(repo: &Path, args: &[&str]) {
     );
 }
 
-fn configure_git_user(repo: &Path) {
-    run_git(repo, &["config", "user.email", "test@example.com"]);
-    run_git(repo, &["config", "user.name", "Test User"]);
+fn init_repo(repo: &Path) {
+    run_git(repo, &["init", "-b", "main"]);
+    git_fixture::append_config(
+        repo,
+        &[
+            ("user.email", "test@example.com"),
+            ("user.name", "Test User"),
+        ],
+    );
+}
+
+fn merge_with_conflicts(repo: &Path) {
+    let output = git_fixture::git_command()
+        .args(["merge", "branch-a", "--no-edit"])
+        .current_dir(repo)
+        .output()
+        .expect("git merge");
+    assert!(
+        output.status.code() == Some(1) && repo.join(".git/MERGE_HEAD").is_file(),
+        "expected a conflicted merge, got {output:?}"
+    );
 }
 
 fn create_conflicting_merge_repo() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().expect("create temp dir");
     let repo = tmp.path();
 
-    run_git(repo, &["init"]);
-    run_git(repo, &["checkout", "-b", "main"]);
-    configure_git_user(repo);
+    init_repo(repo);
     std::fs::write(repo.join("a.txt"), "base a\n").expect("write a.txt");
     std::fs::write(repo.join("z.txt"), "base z\n").expect("write z.txt");
     std::fs::write(repo.join("img.bin"), b"\x89PNG\r\n\x1a\n\x00\x00base").expect("write img.bin");
@@ -71,8 +59,7 @@ fn create_conflicting_merge_repo() -> tempfile::TempDir {
     run_git(repo, &["add", "a.txt", "z.txt", "img.bin"]);
     run_git(repo, &["commit", "-m", "branch-a changes"]);
 
-    run_git(repo, &["checkout", "main"]);
-    run_git(repo, &["checkout", "-b", "branch-b"]);
+    run_git(repo, &["checkout", "-b", "branch-b", "main"]);
     std::fs::write(repo.join("a.txt"), "branch b change A\n").expect("write a.txt branch-b");
     std::fs::write(repo.join("z.txt"), "branch b change Z\n").expect("write z.txt branch-b");
     std::fs::write(repo.join("img.bin"), b"\x89PNG\r\n\x1a\n\x00\x00B")
@@ -80,15 +67,7 @@ fn create_conflicting_merge_repo() -> tempfile::TempDir {
     run_git(repo, &["add", "a.txt", "z.txt", "img.bin"]);
     run_git(repo, &["commit", "-m", "branch-b changes"]);
 
-    let output = crate::test_support::git_fixture::git_command()
-        .args(["merge", "branch-a", "--no-edit"])
-        .current_dir(repo)
-        .output()
-        .expect("git merge");
-    assert!(
-        !output.status.success(),
-        "expected merge conflict while building test fixture"
-    );
+    merge_with_conflicts(repo);
 
     std::fs::write(repo.join("a.txt"), "resolved a\n").expect("resolve a.txt");
     std::fs::write(repo.join("z.txt"), "resolved z\n").expect("resolve z.txt");
@@ -104,9 +83,7 @@ fn create_missing_side_conflict_merge_repo() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().expect("create temp dir");
     let repo = tmp.path();
 
-    run_git(repo, &["init"]);
-    run_git(repo, &["checkout", "-b", "main"]);
-    configure_git_user(repo);
+    init_repo(repo);
 
     std::fs::write(repo.join("moddel.txt"), "base moddel\n").expect("write moddel base");
     run_git(repo, &["add", "moddel.txt"]);
@@ -118,22 +95,13 @@ fn create_missing_side_conflict_merge_repo() -> tempfile::TempDir {
     run_git(repo, &["add", "-A"]);
     run_git(repo, &["commit", "-m", "branch-a delete+add"]);
 
-    run_git(repo, &["checkout", "main"]);
-    run_git(repo, &["checkout", "-b", "branch-b"]);
+    run_git(repo, &["checkout", "-b", "branch-b", "main"]);
     std::fs::write(repo.join("moddel.txt"), "branch b modify\n").expect("write moddel branch-b");
     std::fs::write(repo.join("addadd.txt"), "branch b add\n").expect("write addadd branch-b");
     run_git(repo, &["add", "moddel.txt", "addadd.txt"]);
     run_git(repo, &["commit", "-m", "branch-b modify+add"]);
 
-    let output = crate::test_support::git_fixture::git_command()
-        .args(["merge", "branch-a", "--no-edit"])
-        .current_dir(repo)
-        .output()
-        .expect("git merge");
-    assert!(
-        !output.status.success(),
-        "expected merge conflict while building missing-side fixture"
-    );
+    merge_with_conflicts(repo);
 
     std::fs::write(repo.join("moddel.txt"), "resolved moddel\n").expect("resolve moddel");
     std::fs::write(repo.join("addadd.txt"), "resolved addadd\n").expect("resolve addadd");
@@ -145,7 +113,6 @@ fn create_missing_side_conflict_merge_repo() -> tempfile::TempDir {
 
 #[test]
 fn discovers_merge_commits_with_two_parents() {
-    let _git_runtime = SystemGitRuntimeGuard::new();
     let repo = create_conflicting_merge_repo();
     let merges = discover_merge_commits(repo.path(), 10).expect("discover merges");
     assert_eq!(merges.len(), 1, "expected one merge commit");
@@ -158,7 +125,6 @@ fn discovers_merge_commits_with_two_parents() {
 
 #[test]
 fn discovers_merge_commits_from_repo_subdirectory() {
-    let _git_runtime = SystemGitRuntimeGuard::new();
     let repo = create_conflicting_merge_repo();
     let subdir = repo.path().join("nested").join("dir");
     std::fs::create_dir_all(&subdir).expect("create nested subdirectory");
@@ -173,7 +139,6 @@ fn discovers_merge_commits_from_repo_subdirectory() {
 
 #[test]
 fn discover_merge_commits_zero_max_merges_errors() {
-    let _git_runtime = SystemGitRuntimeGuard::new();
     let repo = create_conflicting_merge_repo();
     let error =
         discover_merge_commits(repo.path(), 0).expect_err("expected invalid argument error");
@@ -189,7 +154,6 @@ fn discover_merge_commits_zero_max_merges_errors() {
 
 #[test]
 fn discover_merge_commits_reports_not_git_repository_stderr() {
-    let _git_runtime = SystemGitRuntimeGuard::new();
     let tmp = tempfile::tempdir().expect("create temp dir");
     let repo = tmp.path();
     let error = discover_merge_commits(repo, 1).expect_err("expected not-a-git-repository error");
@@ -208,13 +172,10 @@ fn discover_merge_commits_reports_not_git_repository_stderr() {
 
 #[test]
 fn discovers_merge_commits_after_recent_octopus_merges() {
-    let _git_runtime = SystemGitRuntimeGuard::new();
     let tmp = tempfile::tempdir().expect("create temp dir");
     let repo = tmp.path();
 
-    run_git(repo, &["init"]);
-    run_git(repo, &["checkout", "-b", "main"]);
-    configure_git_user(repo);
+    init_repo(repo);
     std::fs::write(repo.join("base.txt"), "base\n").expect("write base");
     run_git(repo, &["add", "base.txt"]);
     run_git(repo, &["commit", "-m", "base"]);
@@ -297,7 +258,6 @@ fn discovers_merge_commits_after_recent_octopus_merges() {
 
 #[test]
 fn extracts_sorted_text_cases_and_skips_binary() {
-    let _git_runtime = SystemGitRuntimeGuard::new();
     let repo = create_conflicting_merge_repo();
     let merges = discover_merge_commits(repo.path(), 10).expect("discover merges");
     let cases = extract_merge_cases(repo.path(), &merges[0], 10).expect("extract cases");
@@ -320,13 +280,10 @@ fn extracts_sorted_text_cases_and_skips_binary() {
 #[test]
 #[cfg(not(windows))]
 fn changed_files_handles_paths_with_newlines() {
-    let _git_runtime = SystemGitRuntimeGuard::new();
     let tmp = tempfile::tempdir().expect("create temp dir");
     let repo = tmp.path();
 
-    run_git(repo, &["init"]);
-    run_git(repo, &["checkout", "-b", "main"]);
-    configure_git_user(repo);
+    init_repo(repo);
 
     let tricky_path = "dir/line\nbreak.txt";
     std::fs::create_dir_all(repo.join("dir")).expect("create dir");
@@ -353,7 +310,6 @@ fn changed_files_handles_paths_with_newlines() {
 
 #[test]
 fn extracts_cases_with_missing_base_or_parent_as_empty_text() {
-    let _git_runtime = SystemGitRuntimeGuard::new();
     let repo = create_missing_side_conflict_merge_repo();
     let merges = discover_merge_commits(repo.path(), 10).expect("discover merges");
     assert_eq!(merges.len(), 1, "expected one merge commit");
@@ -412,7 +368,6 @@ fn extracts_cases_with_missing_base_or_parent_as_empty_text() {
 
 #[test]
 fn git_show_missing_path_is_treated_as_absent_side() {
-    let _git_runtime = SystemGitRuntimeGuard::new();
     let repo = create_conflicting_merge_repo();
     let missing = read_blob_bytes_optional(repo.path(), "HEAD", "this-file-does-not-exist")
         .expect("missing path should not error");
@@ -424,7 +379,6 @@ fn git_show_missing_path_is_treated_as_absent_side() {
 
 #[test]
 fn git_show_non_missing_errors_are_propagated() {
-    let _git_runtime = SystemGitRuntimeGuard::new();
     let repo = create_conflicting_merge_repo();
     let err = read_blob_bytes_optional(repo.path(), "definitely-not-a-ref", "a.txt")
         .expect_err("invalid ref should surface as git command failure");
@@ -446,7 +400,6 @@ fn git_show_non_missing_errors_are_propagated() {
 
 #[test]
 fn read_blob_bytes_optional_reads_existing_blob_content() {
-    let _git_runtime = SystemGitRuntimeGuard::new();
     let repo = create_conflicting_merge_repo();
     let content =
         read_blob_bytes_optional(repo.path(), "HEAD", "a.txt").expect("read existing path");
@@ -457,7 +410,6 @@ fn read_blob_bytes_optional_reads_existing_blob_content() {
 
 #[test]
 fn extracts_merge_cases_from_repo_subdirectory() {
-    let _git_runtime = SystemGitRuntimeGuard::new();
     let repo = create_conflicting_merge_repo();
     let subdir = repo.path().join("nested").join("dir");
     std::fs::create_dir_all(&subdir).expect("create nested subdirectory");

@@ -52,8 +52,8 @@ fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::fill_set_ac
 fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::repo_opened_ok 151 -
 fn-lines crates/gitcomet-state/src/store/reducer/util.rs::summarize_command 411 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/repo_monitor/activation.rs::add 178 -
-fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::repo_monitor_thread 364 -
-fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::setup 185 -
+fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::repo_monitor_thread 360 -
+fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::setup 179 -
 fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::summarize 207 -
 fn-lines crates/gitcomet-syntax/src/heuristic.rs::advance_streamed_heuristic_open_state_ascii 181 -
 fn-lines crates/gitcomet-syntax/src/heuristic.rs::heuristic_comment_config 188 -
@@ -214,7 +214,7 @@ glob-super gitcomet-ui-kit 16 -
 glob-super gitcomet-ui-media 7 -
 glob-super gitcomet-ui-terminal 3 -
 notify-fingerprint-fns gitcomet-ui-gpui 8 -
-real-time-waits gitcomet-state 216 -
+real-time-waits gitcomet-state 211 -
 root-view-updates gitcomet-ui-gpui 21 -
 set-theme-fns gitcomet-ui-gpui 4 -
 store-snapshot-syncs gitcomet-ui-gpui 136 -

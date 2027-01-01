@@ -422,7 +422,7 @@ fn status_footer_uses_ready_split_source_then_legacy_fallback(cx: &mut gpui::Tes
 
 /// Measures the real caller and DetailsPaneView cache acquisition, with the old
 /// lookup as its baseline in the same process. Run alone with --ignored
-/// --nocapture --test-threads=1 in release for timing and allocation evidence.
+/// --nocapture --test-threads=1 in release for timing evidence.
 #[gpui::test]
 #[ignore = "timing probe"]
 fn timing_status_footer_lookup_with_large_status(cx: &mut gpui::TestAppContext) {

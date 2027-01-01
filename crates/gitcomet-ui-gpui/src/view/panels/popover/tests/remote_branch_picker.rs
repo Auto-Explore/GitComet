@@ -582,6 +582,8 @@ fn navigating_a_cached_branch_picker_does_not_copy_every_ref(cx: &mut gpui::Test
     use super::super::branch_picker;
 
     const N: usize = 4096;
+    // The checkout picker's rows rebuild when the minute turns.
+    let _minute = super::super::rows_cache::HeldDateBucket::hold();
     let repo_id = RepoId(1);
     let branch = "feature/current";
     let mut repo = tracked_repo(repo_id);
