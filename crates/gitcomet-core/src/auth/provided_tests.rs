@@ -861,6 +861,29 @@ fn of_two_rejected_credentials_the_last_asks_for_a_login_and_the_other_is_named(
 }
 
 #[test]
+fn a_command_git_refused_before_it_reached_a_server_names_no_missing_connection() {
+    let helper = Helper::answering(GitCredentialAnswer {
+        credentials: vec![credential_as(TEAM_API, "x-access-token", "test-token")],
+        unavailable: vec!["The other connection needs reconnecting.".into()],
+    });
+
+    let unknown_path = "error: pathspec 'missing.txt' did not match any file(s) known to git\n";
+    let mut checkout = unknown_path.as_bytes().to_vec();
+    helper.provided().note_failure(b"", &mut checkout, false);
+    assert_eq!(String::from_utf8_lossy(&checkout), unknown_path);
+
+    let occupied = "fatal: destination path 'api' already exists and is not an empty directory.\n";
+    let mut clone = occupied.as_bytes().to_vec();
+    assert_eq!(
+        helper
+            .provided()
+            .finish(AuthOutcome::NotRequested, b"", &mut clone, false),
+        AuthOutcome::NotRequested
+    );
+    assert_eq!(String::from_utf8_lossy(&clone), occupied);
+}
+
+#[test]
 fn a_local_refusal_git_prints_on_its_output_leaves_the_command_as_it_was() {
     let helper = Helper::for_team_api();
     helper.fill("forge.test", Some(Path::new("team/api.git")));
