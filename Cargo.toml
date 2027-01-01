@@ -419,6 +419,7 @@ tree-sitter-yaml = "0.7.2"
 tree-sitter-zig = "1.1.2"
 unicode-normalization = "0.1.26"
 unicode-segmentation = "1.14.0"
+unicode-width = "0.2.3"
 # Default features on purpose: system proxy settings, the OS trust store and
 # IPv4/IPv6 fallback are what users' networks need. `gitcomet-http` owns it.
 reqwest = { version = "0.13.6", features = ["gzip", "socks"] }

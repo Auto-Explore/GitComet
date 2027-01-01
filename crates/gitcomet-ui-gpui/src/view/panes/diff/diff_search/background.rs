@@ -537,6 +537,14 @@ impl DiffRenderer {
                     // Provider pages are cached, so reading rows through them
                     // would keep the whole patch materialized.
                     let patch_line = |ix: usize| -> Option<FileDiffLineText> {
+                        if source_lines || wrapped {
+                            return match &patch {
+                                Some(provider) => provider.content_line_text(ix),
+                                None => patch_rows
+                                    .get(ix)
+                                    .map(crate::view::diff_utils::diff_content_line_text),
+                            };
+                        }
                         match &patch {
                             Some(provider) => provider.line_text(ix).map(Into::into),
                             None => patch_rows.get(ix).map(|row| row.text.clone().into()),
@@ -578,26 +586,18 @@ impl DiffRenderer {
                             })
                         }
                     } else if view == DiffViewMode::Inline {
-                        if source_lines {
-                            return match &patch {
-                                Some(provider) => provider.content_line_text(ix),
-                                None => patch_rows
-                                    .get(ix)
-                                    .map(crate::view::diff_utils::diff_content_line_text),
-                            };
-                        }
-                        if let Some(header) = headers.get(&ix) {
+                        if !source_lines && let Some(header) = headers.get(&ix) {
                             return Some(header.as_ref().into());
                         }
-                        return patch_line(ix).map(|line| {
-                            if line.as_ref().contains('\t') {
+                        let line = patch_line(ix)?;
+                        if !source_lines && !wrapped && line.has_tabs_without_loading() {
+                            return Some(
                                 crate::view::tab_width::expand_patch_tabs(tab_width, line.as_ref())
                                     .into_owned()
-                                    .into()
-                            } else {
-                                line
-                            }
-                        });
+                                    .into(),
+                            );
+                        }
+                        Some(line)
                     } else {
                         match split
                             .as_ref()
