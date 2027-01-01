@@ -27,14 +27,13 @@ impl GixRepo {
     ) -> Result<Cleanup> {
         let write_index = edits.values().any(|edit| edit.update_index);
         if write_index {
-            index.copy_current()?;
-            index.update(
+            index.prepare_lock(
+                lock,
                 edits
                     .iter()
                     .filter(|(_, edit)| edit.update_index)
                     .map(|(path, edit)| (path.as_path(), edit.remaining_index.as_ref())),
             )?;
-            index.prepare_lock(lock)?;
         }
 
         let dir = tempfile::Builder::new()

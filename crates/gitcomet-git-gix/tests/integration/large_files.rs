@@ -66,6 +66,44 @@ fn status(
 }
 
 #[test]
+fn lfs_status_and_text_diff_do_not_start_the_file_monitor() {
+    if !git_lfs_available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    init_lfs_repo(repo);
+    let marker = gitcomet_core::test_support::git_fixture::configure_file_monitor_marker(repo);
+    // With no .lfsconfig on disk, git-lfs looks for it in the index.
+    // Force a clean conversion without changing the file's contents.
+    let file = repo.join("a.bin");
+    let mtime = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    fs::set_times(&file, fs::FileTimes::new().set_modified(mtime)).unwrap();
+    let opened = GixBackend.open(repo).unwrap();
+    let cancel = CancellationToken::new();
+    assert!(opened.worktree_status(&cancel).unwrap().is_empty());
+    assert!(!marker.exists(), "LFS status started the monitor");
+    fs::write(file, "edited file contents\n").unwrap();
+    let status = opened.status(&cancel).unwrap();
+    assert_eq!(status.unstaged.len(), 1);
+    assert_eq!(status.unstaged[0].path, Path::new("a.bin"));
+    assert!(
+        !marker.exists(),
+        "LFS status after an edit started the monitor"
+    );
+    let target = DiffTarget::working_tree("a.bin".into(), DiffArea::Unstaged);
+    assert!(
+        opened
+            .diff_file_text(&target, None, &cancel)
+            .unwrap()
+            .is_some()
+    );
+    assert!(!marker.exists(), "LFS text diff started the monitor");
+    run_git(repo, &["status", "--porcelain"]);
+    assert!(marker.exists(), "Git itself did not run the monitor");
+}
+
+#[test]
 fn bare_lfs_support_reads_committed_attributes_without_an_index_or_checkout() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source");
@@ -2027,7 +2065,6 @@ fn lfs_lock_listing_does_not_consume_credentials_staged_for_a_command() {
     );
     run_git(&repo, &["remote", "add", "origin", &file_url(&remote)]);
     let opened = GixBackend.open(&repo).unwrap();
-    let _auth_lock = crate::auth_test_lock();
     let _auth = ScopedStagedGitAuth::stage(StagedGitAuth {
         challenge: None,
         kind: GitAuthKind::UsernamePassword,

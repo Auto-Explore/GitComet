@@ -89,6 +89,7 @@ mod patch;
 mod patch_action;
 mod porcelain;
 mod pull;
+mod read_filters;
 mod remotes;
 mod remotes_push;
 mod shared;
@@ -522,6 +523,9 @@ pub(crate) struct GixRepo {
     config_repo: std::sync::Mutex<config::ConfigRepo>,
     gitlink_status_capability: std::sync::Mutex<Option<GitlinkStatusCapabilityCacheEntry>>,
     branch_tracking_config: std::sync::Mutex<Option<BranchTrackingConfigCacheEntry>>,
+    /// The packed-refs file that the handles of [`Self::repo`] were last seen
+    /// to hold. They share it, and so do those of the config repository.
+    packed_refs: std::sync::Mutex<Option<config::ConfigStamp>>,
     /// Shared by row, diff and preview readers; refreshed with support metadata.
     large_file_scan: std::sync::Mutex<Option<Arc<large_files::CommittedPointerScan>>>,
     attribute_index: text_attributes::AttributeIndex,
@@ -592,6 +596,7 @@ impl GixRepo {
             config_repo: std::sync::Mutex::new(config_repo),
             gitlink_status_capability: std::sync::Mutex::new(None),
             branch_tracking_config: std::sync::Mutex::new(None),
+            packed_refs: std::sync::Mutex::new(None),
             large_file_scan: Default::default(),
             attribute_index: Default::default(),
             tree_index_cache: std::sync::Mutex::new(None),
@@ -617,9 +622,14 @@ impl GixRepo {
         })
     }
 
-    /// Returns a `Command` pre-configured with `git -C <workdir>`.
+    /// [`crate::util::git_workdir_cmd_for`] this repository's checkout.
     pub(super) fn git_workdir_cmd(&self) -> Command {
         util_git_workdir_cmd_for(&self.spec.workdir)
+    }
+
+    /// [`crate::util::git_index_write_cmd_for`] this repository's checkout.
+    pub(super) fn git_index_write_cmd(&self) -> Command {
+        crate::util::git_index_write_cmd_for(&self.spec.workdir)
     }
 
     /// A thread-local handle for one operation.
@@ -630,11 +640,26 @@ impl GixRepo {
     /// thousands of refs). Only an operation that re-reads objects benefits;
     /// see [`with_object_cache`].
     pub(super) fn repo(&self) -> gix::Repository {
-        self.store
+        let repo = self
+            .store
             .read()
             .expect("repo store")
             .repo
-            .to_thread_local()
+            .to_thread_local();
+        self.with_current_packed_refs(repo)
+    }
+
+    /// `repo`, a handle on the refs that [`Self::repo`] reads, with the
+    /// packed-refs file as it is on disk. gix alone reads the file again only
+    /// when its time is newer, which it is not after two changes within one
+    /// tick of a coarse file time, or after a restore.
+    fn with_current_packed_refs(&self, repo: gix::Repository) -> gix::Repository {
+        let mut seen = self
+            .packed_refs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        config::reload_changed_packed_refs(&repo, &mut seen);
+        repo
     }
 
     /// The shared store and its generation, for walks that outlive a handle.
@@ -1215,7 +1240,7 @@ impl GitRepository for GixRepo {
     fn git_flow_abort_squash(&self) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        let mut command = self.git_workdir_cmd();
+        let mut command = self.git_index_write_cmd();
         command.args(["reset", "--merge", "HEAD"]);
         crate::util::run_git_with_output(command, "git reset --merge HEAD")
     }
@@ -2663,6 +2688,57 @@ pub(crate) fn shared_history_memory() -> (usize, usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A repository whose only tag, `v1`, is packed.
+    fn repo_with_packed_refs() -> (tempfile::TempDir, GixRepo) {
+        use crate::test_support::{git_success, init_test_repo, open_repo};
+        let tmp = tempfile::tempdir().unwrap();
+        init_test_repo(tmp.path());
+        git_success(tmp.path(), &["commit", "-q", "--allow-empty", "-m", "root"]);
+        git_success(tmp.path(), &["tag", "v1"]);
+        git_success(tmp.path(), &["pack-refs", "--all"]);
+        let repo = open_repo(tmp.path());
+        (tmp, repo)
+    }
+
+    /// Makes a ref with `git` and packs it. The rewritten packed-refs file
+    /// keeps the time it had, as on a file system with coarse times; a restore
+    /// can even leave an older one.
+    fn pack_without_a_newer_time(root: &Path, make_ref: &[&str]) {
+        use crate::test_support::git_success;
+        let packed_refs = root.join(".git/packed-refs");
+        let time = std::fs::metadata(&packed_refs).unwrap().modified().unwrap();
+        git_success(root, make_ref);
+        git_success(root, &["pack-refs", "--all"]);
+        let rewritten = std::fs::File::options().write(true).open(&packed_refs);
+        rewritten.unwrap().set_modified(time).unwrap();
+    }
+
+    #[test]
+    fn every_handle_reads_a_packed_refs_file_rewritten_without_a_newer_time() {
+        type Handle = fn(&GixRepo) -> gix::Repository;
+        let handles: [(&str, Handle); 2] = [
+            ("repo", |repo| repo.repo()),
+            ("with current config", |repo| {
+                repo.repo_with_current_config().unwrap()
+            }),
+        ];
+        for (name, handle) in handles {
+            let (tmp, repo) = repo_with_packed_refs();
+            let tags = || {
+                let handle = handle(&repo);
+                let refs = crate::refs::view(&handle).unwrap();
+                let tags = refs.tags().unwrap().map(|tag| tag.unwrap());
+                tags.map(|tag| tag.name().shorten().to_string())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(tags(), ["v1"], "{name}");
+
+            pack_without_a_newer_time(tmp.path(), &["tag", "v2"]);
+
+            assert_eq!(tags(), ["v1", "v2"], "{name}");
+        }
+    }
 
     /// A config refresh reopens the repository; a test's open that reads only
     /// the repository's own config must stay that way.

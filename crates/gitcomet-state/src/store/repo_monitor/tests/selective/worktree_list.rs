@@ -42,7 +42,7 @@ impl LiveWorktrees {
     #[track_caller]
     fn change(&self, action: impl FnOnce(), expected: impl Fn(&[Worktree]) -> bool) {
         action();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + gitcomet_core::test_support::IO_TIMEOUT;
         loop {
             match self.monitor.rx.recv_timeout(Duration::from_millis(10)) {
                 Ok(message) => self.store.dispatch(message),
@@ -50,17 +50,19 @@ impl LiveWorktrees {
                 Err(error) => panic!("monitor stopped: {error}"),
             }
             let state = self.store.snapshot();
-            if state.repos[0]
-                .worktrees
-                .ready()
-                .is_some_and(|list| expected(list))
+            let repo = &state.repos[0];
+            // WorktreesLoaded publishes the list before the same worker scans
+            // each checkout. Its open handles can block the next rename on Windows.
+            if !repo.loads_in_flight.worktree_dirty_in_flight()
+                && repo.worktrees.ready().is_some_and(|list| expected(list))
             {
                 return;
             }
             assert!(
                 Instant::now() < deadline,
-                "worktree list did not update: {:?}",
-                state.repos[0].worktrees
+                "worktree list did not settle: {:?}, scan in flight: {}",
+                repo.worktrees,
+                repo.loads_in_flight.worktree_dirty_in_flight()
             );
         }
     }

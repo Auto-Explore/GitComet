@@ -75,6 +75,60 @@ fn literal_pathspecs_are_switched_on_only_by_the_path_helpers() {
     );
 }
 
+/// A repository's config can name a file monitor program, so every command
+/// on a repository starts from `git_workdir_cmd_for`, which switches the
+/// monitor off, or from `git_index_write_cmd_for`, which says why it stays
+/// on. A command built from `git_command()` or `Command::new("git")` would
+/// skip that choice, and a hand-placed `core.fsmonitor=false` is a guard the
+/// next command forgets, as Blame and fetch once did.
+#[test]
+fn repository_commands_are_built_only_by_the_workdir_constructors() {
+    let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let offenders: Vec<String> = production_sites(&src_root, |site| match site {
+        Site::Function(call) if is_git_command_new_call(call) => {
+            Some("Command::new(\"git\")".to_owned())
+        }
+        Site::Function(call) if is_bare_git_command_call(call) => Some("git_command()".to_owned()),
+        Site::Literal(literal) if literal.value() == "core.fsmonitor=false" => {
+            Some("\"core.fsmonitor=false\"".to_owned())
+        }
+        _ => None,
+    })
+    .into_iter()
+    .filter(|(path, site)| {
+        let allowed = match path.as_str() {
+            "util/process.rs" => true,
+            // Its scratch repository has its own config.
+            "repo/git_flow_preflight.rs" => site == "git_command()",
+            _ => path.split('/').any(|directory| directory == "tests"),
+        };
+        !allowed
+    })
+    .map(|(path, site)| format!("src/{path}: {site}"))
+    .collect();
+    assert!(
+        offenders.is_empty(),
+        "build the command with git_workdir_cmd_for, or git_index_write_cmd_for \
+         for one that rewrites the index: {offenders:#?}"
+    );
+}
+
+/// `git_command()`, however it is imported. The test fixtures' own
+/// `git_fixture::git_command()` and `test_support::git_command()` are only
+/// written with their module.
+fn is_bare_git_command_call(expr: &ExprCall) -> bool {
+    let Expr::Path(path_expr) = expr.func.as_ref() else {
+        return false;
+    };
+    let mut segments = path_expr.path.segments.iter().rev();
+    segments
+        .next()
+        .is_some_and(|last| last.ident == "git_command")
+        && segments.next().is_none_or(|previous| {
+            previous.ident != "git_fixture" && previous.ident != "test_support"
+        })
+}
+
 fn is_git_command_new_call(expr: &ExprCall) -> bool {
     let Expr::Path(path_expr) = expr.func.as_ref() else {
         return false;

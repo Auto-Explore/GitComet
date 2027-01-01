@@ -940,11 +940,10 @@ impl WindowHost {
         self.0.focus_terminal(terminal, cx)
     }
 
-    /// Shows `commit` in `repository`'s History once this update ends, as a
-    /// click on a branch in the sidebar shows its tip: switches to History,
-    /// selects the commit and scrolls its row into view. A commit History's
-    /// mode leaves out switches History to all branches, and that mode is
-    /// kept, as the sidebar keeps it.
+    /// Opens History and shows the details of `commit` once this update ends.
+    /// History scrolls to the row, switching to all branches and keeping that
+    /// mode if needed. If the commit exists but has no visible row, History
+    /// explains why and keeps its details open. Hidden refs stay hidden.
     pub fn reveal_commit(
         &self,
         repository: &RepositoryHandle,

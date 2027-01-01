@@ -145,6 +145,8 @@ pub(super) struct MonitorState {
     pub rules: IgnoreRules,
     pub policy: PolicyCell,
     pub plan: WatchPlan,
+    /// Registration can see a missing checkout even when discovery succeeded.
+    workdir_unavailable: bool,
 }
 impl MonitorState {
     pub fn index_locked(&self) -> bool {
@@ -203,6 +205,33 @@ impl MonitorState {
         }
     }
 
+    // A checkout can return between the index and policy probes. An index-only
+    // reload would accept new stamps without replacing the lost watcher. Even
+    // moving the same directory back unchanged must trigger registration.
+    fn policy_changed(&self, workdir: &Path) -> bool {
+        self.inputs.stamps.changed() || (self.workdir_unavailable && workdir.is_dir())
+    }
+
+    fn prepare_registration(&mut self, workdir: &Path, config: &mut MonitorConfig, attempt: usize) {
+        #[cfg(test)]
+        if let Some(progress) = &config.startup_progress {
+            progress
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .directories = 0;
+        }
+        self.plan = WatchPlan {
+            #[cfg(test)]
+            discovery_work: self.plan.discovery_work,
+            ..WatchPlan::default()
+        };
+        self.publish(PolicySnapshot::new(workdir, &self.inputs));
+        let _phase = SetupPhase::new(config, "before-registration", attempt);
+        if let Some(hook) = &mut config.before_registration {
+            hook();
+        }
+    }
+
     pub fn setup(
         &mut self,
         workdir: &Path,
@@ -227,27 +256,21 @@ impl MonitorState {
             if !enabled.load(Ordering::Relaxed) {
                 return WatchSetup::Cancelled;
             }
-            #[cfg(test)]
-            if let Some(progress) = &config.startup_progress {
-                progress
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .directories = 0;
-            }
-            self.plan = WatchPlan {
-                #[cfg(test)]
-                discovery_work: self.plan.discovery_work,
-                ..WatchPlan::default()
-            };
-            self.publish(PolicySnapshot::new(workdir, &self.inputs));
-            {
-                let _phase = SetupPhase::new(config, "before-registration", attempt);
-                if let Some(hook) = &mut config.before_registration {
-                    hook();
-                }
-            }
+            self.prepare_registration(workdir, config, attempt);
             if !enabled.load(Ordering::Relaxed) {
                 return WatchSetup::Cancelled;
+            }
+            let root = fs::metadata(workdir);
+            self.workdir_unavailable = !root.as_ref().is_ok_and(fs::Metadata::is_dir);
+            if self.workdir_unavailable {
+                if !enabled.load(Ordering::Relaxed) {
+                    return WatchSetup::Cancelled;
+                }
+                let error = root
+                    .err()
+                    .unwrap_or_else(|| std::io::ErrorKind::NotADirectory.into());
+                record_path_failure("create watcher", workdir, error);
+                return WatchSetup::Unavailable;
             }
             // Linux registers each directory in the BFS. Windows establishes
             // recursive root coverage first. macOS needs the final boundaries
@@ -908,12 +931,8 @@ pub(super) fn repo_monitor_thread(
                 policy_dirty = true;
             }
             let mut activation_snapshot = activation_probe.and_then(Result::ok);
-            if state.inputs.stamps.changed() {
-                policy_dirty = true;
-            }
-            if state.inputs.indexes.changed() {
-                index_dirty = true;
-            }
+            index_dirty |= state.inputs.indexes.changed();
+            policy_dirty |= state.policy_changed(&workdir);
             if !drain_work
                 && outcome.degraded()
                 && recovery_recheck_due(last_recovery, now, config.recovery_interval)

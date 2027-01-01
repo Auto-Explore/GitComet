@@ -37,22 +37,18 @@ fn commit(repo: &Path, file: &str, contents: &str) -> String {
 struct Provided {
     asked: Arc<Mutex<Vec<PathBuf>>>,
     _installed: InstalledGitCredentialProvider,
-    _staged_auth: std::sync::MutexGuard<'static, ()>,
 }
 
 impl Provided {
     fn nothing() -> Self {
-        let staged_auth = crate::auth_test_lock();
         clear_staged_git_auth();
         Self {
             asked: Arc::default(),
             _installed: git_credentials::install(None),
-            _staged_auth: staged_auth,
         }
     }
 
     fn signing_in(url: &str, token: &str) -> Self {
-        let staged_auth = crate::auth_test_lock();
         clear_staged_git_auth();
         let asked = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&asked);
@@ -77,7 +73,6 @@ impl Provided {
         Self {
             asked,
             _installed: installed,
-            _staged_auth: staged_auth,
         }
     }
 

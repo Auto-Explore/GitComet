@@ -4,6 +4,7 @@ use super::*;
 use crate::model::ConflictFile;
 use crate::msg::{PersistenceEffect, RepoCommandEffect, WorktreeSaveBaseline, WorktreeSaveOutcome};
 use crate::store::repository_runtime::RepositoryRuntimes;
+use gitcomet_core::test_support::{IO_TIMEOUT, git_tool};
 
 /// Exercise a worker effect and feed all its replies through the reducer.
 pub(super) fn apply_effect_with_state_for_test(
@@ -683,35 +684,18 @@ fn safe_push_after_commit_effect_carries_auth_to_finished_message() {
 
 #[test]
 fn clone_repo_effect_clones_local_repo_and_emits_finished_and_open_repo() {
-    struct Backend;
-    impl GitBackend for Backend {
-        fn open(&self, _path: &Path) -> std::result::Result<Arc<dyn GitRepository>, Error> {
-            Err(Error::new(ErrorKind::Unsupported("test backend")))
-        }
-    }
-
-    let base_guard = tempfile::tempdir().expect("create tempdir");
-    let base = base_guard.path().to_path_buf();
-
-    let src = base.join("src");
-    let dest = base.join("dest");
-    let _ = std::fs::create_dir_all(&src);
-
-    run_git(&src, &["init"]);
-    run_git(&src, &["config", "user.email", "you@example.com"]);
-    run_git(&src, &["config", "user.name", "You"]);
-    run_git(&src, &["config", "commit.gpgsign", "false"]);
-    std::fs::write(src.join("a.txt"), "one\n").unwrap();
-    run_git(&src, &["add", "a.txt"]);
-    run_git(
-        &src,
-        &["-c", "commit.gpgsign=false", "commit", "-m", "init"],
-    );
+    let temp = tempfile::tempdir().unwrap();
+    let src = temp.path().join("src");
+    let dest = temp.path().join("dest");
+    fs::create_dir(&src).unwrap();
+    git_tool::init_repo(&src);
+    fs::write(src.join("a.txt"), "one\n").unwrap();
+    git_tool::commit_all(&src, "init");
 
     let executor = super::super::executor::TaskExecutor::new(1);
-    let backend: Arc<dyn GitBackend> = Arc::new(Backend);
-    let mut repos: RepositoryRuntimes = Default::default();
-    let (msg_tx, msg_rx) = std::sync::mpsc::channel::<Msg>();
+    let backend: Arc<dyn GitBackend> = Arc::new(FailingBackend);
+    let mut repos = RepositoryRuntimes::default();
+    let (msg_tx, msg_rx) = std::sync::mpsc::channel();
 
     schedule_effect_for_test(
         &executor,
@@ -730,42 +714,8 @@ fn clone_repo_effect_clones_local_repo_and_emits_finished_and_open_repo() {
         },
     );
 
-    let start = Instant::now();
-    let mut saw_finished_ok = false;
-    let mut saw_open_repo = false;
-    while start.elapsed() < Duration::from_secs(15) {
-        let msg = match msg_rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(m) => m,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(e) => panic!("channel closed: {e:?}"),
-        };
-
-        match msg {
-            Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-                request:
-                    crate::model::CloneRequest {
-                        dest: finished_dest,
-                        ..
-                    },
-                result,
-                ..
-            }) if finished_dest == dest => {
-                assert!(result.is_ok(), "clone failed: {result:?}");
-                saw_finished_ok = true;
-            }
-            Msg::OpenRepo(path) if path == dest => {
-                saw_open_repo = true;
-            }
-            _ => {}
-        }
-
-        if saw_finished_ok && saw_open_repo {
-            break;
-        }
-    }
-
-    assert!(saw_finished_ok, "did not observe CloneRepoFinished");
-    assert!(saw_open_repo, "did not observe OpenRepo after clone");
+    recv_clone_result(&msg_rx, &dest).expect("clone should succeed");
+    executor.join();
     assert!(dest.join(".git").exists(), "expected .git at cloned dest");
 }
 
@@ -825,8 +775,7 @@ fn a_clone_with_options_is_the_clone_git_makes_of_them() {
         },
     );
     loop {
-        let message =
-            recv_effect_message(&msg_rx, Duration::from_secs(15)).expect("the clone finishes");
+        let message = recv_effect_message(&msg_rx, IO_TIMEOUT).expect("the clone finishes");
         if let Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
             request:
                 crate::model::CloneRequest {
@@ -843,8 +792,7 @@ fn a_clone_with_options_is_the_clone_git_makes_of_them() {
         }
     }
     let opened = loop {
-        let message =
-            recv_effect_message(&msg_rx, Duration::from_secs(15)).expect("the clone is opened");
+        let message = recv_effect_message(&msg_rx, IO_TIMEOUT).expect("the clone is opened");
         if matches!(
             message,
             Msg::OpenRepo(_) | Msg::OpenRepoThenUpdateSubmodules(_)
@@ -1949,7 +1897,7 @@ fn linked_worktree_removal(
 fn removal_result(rx: &std::sync::mpsc::Receiver<Msg>) -> Result<CommandOutput> {
     loop {
         if let Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished { result, .. }) =
-            recv_effect_message(rx, Duration::from_secs(10)).unwrap()
+            recv_effect_message(rx, IO_TIMEOUT).unwrap()
         {
             return result;
         }
@@ -2015,15 +1963,9 @@ fn a_worktree_removal_is_visible_from_dispatch_until_git_finishes() {
     );
     assert!(path.exists());
     drop(release);
-    while store
-        .snapshot()
-        .worktree_removals
-        .running()
-        .next()
-        .is_some()
-    {
-        wait_for_state_changed(&events);
-    }
+    wait_for_store(&store, &events, |state| {
+        state.worktree_removals.running().next().is_none()
+    });
     assert_eq!(
         store.snapshot().worktree_removals.records[0].status,
         crate::model::WorktreeRemovalStatus::Finished
@@ -2113,7 +2055,7 @@ fn create_branch_from_stash(
             action: RepoActionKind::StashBranch,
             result,
             ..
-        }) = recv_effect_message(&rx, Duration::from_secs(10)).unwrap()
+        }) = recv_effect_message(&rx, IO_TIMEOUT).unwrap()
         {
             return result;
         }

@@ -291,7 +291,6 @@ fn reword_unrelated_and_duplicate_completions_cannot_release_another_operation()
 
 #[test]
 fn reword_signing_retries_preserve_identity_and_select_the_completed_rewrite() {
-    let _lock = super::super::staged_auth_test_lock();
     for paused in [false, true] {
         let mut fixture = Fixture::new();
         let request_id = RewordRequestId::new();
@@ -339,7 +338,6 @@ fn reword_signing_retries_preserve_identity_and_select_the_completed_rewrite() {
 
 #[test]
 fn reword_validated_auth_counts_only_the_dispatched_retry() {
-    let _lock = super::super::staged_auth_test_lock();
     let mut fixture = Fixture::new();
     let request_id = RewordRequestId::new();
     fixture.start(request_id);
@@ -402,7 +400,6 @@ fn reword_validated_auth_counts_only_the_dispatched_retry() {
 
 #[test]
 fn reword_cancelled_auth_can_be_continued_manually_with_the_original_identity() {
-    let _lock = super::super::staged_auth_test_lock();
     let mut fixture = Fixture::new();
     let request_id = RewordRequestId::new();
     fixture.start(request_id);
@@ -430,7 +427,6 @@ fn reword_cancelled_auth_can_be_continued_manually_with_the_original_identity() 
 
 #[test]
 fn reword_success_supersedes_a_paused_rebase_log_refresh_before_reselection() {
-    let _lock = super::super::staged_auth_test_lock();
     let mut fixture = Fixture::new();
     let page = |id: CommitId| {
         Arc::new(gitcomet_core::domain::LogPage {
@@ -597,7 +593,6 @@ fn reword_success_supersedes_a_paused_rebase_log_refresh_before_reselection() {
 
 #[test]
 fn reword_target_survives_partial_history_until_its_owned_operation_settles() {
-    let _lock = super::super::staged_auth_test_lock();
     for indexed in [false, true] {
         let mut fixture = Fixture::new();
         fixture.send(Msg::SelectCommit {
@@ -670,7 +665,6 @@ fn reword_target_survives_partial_history_until_its_owned_operation_settles() {
 
 #[test]
 fn reword_unowned_terminal_requests_do_not_retain_missing_history_targets() {
-    let _lock = super::super::staged_auth_test_lock();
     for indexed in [false, true] {
         for terminal in [
             RewordStatus::Failed,
@@ -718,7 +712,6 @@ fn reword_unowned_terminal_requests_do_not_retain_missing_history_targets() {
 
 #[test]
 fn reword_continuation_completion_preserves_navigation_away_from_its_target() {
-    let _lock = super::super::staged_auth_test_lock();
     let mut fixture = Fixture::new();
     let request_id = RewordRequestId::new();
     fixture.start(request_id);
@@ -745,7 +738,6 @@ fn reword_continuation_completion_preserves_navigation_away_from_its_target() {
 
 #[test]
 fn reword_manual_continue_with_auth_pending_replaces_the_prompt_with_running_state() {
-    let _lock = super::super::staged_auth_test_lock();
     let mut fixture = Fixture::new();
     let request_id = RewordRequestId::new();
     fixture.start(request_id);
@@ -780,7 +772,6 @@ fn reword_manual_continue_with_auth_pending_replaces_the_prompt_with_running_sta
 
 #[test]
 fn reword_abort_clears_continuation_and_auth_only_after_success() {
-    let _lock = super::super::staged_auth_test_lock();
     let mut fixture = Fixture::new();
     let request_id = RewordRequestId::new();
     fixture.start(request_id);
@@ -858,7 +849,6 @@ fn reword_dismissal_prunes_terminal_results_without_cancelling_running_work() {
 
 #[test]
 fn reword_dismissal_keeps_a_paused_continuation_until_manual_completion() {
-    let _lock = super::super::staged_auth_test_lock();
     let mut fixture = Fixture::new();
     let request_id = RewordRequestId::new();
     fixture.start(request_id);
@@ -891,7 +881,6 @@ fn reword_dismissal_keeps_a_paused_continuation_until_manual_completion() {
 
 #[test]
 fn reword_continuation_retires_only_after_a_fresh_idle_sequencer_read() {
-    let _lock = super::super::staged_auth_test_lock();
     for timing in ["fresh", "queued", "active"] {
         let mut fixture = Fixture::new();
         let request_id = RewordRequestId::new();

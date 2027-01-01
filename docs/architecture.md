@@ -462,6 +462,8 @@ A decoration's hosted views are an extension's own views at a line. Each is iden
 
 The rows of a hosted file list scroll below the fixed header. Dragging their scrollbar leaves list observers idle. Owners can use `FileList::filter_chip_active` to check a chip by label when its set of paths changes.
 
+When switching between commits, the list keeps the previous rows, or the status shown in their place, for up to 100 ms before showing progress. During that interval the rows ignore input, and the list exposes no files to its owner or to a diff stream. The new commit's rows start at the top.
+
 Hosted file lists accept `FileListHeaderItem` controls beside the native grouping and sorting controls, and `FileList::set_filter` takes the query with a quick search bar's match case, whole word and regex options; a filter chip's query is matched with the default options. `ShellEvent::MainViewChanged` identifies main-view navigation independently of the generic `ViewChanged` events emitted by details and sidebar switches, so extensions can end view-scoped work without cancelling it when a panel tab changes.
 
 The sidebar holds an on-demand [file history tab](../crates/gitcomet-ui-gpui/src/view/panes/file_history.rs) bound to one file. Both the pane and the worker match history pages to the opening as well as the path. Closing and reopening the same file cannot select a commit from an older page. It drives the main diff through the existing `ShowFileChangesAtCommit` and `OpenFileAtCommit` messages and follows later diff target changes.

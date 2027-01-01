@@ -7,7 +7,7 @@ use crate::repo::comparison::{
     NumstatCounts, git_range_numstat_counts, git_range_status_changes, parse_numstat_field,
 };
 use crate::util::{
-    git_workdir_cmd_for, path_buf_from_git_bytes, push_read_only_diff_flags,
+    git_workdir_cmd_for, path_buf_from_git_bytes, push_display_diff_flags,
     run_git_capture_bytes_cancellable,
 };
 use gitcomet_core::domain::{
@@ -355,7 +355,7 @@ fn git_numstat_counts(
     cancellation: &CancellationToken,
 ) -> Result<NumstatCounts> {
     let mut command = git_workdir_cmd_for(workdir);
-    push_read_only_diff_flags(&mut command);
+    push_display_diff_flags(&mut command);
     command.arg("diff").args(["--no-ext-diff", "--no-textconv"]);
     if cached {
         command.arg("--cached");

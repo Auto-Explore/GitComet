@@ -251,7 +251,7 @@ impl GixRepo {
     ) -> Result<CommandOutput> {
         validate_ref_like_arg(target, "reset target")?;
 
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("reset");
         let mode_flag = match mode {
             ResetMode::Soft => "--soft",
@@ -375,7 +375,7 @@ impl GixRepo {
         validate_ref_like_arg(onto, "rebase target")?;
         let onto_arg = crate::refs::local_branch_rev_arg(&self.repo(), onto)?;
 
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("rebase");
         let flags = if allow_update_refs {
             ""
@@ -408,7 +408,7 @@ impl GixRepo {
         // The signing-passphrase retry replays this call after git stopped
         // at the commit step; finish that pick rather than refuse it.
         if commit && self.cherry_pick_awaits_commit(id)? {
-            let mut cmd = self.git_workdir_cmd();
+            let mut cmd = self.git_index_write_cmd();
             cmd.env("GIT_EDITOR", "true");
             cmd.arg("cherry-pick").arg("--continue");
             return self.run_sequence_step_output(
@@ -443,7 +443,7 @@ impl GixRepo {
             }
         }
 
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("cherry-pick");
         if let Some(parent) = mainline {
             cmd.arg("-m").arg(parent.to_string());
@@ -471,7 +471,7 @@ impl GixRepo {
 
         if self.sequence_stopped_became_empty(SequenceKind::CherryPick)? {
             if self.rebase_in_progress_impl()? {
-                let mut abort = self.git_workdir_cmd();
+                let mut abort = self.git_index_write_cmd();
                 abort.arg("cherry-pick").arg("--abort");
                 run_git_with_output(abort, "git cherry-pick --abort")?;
             }
@@ -524,7 +524,7 @@ impl GixRepo {
             return Err(staged_overlap_error(&overlap));
         }
 
-        let mut write_tree = self.git_workdir_cmd();
+        let mut write_tree = self.git_index_write_cmd();
         write_tree.arg("write-tree");
         let base_tree = run_git_capture(write_tree, "git write-tree")?
             .trim()
@@ -540,7 +540,7 @@ impl GixRepo {
             };
         };
 
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("cherry-pick");
         if let Some(parent) = mainline {
             cmd.arg("-m").arg(parent.to_string());
@@ -602,7 +602,7 @@ impl GixRepo {
         } else {
             Some(write_pathspec_file(paths.iter().map(Vec::as_slice))?)
         };
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.env("GIT_REFLOG_ACTION", "cherry-pick");
         cmd.args(["commit", "--no-verify", "--only", "--allow-empty", "-C"])
             .arg(id.as_ref());
@@ -653,7 +653,7 @@ impl GixRepo {
     /// only paths git merged into, which matched `tree` in both before.
     fn restore_paths_from_tree(&self, tree: &str, paths: &BTreeSet<Vec<u8>>) -> Result<()> {
         let pathspec = write_pathspec_file(paths.iter().map(Vec::as_slice))?;
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("restore")
             .arg(format!("--source={tree}"))
             .args(["--staged", "--worktree"]);
@@ -755,7 +755,7 @@ impl GixRepo {
         }
 
         let foreign_sequencer_dir = self.repo().path().join("sequencer").exists();
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("revert").arg("--no-commit");
         if let Some(parent) = mainline {
             cmd.arg("-m").arg(parent.to_string());
@@ -791,7 +791,7 @@ impl GixRepo {
     /// entry of a one-shot `git revert` (`--no-edit` would also prepend a
     /// stale SQUASH_MSG).
     fn commit_paused_revert(&self) -> Result<CommandOutput> {
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.env("GIT_REFLOG_ACTION", "revert");
         cmd.args(["commit", "--no-verify", "-F"])
             .arg(self.repo().path().join("MERGE_MSG"));
@@ -825,7 +825,7 @@ impl GixRepo {
     /// continues through [`Self::run_sequence_step_output`], which skips empty
     /// steps and reports a pause at the next conflict as progress.
     fn revert_continue_with_output(&self) -> Result<CommandOutput> {
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         let single = !self.repo().path().join("sequencer").exists();
         if single
             && self.revert_head_exists()?
@@ -940,7 +940,7 @@ impl GixRepo {
         // below could never continue it.
         if crate::refs::operation_state(&self.repo())? == Some(gix::state::InProgress::ApplyMailbox)
         {
-            let mut cmd = self.git_workdir_cmd();
+            let mut cmd = self.git_index_write_cmd();
             cmd.env("GIT_EDITOR", "true");
             cmd.arg("am").arg("--continue");
             return run_git_with_output(cmd, "git am --continue");
@@ -949,7 +949,7 @@ impl GixRepo {
         match self.run_rebase_step_output(cmd, "git rebase --continue") {
             Ok(output) => Ok(output),
             Err(rebase_error) => {
-                let mut cherry_pick_cmd = self.git_workdir_cmd();
+                let mut cherry_pick_cmd = self.git_index_write_cmd();
                 cherry_pick_cmd.arg("cherry-pick").arg("--continue");
                 match self.run_sequence_step_output(
                     SequenceKind::CherryPick,
@@ -1035,7 +1035,7 @@ impl GixRepo {
         append_raw_output(&mut acc, &last);
         while !last.status.success() && self.sequence_stopped_became_empty(kind)? {
             let marker = self.sequencer_progress_marker(kind)?;
-            let mut skip = self.git_workdir_cmd();
+            let mut skip = self.git_index_write_cmd();
             skip.arg(kind.subcommand()).arg("--skip");
             last = run_git_raw_output(skip, kind.skip_label())?;
             append_raw_output(&mut acc, &last);
@@ -1196,7 +1196,7 @@ impl GixRepo {
             // Without REVERT_HEAD there is no stopped step to roll back: git
             // clears the sequence and leaves HEAD where the user put it.
             let stopped = self.revert_head_exists()?;
-            let mut cmd = self.git_workdir_cmd();
+            let mut cmd = self.git_index_write_cmd();
             cmd.arg("revert").arg("--abort");
             let mut output = run_git_with_output(cmd, "git revert --abort")?;
             if !stopped {
@@ -1204,7 +1204,7 @@ impl GixRepo {
             }
             return Ok(output);
         }
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("rebase").arg("--abort");
         match run_git_with_output(cmd, "git rebase --abort") {
             Ok(output) => {
@@ -1212,7 +1212,7 @@ impl GixRepo {
                 Ok(output)
             }
             Err(rebase_error) => {
-                let mut cherry_pick_cmd = self.git_workdir_cmd();
+                let mut cherry_pick_cmd = self.git_index_write_cmd();
                 cherry_pick_cmd.arg("cherry-pick").arg("--abort");
                 match run_git_with_output(cherry_pick_cmd, "git cherry-pick --abort") {
                     Ok(output) => {
@@ -1232,7 +1232,7 @@ impl GixRepo {
                 // `git am` uses its own sequencer state. Falling back here allows a
                 // single "abort in-progress operation" UI action to handle both rebase
                 // and patch-apply flows.
-                let mut am_cmd = self.git_workdir_cmd();
+                let mut am_cmd = self.git_index_write_cmd();
                 am_cmd.arg("am").arg("--abort");
                 match run_git_with_output(am_cmd, "git am --abort") {
                     Ok(output) => Ok(output),
@@ -1243,7 +1243,7 @@ impl GixRepo {
     }
 
     pub(super) fn merge_abort_with_output_impl(&self) -> Result<CommandOutput> {
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("merge").arg("--abort");
         run_git_with_output(cmd, "git merge --abort")
     }
@@ -1355,7 +1355,7 @@ impl GixRepo {
             .iter()
             .all(|entry| entry.action == InteractiveRebaseAction::Pick);
         if pure_pick {
-            let mut cmd = self.git_workdir_cmd();
+            let mut cmd = self.git_index_write_cmd();
             // `--allow-empty` preserves source commits that were created
             // empty on purpose; without it they stop the sequence with the
             // same "now empty" status as already-applied picks and the
@@ -1467,7 +1467,7 @@ impl GixRepo {
         let mut changed_any = false;
         for (ix, entry) in entries.iter().enumerate() {
             let label = format!("git cherry-pick --no-commit {}", entry.commit_id);
-            let mut cmd = self.git_workdir_cmd();
+            let mut cmd = self.git_index_write_cmd();
             cmd.args(["cherry-pick", "--no-commit", "--"])
                 .arg(&entry.commit_id);
             let step = run_git_raw_output(cmd, &label)?;
@@ -1486,7 +1486,7 @@ impl GixRepo {
     }
 
     fn index_tree(&self) -> Result<String> {
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("write-tree");
         Ok(run_git_capture(cmd, "git write-tree")?.trim().to_string())
     }

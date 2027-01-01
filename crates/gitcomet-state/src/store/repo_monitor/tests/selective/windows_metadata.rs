@@ -29,13 +29,46 @@ fn setup_fixture() -> (tempfile::TempDir, PathBuf) {
 }
 
 #[test]
+fn windows_reflog_directory_timestamps_are_quiet_but_reflog_edits_are_not() {
+    let (_temp, root) = setup_fixture();
+    let mut rules = load_gitignore_rules(&root);
+    let policy = rules.state.snapshot();
+    let modify = |path| notify::Event::new(EventKind::Modify(ModifyKind::Any)).add_path(path);
+    // Recorded during a read-only LFS status after the watcher was ready.
+    let refs = root.join(".git/logs/refs");
+    for path in [refs.clone(), root.join(".git/logs")] {
+        let event = modify(path);
+        assert_eq!(triage(&policy, &event), Triage::Drop, "{event:?}");
+        assert!(
+            summarize(&policy, &mut rules.state.rules, &event)
+                .change
+                .is_none()
+        );
+    }
+
+    for event in [
+        modify(refs.clone()).add_path(root.join(".git/logs/HEAD")),
+        modify(root.join(".git/refs")),
+        notify::Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(refs),
+    ] {
+        assert_eq!(triage(&policy, &event), Triage::Relevant, "{event:?}");
+        assert!(
+            summarize(&policy, &mut rules.state.rules, &event)
+                .change
+                .is_some_and(|change| change.git_state),
+            "{event:?}"
+        );
+    }
+}
+
+#[test]
 fn windows_metadata_setup_keeps_ignore_discovery_without_metadata_bfs() {
     let (_temp, root) = setup_fixture();
     let mut rules = load_gitignore_rules(&root);
     let before = rules.state.plan.discovery_work;
-    let (watcher, outcome, _rx) = rules.start_watcher(&root);
+    let (watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
-    assert_eq!(watcher.watched, FxHashSet::from_iter([root.clone()]));
+    assert_eq!(watcher.native.watched, FxHashSet::from_iter([root.clone()]));
     assert!(
         rules
             .state
@@ -77,7 +110,7 @@ fn windows_metadata_setup_keeps_ignore_discovery_without_metadata_bfs() {
 fn windows_metadata_incremental_keeps_new_ignore_inputs_without_metadata_bfs() {
     let (_temp, root) = setup_fixture();
     let mut rules = load_gitignore_rules(&root);
-    let (mut watcher, outcome, _rx) = rules.start_watcher(&root);
+    let (mut watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
     let before = rules.state.plan.discovery_work;
     let metadata = root.join(".git/refs/tags/created");
@@ -100,7 +133,7 @@ fn windows_metadata_incremental_keeps_new_ignore_inputs_without_metadata_bfs() {
     assert!(effect.dir_added.contains(&(source.clone(), true)));
     rules
         .state
-        .apply_directories(&effect, &mut watcher, &rules.config);
+        .apply_directories(&effect, &mut watcher.native, &rules.config);
     assert!(
         rules
             .state
@@ -115,7 +148,7 @@ fn windows_metadata_incremental_keeps_new_ignore_inputs_without_metadata_bfs() {
             .worktree_dirs
             .contains(&source.join("nested"))
     );
-    assert_eq!(watcher.watched, FxHashSet::from_iter([root]));
+    assert_eq!(watcher.native.watched, FxHashSet::from_iter([root]));
     let work = work_since(before, rules.state.plan.discovery_work, "incremental");
     assert_eq!(work.worktree_reads, 2);
     assert_eq!(work.worktree_visits, 2);
@@ -140,7 +173,7 @@ fn windows_metadata_overlapping_roots_preserve_legacy_discovery() {
         rules.state.inputs.info.git_dirs.push(overlap.clone());
         // This generic planner deliberately models the pre-optimization ordering.
         let expected = TestPlan::build(&root, None, &mut rules);
-        let (mut watcher, outcome, _rx) = rules.start_watcher(&root);
+        let (mut watcher, outcome) = rules.start_watcher(&root);
         assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
         assert_eq!(rules.state.plan.dirs, expected.dirs);
         assert_eq!(rules.state.plan.worktree_dirs, expected.worktree_dirs);
@@ -148,7 +181,10 @@ fn windows_metadata_overlapping_roots_preserve_legacy_discovery() {
             rules.state.snapshot().excluded_roots,
             expected.policy.excluded_roots
         );
-        assert_eq!(watcher.watched, FxHashSet::from_iter([overlap.clone()]));
+        assert_eq!(
+            watcher.native.watched,
+            FxHashSet::from_iter([overlap.clone()])
+        );
         let setup = work_since(
             DiscoveryWork::default(),
             rules.state.plan.discovery_work,
@@ -168,7 +204,7 @@ fn windows_metadata_overlapping_roots_preserve_legacy_discovery() {
         assert!(effect.dir_added.contains(&(added, false)));
         rules
             .state
-            .apply_directories(&effect, &mut watcher, &rules.config);
+            .apply_directories(&effect, &mut watcher.native, &rules.config);
         let incremental = work_since(
             before,
             rules.state.plan.discovery_work,
@@ -186,15 +222,15 @@ fn windows_metadata_skipping_does_not_hide_registration_or_discovery_failures() 
     let missing = normalized(outside.path()).join("missing/git");
     let mut rules = load_gitignore_rules(&root);
     rules.state.inputs.info.git_dirs.push(missing.clone());
-    let (watcher, outcome, _rx) = rules.start_watcher(&root);
+    let (watcher, outcome) = rules.start_watcher(&root);
     assert!(matches!(outcome, WatchSetupOutcome::Watching { failed_dirs } if failed_dirs > 0));
     assert!(matches!(outcome.coverage(), RepoWatchCoverage::Partial(_)));
-    assert!(!watcher.watched.contains(&missing));
+    assert!(!watcher.native.watched.contains(&missing));
     drop(watcher);
 
     let mut rules = load_gitignore_rules(&root);
     rules.state.inputs.info.discovery_incomplete = true;
-    let (_watcher, outcome, _rx) = rules.start_watcher(&root);
+    let (_watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(
         outcome.coverage(),
         RepoWatchCoverage::Partial(RepoWatchDegradedReason::DiscoveryIncomplete)

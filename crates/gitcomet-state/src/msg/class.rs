@@ -398,7 +398,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::ShowFileChangesAtCommit { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::BrowseRepositoryAtCommit { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::RevealCommit { repo_id, .. } => GIT.navigates(*repo_id, Request),
-        Msg::FinishCommitReveal { .. } => PLAIN,
+        Msg::CommitOutsideLog { .. } | Msg::FinishCommitReveal { .. } => PLAIN,
         Msg::ResolveCommitLookup { .. } => GIT,
         Msg::ResetBrowseToLive { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::ViewerNavBack { repo_id, .. } => {

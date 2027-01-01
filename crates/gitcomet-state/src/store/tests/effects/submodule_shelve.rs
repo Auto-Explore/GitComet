@@ -398,7 +398,6 @@ fn errors(state: &AppState) -> Vec<String> {
 
 #[test]
 fn a_sign_in_failure_gives_the_shelved_changes_back_and_its_retry_shelves_again() {
-    let _lock = super::super::staged_auth_test_lock();
     let (_dir, parent) = fixture();
     let child = parent.join("mods/child");
     let shelve = SubmoduleShelve {
@@ -440,7 +439,6 @@ fn a_sign_in_failure_gives_the_shelved_changes_back_and_its_retry_shelves_again(
 
 #[test]
 fn shelved_changes_that_cannot_go_back_say_so_beside_the_sign_in_prompt() {
-    let _lock = super::super::staged_auth_test_lock();
     let (_dir, parent) = fixture();
     let child = parent.join("mods/child");
     // An edit made while the commit ran: the stash no longer applies.

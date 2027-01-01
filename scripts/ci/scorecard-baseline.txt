@@ -9,7 +9,7 @@ clock-calls gitcomet-ui-gpui 72 a Refresh click joins the refresh its window act
 diff-renderer-refs gitcomet-ui-gpui 1632 -
 enum-variants gitcomet-state::Effect 77 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; tab sweep: the batched read of unselected tabs
 enum-variants gitcomet-state::InternalMsg 85 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence; tab sweep: the reply to a batch of tab reads
-enum-variants gitcomet-state::Msg 247 FollowDiffToFirstRow carries the first visible file after a commit change so the reducer can validate the follow request. Submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; a clone asked to update its submodules is opened by a message of its own
+enum-variants gitcomet-state::Msg 248 FollowDiffToFirstRow carries the first visible file after a commit change so the reducer can validate the follow request. Submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; commit reveal: the missing row History reports for a commit outside the log; a clone asked to update its submodules is opened by a message of its own
 fn-lines crates/gitcomet-conflict-resolver/src/projection.rs::from_segments 662 -
 fn-lines crates/gitcomet-conflict-resolver/src/split_row_index.rs::build_page 173 -
 fn-lines crates/gitcomet-conflict-resolver/src/word_highlight.rs::compute_three_way_word_highlights 187 -
@@ -30,7 +30,7 @@ fn-lines crates/gitcomet-perf/src/bin/perf_budget_report/report.rs::build_report
 fn-lines crates/gitcomet-state/src/msg/class.rs::msg_class 264 one row per message variant; one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; a clone asked to update its submodules is opened by a message of its own
 fn-lines crates/gitcomet-state/src/msg/message_debug.rs::fmt 720 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; one arm for the tab sweep reply
 fn-lines crates/gitcomet-state/src/msg/repo_command.rs::failed 419 one arm per submodule sync message or effect
-fn-lines crates/gitcomet-state/src/msg/repository_requirement.rs::repository_requirement 312 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; a clone asked to update its submodules is opened by a message of its own
+fn-lines crates/gitcomet-state/src/msg/repository_requirement.rs::repository_requirement 313 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; commit reveal: the missing row History reports for a commit outside the log; a clone asked to update its submodules is opened by a message of its own
 fn-lines crates/gitcomet-state/src/store/auto_fetch.rs::sync 200 -
 fn-lines crates/gitcomet-state/src/store/auto_fetch/worker.rs::finish 151 -
 fn-lines crates/gitcomet-state/src/store/effects.rs::schedule_effect 973 one arm per submodule sync message or effect; one arm for the tab sweep read
@@ -40,7 +40,7 @@ fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 638 
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
 fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 552 one arm per submodule sync message or effect; one arm for the tab sweep read
 fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 387 -
-fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1496 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; a clone asked to update its submodules is opened by a message of its own
+fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1501 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; commit reveal: its request id, and the missing row History reports for a commit outside the log; a clone asked to update its submodules is opened by a message of its own
 fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 249 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 295 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/reducer/diff_session.rs::reduce_event 242 -
@@ -51,8 +51,8 @@ fn-lines crates/gitcomet-state/src/store/reducer/prepared.rs::capture_internal 2
 fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::fill_set_active_repo_inline_impl 204 -
 fn-lines crates/gitcomet-state/src/store/reducer/util.rs::summarize_command 411 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/repo_monitor/activation.rs::add 178 -
-fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::repo_monitor_thread 364 -
-fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::setup 185 -
+fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::repo_monitor_thread 360 -
+fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::setup 179 -
 fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::summarize 207 -
 fn-lines crates/gitcomet-syntax/src/heuristic.rs::advance_streamed_heuristic_open_state_ascii 181 -
 fn-lines crates/gitcomet-syntax/src/heuristic.rs::heuristic_comment_config 188 -
@@ -117,7 +117,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::apply_state_snapshot
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::new 254 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::resync_conflict_resolver_from_state 291 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::sync_conflict_resolver 394 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/diff_wrap.rs::diff_wrap_ranges_for_source_visible_ix 212 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/init.rs::new 539 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/live_syntax.rs::refresh_conflict_resolved_output_syntax 226 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/outline.rs::recompute_conflict_resolved_outline_and_provenance_incremental 300 -
@@ -126,8 +125,8 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/mod.rs::rebuild_
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/syntax_documents.rs::refresh_file_diff_syntax_documents 160 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_search.rs::diff_search_scan_current_view_general 177 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_search/background.rs::capture_search_document_for_projection 315 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::diff_text_full_line_for_region 200 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::diff_text_line_len_for_region 204 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::diff_text_full_line_for_region 196 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::diff_text_line_len_for_region 203 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::selected_diff_text_string 156 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text/editor_context_menu.rs::open_diff_editor_context_menu 169 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/file_editor.rs::rebind_file_editor_highlight_provider 153 -
@@ -158,7 +157,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/rows/conflict_resolver.rs::render_conf
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/conflict_resolver.rs::render_conflict_diff_column_rows 298 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/conflict_resolver.rs::render_conflict_resolved_preview_rows 289 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/conflict_resolver/three_way_rows.rs::render_conflict_three_way_column_rows 587 -
-fn-lines crates/gitcomet-ui-gpui/src/view/rows/diff_canvas.rs::paint_selectable_diff_text 314 -
+fn-lines crates/gitcomet-ui-gpui/src/view/rows/diff_canvas.rs::paint_selectable_diff_text 312 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/diff_canvas.rs::worktree_preview_row_canvas 194 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/diff_canvas/streamed_text.rs::build_streamed_diff_slice_styled_text 159 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/diff_text/prepared.rs::build_cached_diff_styled_text_for_inline_syntax_only_rows_nonblocking 270 -
@@ -214,7 +213,7 @@ glob-super gitcomet-ui-kit 16 -
 glob-super gitcomet-ui-media 7 -
 glob-super gitcomet-ui-terminal 3 -
 notify-fingerprint-fns gitcomet-ui-gpui 8 -
-real-time-waits gitcomet-state 216 -
+real-time-waits gitcomet-state 211 -
 root-view-updates gitcomet-ui-gpui 22 -
 set-theme-fns gitcomet-ui-gpui 4 -
 store-snapshot-syncs gitcomet-ui-gpui 136 -
