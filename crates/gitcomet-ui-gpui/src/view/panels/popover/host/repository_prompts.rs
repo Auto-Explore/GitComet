@@ -150,7 +150,10 @@ impl PopoverHost {
         {
             return Some("Choose a destination parent folder.");
         }
-        self.clone_repo_options.read(cx).err()
+        self.clone_repo_options
+            .read(cx)
+            .err()
+            .map(clone_repo::UnusableOption::reason)
     }
 
     pub(in crate::view::panels::popover) fn can_submit_submodule_change_pointer(

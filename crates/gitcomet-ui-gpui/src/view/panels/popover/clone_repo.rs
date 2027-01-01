@@ -2,8 +2,31 @@ use super::*;
 use crate::kit::interaction as controls;
 use gitcomet_state::model::CloneOptions;
 
-const DEPTH_IS_NOT_A_COUNT: &str = "Enter the depth as a whole number above zero.";
-const DEPTH_HINT: &str = "Whole number above zero";
+/// An option that cannot be used as typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UnusableOption {
+    Depth,
+    /// Git would make the remote, and no later command could name it.
+    RemoteName,
+}
+
+impl UnusableOption {
+    /// Why the dialog cannot be submitted.
+    pub(super) fn reason(self) -> &'static str {
+        match self {
+            Self::Depth => "Enter the depth as a whole number above zero.",
+            Self::RemoteName => "Enter a remote name that does not start with a dash.",
+        }
+    }
+
+    /// What the option's field says beside its label.
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Depth => "Whole number above zero",
+            Self::RemoteName => "Cannot start with a dash",
+        }
+    }
+}
 
 /// The Clone dialog's options section: closed and empty each time the dialog
 /// opens.
@@ -76,22 +99,32 @@ impl OptionsForm {
         self.update_submodules = checked;
     }
 
-    /// The options as typed, or why they cannot be used.
-    pub(super) fn read(&self, cx: &gpui::App) -> Result<CloneOptions, &'static str> {
-        let typed = |input: &Entity<components::TextInput>| {
-            let text = input.read(cx).text().trim().to_owned();
-            (!text.is_empty()).then_some(text)
-        };
-        let depth = match typed(&self.depth_input) {
-            Some(depth) => Some(depth.parse().map_err(|_| DEPTH_IS_NOT_A_COUNT)?),
-            None => None,
-        };
+    fn typed(input: &Entity<components::TextInput>, cx: &gpui::App) -> Option<String> {
+        let text = input.read(cx).text().trim().to_owned();
+        (!text.is_empty()).then_some(text)
+    }
+
+    fn depth(&self, cx: &gpui::App) -> Result<Option<std::num::NonZeroU32>, UnusableOption> {
+        Self::typed(&self.depth_input, cx)
+            .map(|depth| depth.parse().map_err(|_| UnusableOption::Depth))
+            .transpose()
+    }
+
+    fn remote_name(&self, cx: &gpui::App) -> Result<Option<String>, UnusableOption> {
+        match Self::typed(&self.remote_name_input, cx) {
+            Some(name) if name.starts_with('-') => Err(UnusableOption::RemoteName),
+            name => Ok(name),
+        }
+    }
+
+    /// The options as typed, or the first that cannot be used.
+    pub(super) fn read(&self, cx: &gpui::App) -> Result<CloneOptions, UnusableOption> {
         Ok(CloneOptions {
-            branch: typed(&self.branch_input),
+            branch: Self::typed(&self.branch_input, cx),
             single_branch: self.single_branch,
-            depth,
+            depth: self.depth(cx)?,
             no_tags: self.no_tags,
-            remote_name: typed(&self.remote_name_input),
+            remote_name: self.remote_name(cx)?,
             update_submodules: self.update_submodules,
         })
     }
@@ -209,20 +242,25 @@ fn field(selector: &'static str, label: gpui::Div, control: impl IntoElement) ->
         .into_any_element()
 }
 
-/// The depth's label, with what is wrong beside it: a line of its own under
-/// the field would move everything below it as the depth is typed.
-fn depth_label(theme: AppTheme, wrong: bool) -> gpui::Div {
-    input_label(theme, "Depth in commits (optional)")
+/// An option's label, with what is wrong beside it: a line of its own under
+/// the field would move everything below it as the option is typed.
+fn option_label(
+    theme: AppTheme,
+    text: &'static str,
+    error_selector: &'static str,
+    wrong: Option<UnusableOption>,
+) -> gpui::Div {
+    input_label(theme, text)
         .flex()
         .justify_between()
         .gap_2()
-        .when(wrong, |label| {
+        .when_some(wrong, |label, wrong| {
             label.child(
                 div()
-                    .debug_selector(|| "clone_repo_depth_error".to_string())
+                    .debug_selector(move || error_selector.to_string())
                     .flex_none()
                     .text_color(theme.colors.status.danger.foreground)
-                    .child(DEPTH_HINT),
+                    .child(wrong.hint()),
             )
         })
 }
@@ -346,7 +384,6 @@ fn option_checkbox(
 
 fn option_rows(
     form: &OptionsForm,
-    depth_is_wrong: bool,
     theme: AppTheme,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> [Row; 6] {
@@ -374,7 +411,12 @@ fn option_rows(
             vec![depth_focus],
             field(
                 "clone_repo_depth_field",
-                depth_label(theme, depth_is_wrong),
+                option_label(
+                    theme,
+                    "Depth in commits (optional)",
+                    "clone_repo_depth_error",
+                    form.depth(cx).err(),
+                ),
                 form.depth_input.clone(),
             ),
         ),
@@ -391,7 +433,12 @@ fn option_rows(
             vec![remote_name_focus],
             field(
                 "clone_repo_remote_name_field",
-                input_label(theme, "Remote name (optional)"),
+                option_label(
+                    theme,
+                    "Remote name (optional)",
+                    "clone_repo_remote_name_error",
+                    form.remote_name(cx).err(),
+                ),
                 form.remote_name_input.clone(),
             ),
         ),
@@ -410,7 +457,6 @@ fn option_rows(
 fn rows(this: &PopoverHost, theme: AppTheme, cx: &mut gpui::Context<PopoverHost>) -> Vec<Row> {
     let scaled_px = super::popover_scaled_px_fn(cx);
     let form = &this.clone_repo_options;
-    let options = form.read(cx);
     let mut rows = vec![
         (
             vec![this.clone_repo_url_input.read(cx).focus_handle()],
@@ -436,8 +482,9 @@ fn rows(this: &PopoverHost, theme: AppTheme, cx: &mut gpui::Context<PopoverHost>
         ),
     ];
     if form.expanded {
-        rows.extend(option_rows(form, options.is_err(), theme, cx));
-    } else if let Some(parts) = options
+        rows.extend(option_rows(form, theme, cx));
+    } else if let Some(parts) = form
+        .read(cx)
         .as_ref()
         .ok()
         .map(summary)

@@ -572,7 +572,7 @@ fn type_clone_options(
 fn typed_clone_options(
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
-) -> std::result::Result<gitcomet_state::model::CloneOptions, &'static str> {
+) -> std::result::Result<gitcomet_state::model::CloneOptions, clone_repo::UnusableOption> {
     cx.update(|_window, app| {
         view.read(app)
             .popover_host
@@ -766,6 +766,65 @@ fn a_depth_that_is_no_count_blocks_the_clone_and_keeps_its_field_open(
     click_debug_selector(cx, "clone_repo_go");
     draw(cx);
     assert!(!clone_dialog_is_open(&view, cx));
+}
+
+#[gpui::test]
+fn a_remote_name_that_starts_with_a_dash_blocks_the_clone_and_says_so_at_its_field(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let parent = unique_parent_dir("remote-name");
+    open_clone_popover(&view, cx, "http://example.com/org/repo.git", &parent);
+    click_debug_selector(cx, "clone_repo_options_toggle");
+    draw(cx);
+    let below_the_name = cx
+        .debug_bounds("clone_repo_update_submodules")
+        .expect("the checkbox under the remote name");
+
+    type_clone_options(&view, cx, ["", "", "-example"]);
+
+    let reason = cx.update(|_window, app| {
+        view.read(app)
+            .popover_host
+            .read(app)
+            .clone_repo_disabled_reason(app)
+    });
+    assert_eq!(
+        reason,
+        Some("Enter a remote name that does not start with a dash.")
+    );
+    assert!(cx.debug_bounds("clone_repo_remote_name_error").is_some());
+    assert!(
+        cx.debug_bounds("clone_repo_depth_error").is_none(),
+        "the depth is not what is wrong"
+    );
+    assert_eq!(
+        cx.debug_bounds("clone_repo_update_submodules"),
+        Some(below_the_name),
+        "saying so moves nothing under the field"
+    );
+    click_debug_selector(cx, "clone_repo_go");
+    draw(cx);
+    assert!(clone_dialog_is_open(&view, cx));
+    assert!(store.snapshot().clone.is_none());
+
+    type_clone_options(&view, cx, ["", "many", "-example"]);
+    for field in ["clone_repo_depth_error", "clone_repo_remote_name_error"] {
+        assert!(
+            cx.debug_bounds(field).is_some(),
+            "{field}: each field that is wrong says so"
+        );
+    }
+
+    type_clone_options(&view, cx, ["", "", "up-stream"]);
+    assert!(cx.debug_bounds("clone_repo_remote_name_error").is_none());
+    assert_eq!(
+        typed_clone_options(&view, cx).map(|options| options.remote_name),
+        Ok(Some("up-stream".to_owned()))
+    );
 }
 
 #[gpui::test]
@@ -1043,6 +1102,8 @@ fn clone_dialog_visual_capture() {
     let filled = ["release", "3", "upstream"];
     let empty = ["", "", ""];
     let wrong_depth = ["", "many", ""];
+    let wrong_remote_name = ["", "", "-example"];
+    let both_wrong = ["", "many", "-example"];
     let open = |cx: &mut gpui::HeadlessAppContext, size: gpui::Size<gpui::Pixels>| {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         cx.open_window(size, |window, app| {
@@ -1065,6 +1126,8 @@ fn clone_dialog_visual_capture() {
                 ("open-filled", true, filled, true),
                 ("folded", false, filled, true),
                 ("depth-wrong", true, wrong_depth, false),
+                ("remote-name-wrong", true, wrong_remote_name, false),
+                ("both-wrong", true, both_wrong, false),
             ],
         );
     }
@@ -1085,6 +1148,7 @@ fn clone_dialog_visual_capture() {
             &[
                 ("smallest-open-filled", true, filled, true),
                 ("smallest-depth-wrong", true, wrong_depth, false),
+                ("smallest-remote-name-wrong", true, wrong_remote_name, false),
             ],
         );
     }
