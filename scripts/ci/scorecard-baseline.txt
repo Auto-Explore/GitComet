@@ -34,7 +34,7 @@ fn-lines crates/gitcomet-state/src/msg/repository_requirement.rs::repository_req
 fn-lines crates/gitcomet-state/src/store/auto_fetch.rs::sync 200 -
 fn-lines crates/gitcomet-state/src/store/auto_fetch/worker.rs::finish 151 -
 fn-lines crates/gitcomet-state/src/store/effects.rs::schedule_effect 973 one arm per submodule sync message or effect; one arm for the tab sweep read
-fn-lines crates/gitcomet-state/src/store/effects/clone.rs::schedule_clone_repo 190 -
+fn-lines crates/gitcomet-state/src/store/effects/clone.rs::schedule_clone_repo 218 a clone from another WSL distribution's path fails before Git starts
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::repo_command_context 175 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 638 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
