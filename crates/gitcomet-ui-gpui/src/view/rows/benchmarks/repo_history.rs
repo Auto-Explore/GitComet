@@ -1179,16 +1179,6 @@ fn hash_repo_switch_outcome(state: &AppState, effects: &[Effect]) -> u64 {
     h.finish()
 }
 
-pub(crate) fn reset_repo_switch_bench_state(state: &mut AppState, baseline: &AppState) {
-    debug_assert_eq!(state.repos.len(), baseline.repos.len());
-    state.active_repo = baseline.active_repo;
-
-    for (repo_state, baseline_repo) in state.repos.iter_mut().zip(baseline.repos.iter()) {
-        repo_state.loads_in_flight = baseline_repo.loads_in_flight.clone();
-        repo_state.history_state.log_loading_more = baseline_repo.history_state.log_loading_more;
-    }
-}
-
 pub struct RepoSwitchFixture {
     pub(crate) baseline: AppState,
     pub(crate) target_repo_id: RepoId,

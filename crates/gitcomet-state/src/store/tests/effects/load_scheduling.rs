@@ -2709,6 +2709,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
 #[test]
 fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
     use crate::store::{effects::EffectExecutors, executor::TaskExecutor};
+    use gitcomet_core::test_support::IO_TIMEOUT;
     let (_dir, workdir, _linked) =
         crate::store::tests::worktree_redirect::repo_with_linked_worktree();
     let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
@@ -2736,7 +2737,8 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     scans.spawn(move || {
         started_tx.send(()).unwrap();
-        let _ = release_rx.recv_timeout(Duration::from_secs(60));
+        // Only the test can release this scan. Unwinding drops the sender.
+        let _ = release_rx.recv();
     });
     started_rx.recv_timeout(Duration::from_secs(30)).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -2774,11 +2776,10 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
             effect,
         );
     }
-    let foreground_replies = [
-        recv_effect_message(&rx, Duration::from_secs(3)),
-        recv_effect_message(&rx, Duration::from_secs(3)),
-        recv_effect_message(&rx, Duration::from_secs(3)),
-    ];
+    let deadline = Instant::now() + IO_TIMEOUT;
+    let foreground_replies: [_; 3] = std::array::from_fn(|_| {
+        recv_effect_message(&rx, deadline.saturating_duration_since(Instant::now()))
+    });
     let premature = rx.try_recv();
     release_tx.send(()).unwrap();
     let (mut head, mut listing, mut mode) = (false, false, false);
@@ -2827,7 +2828,7 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
     // Cancellation must also suppress a scan still queued on the new pool.
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     scans.spawn(move || {
-        let _ = release_rx.recv_timeout(Duration::from_secs(60));
+        let _ = release_rx.recv();
     });
     repos.bind_test_state(&thread_state.read().unwrap());
     crate::store::effects::schedule_effect(

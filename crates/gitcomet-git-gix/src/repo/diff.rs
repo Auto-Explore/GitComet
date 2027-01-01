@@ -4,9 +4,7 @@ use super::{
         ConflictStageData, gix_index_conflict_stage_data, gix_index_stage_object_id_optional,
     },
 };
-use crate::util::{
-    push_literal_paths, push_read_only_diff_flags, run_git_parsed_stdout_cancellable,
-};
+use crate::util::{push_display_diff_flags, push_literal_paths, run_git_parsed_stdout_cancellable};
 use gitcomet_core::conflict_session::{
     ConflictPayload, ConflictResolverStrategy, ConflictSession, canonicalize_stage_parts,
 };
@@ -169,7 +167,7 @@ impl GixRepo {
             .arg("-c")
             .arg("diff.dstPrefix=b/");
         cmd.arg("--no-pager");
-        push_read_only_diff_flags(&mut cmd);
+        push_display_diff_flags(&mut cmd);
         let subcommand = match target {
             DiffTarget::Commit { .. } => "show",
             DiffTarget::WorkingTree { .. } | DiffTarget::CommitRange { .. } => "diff",
@@ -750,11 +748,12 @@ impl GixRepo {
         })?;
         let mut stack = self.attribute_index.stack(repo, &index)?;
         let attributes = super::text_attributes::resolve_text_attributes_on(repo, &mut stack, path);
-        let mut pipeline = gix::filter::Pipeline::new(repo, stack.detach()).map_err(|e| {
+        let pipeline = gix::filter::Pipeline::new(repo, stack.detach()).map_err(|e| {
             Error::new(ErrorKind::Backend(format!(
                 "gix worktree filter pipeline: {e}"
             )))
         })?;
+        let mut pipeline = super::read_filters::ReadFilters::new(pipeline);
         let converted;
         let normalized = if super::text_attributes::decodes_working_tree_encoding(&attributes) {
             converted = worktree_encoding_to_git(repo, &index, path, &full, &attributes)?;

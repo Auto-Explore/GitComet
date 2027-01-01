@@ -301,6 +301,28 @@ fn viewport_blocks(
     }
 }
 
+fn indexed_list_plan(
+    shown: &Presentation,
+    repo: &RepoState,
+    show_summary: bool,
+) -> (HistoryListPlan, Arc<Vec<WorktreeDirtySummary>>) {
+    let dirty = repo.worktree_dirty.ready().cloned().unwrap_or_default();
+    let anchors = dirty
+        .iter()
+        .enumerate()
+        .filter_map(|(worktree_ix, summary)| {
+            Some(HistoryWorktreeRowAnchor {
+                visible_ix: shown
+                    .graph
+                    .projection
+                    .position(summary.head.as_ref()?.as_ref())?,
+                worktree_ix,
+            })
+        })
+        .collect();
+    (HistoryListPlan::new(show_summary, anchors), dirty)
+}
+
 fn window_commit_range(
     shown: &Presentation,
     plan: &HistoryListPlan,
@@ -319,6 +341,21 @@ fn window_commit_range(
         .saturating_add(1)
         .min(shown.graph.projection.len());
     (first, last)
+}
+
+/// Commit text already in memory, for rows whose blocks have yet to load.
+fn text_in_memory(
+    window: Option<&WindowCache>,
+    pages: &[Option<Arc<LogPage>>],
+) -> FxHashMap<CommitId, Commit> {
+    window
+        .into_iter()
+        .flat_map(|window| window.cache.page.commits.iter().zip(&window.loaded))
+        .filter(|(_, loaded)| **loaded)
+        .map(|(commit, _)| commit)
+        .chain(pages.iter().flatten().flat_map(|page| &page.commits))
+        .map(|commit| (commit.id.clone(), commit.clone()))
+        .collect()
 }
 
 impl HistoryView {
@@ -568,52 +605,12 @@ impl HistoryView {
                         .map_or(600.0, |size| f64::from(f32::from(size.item.height))),
                 )
             };
-        let old_plan = if self.indexed.presentation.is_some() {
-            self.indexed.plan.clone()
-        } else {
-            self.ensure_history_list_plan()
-        };
-        let anchor = match old_plan.row_at(old_top) {
-            Some(
-                HistoryListRow::Commit { visible_ix }
-                | HistoryListRow::WorktreeUncommitted { visible_ix, .. },
-            ) => self
-                .indexed
-                .presentation
-                .as_ref()
-                .and_then(|shown| shown.graph.projection.commit_id(visible_ix))
-                .or_else(|| {
-                    self.history_cache.as_ref().and_then(|cache| {
-                        cache
-                            .base
-                            .visible_indices
-                            .get(visible_ix)
-                            .and_then(|raw| cache.page.commits.get(raw))
-                            .map(|commit| commit.id.clone())
-                    })
-                }),
-            _ => None,
-        };
-        let synthetic_path = match old_plan.row_at(old_top) {
-            Some(HistoryListRow::WorktreeUncommitted { worktree_ix, .. }) => {
-                let dirty = if self.indexed.presentation.is_some() {
-                    Some(self.indexed.worktrees.as_slice())
-                } else {
-                    self.active_repo()
-                        .and_then(|repo| match &repo.worktree_dirty {
-                            Loadable::Ready(rows) => Some(rows.as_slice()),
-                            _ => None,
-                        })
-                };
-                dirty
-                    .and_then(|rows| rows.get(worktree_ix))
-                    .map(|summary| summary.path.clone())
-            }
-            _ => None,
-        };
-        if anchor
+        let anchor = self.viewport_anchor(old_top, within);
+        let anchor_position = anchor
             .as_ref()
-            .is_some_and(|id| next.graph.projection.position(id.as_ref()).is_none())
+            .and_then(|row| next.graph.projection.position(row.commit.as_ref()));
+        if anchor.is_some()
+            && anchor_position.is_none()
             && pending.nearest_survivors.is_none()
             && let Some(old) = self.indexed.presentation.clone()
             && pending.old_presentation == Some(Arc::as_ptr(&old) as usize)
@@ -649,69 +646,29 @@ impl HistoryView {
             self.indexed.pending = Some(pending);
             return;
         }
-        let survivor = anchor
-            .as_ref()
-            .and_then(|id| next.graph.projection.position(id.as_ref()))
-            .or_else(|| {
-                if pending.old_presentation
-                    != self
-                        .indexed
-                        .presentation
-                        .as_ref()
-                        .map(|old| Arc::as_ptr(old) as usize)
-                {
-                    return None;
-                }
-                let Some(
-                    HistoryListRow::Commit { visible_ix }
-                    | HistoryListRow::WorktreeUncommitted { visible_ix, .. },
-                ) = old_plan.row_at(old_top)
-                else {
-                    return None;
-                };
-                pending
-                    .nearest_survivors
-                    .as_ref()
-                    .and_then(|rows| rows.get(visible_ix))
-                    .copied()
-                    .filter(|&row| row != gitcomet_core::history_index::MISSING_PARENT)
-                    .map(|row| row as usize)
-            });
-        let show_summary = self.ensure_history_worktree_summary_cache().0;
-        let repo = self.active_repo().unwrap();
-        let dirty = match &repo.worktree_dirty {
-            Loadable::Ready(rows) => rows.clone(),
-            _ => Arc::new(Vec::new()),
-        };
+        let survivor = anchor_position.or_else(|| {
+            let rows = pending.nearest_survivors.as_ref()?;
+            let old = self.indexed.presentation.as_ref()?;
+            if pending.old_presentation != Some(Arc::as_ptr(old) as usize) {
+                return None;
+            }
+            let row = *rows.get(anchor.as_ref()?.visible_ix)?;
+            (row != gitcomet_core::history_index::MISSING_PARENT).then_some(row as usize)
+        });
+        let show_summary = repo.shows_uncommitted_changes_row();
         let plan_key = (
             Arc::as_ptr(&next) as usize,
             repo.worktree_dirty_rev,
             show_summary,
         );
-        let anchors = dirty
-            .iter()
-            .enumerate()
-            .filter_map(|(worktree_ix, summary)| {
-                Some(HistoryWorktreeRowAnchor {
-                    visible_ix: next
-                        .graph
-                        .projection
-                        .position(summary.head.as_ref()?.as_ref())?,
-                    worktree_ix,
-                })
-            })
-            .collect();
-        let plan = HistoryListPlan::new(show_summary, anchors);
+        let (plan, dirty) = indexed_list_plan(&next, repo, show_summary);
         let mut logical = super::scroll::LogicalViewport::new(
             plan.list_len(next.graph.projection.len()),
             height,
             viewport,
         );
-        let top = synthetic_path
-            .as_ref()
-            .and_then(|path| dirty.iter().position(|summary| &summary.path == path))
-            .and_then(|ix| plan.list_ix_for_worktree(ix))
-            .or_else(|| survivor.map(|visible| plan.list_ix_for_visible(visible)))
+        let top = anchor
+            .and_then(|row| row.list_ix(&plan, repo, survivor))
             .unwrap_or(old_top);
         logical.set_position(top as f64 * height + within);
         let (first, last) = window_commit_range(&next, &plan, &logical);
@@ -776,10 +733,10 @@ impl HistoryView {
         let Some(shown) = self.indexed.presentation.clone() else {
             return;
         };
-        let show_summary = self.ensure_history_worktree_summary_cache().0;
         let Some(repo) = self.active_repo() else {
             return;
         };
+        let show_summary = repo.shows_uncommitted_changes_row();
         let key = (
             Arc::as_ptr(&shown) as usize,
             repo.worktree_dirty_rev,
@@ -788,43 +745,11 @@ impl HistoryView {
         if self.indexed.plan_key == Some(key) {
             return;
         }
-        let dirty = match &repo.worktree_dirty {
-            Loadable::Ready(rows) => rows.clone(),
-            _ => Arc::new(Vec::new()),
-        };
-        let anchors = dirty
-            .iter()
-            .enumerate()
-            .filter_map(|(worktree_ix, summary)| {
-                let visible_ix = shown
-                    .graph
-                    .projection
-                    .position(summary.head.as_ref()?.as_ref())?;
-                Some(HistoryWorktreeRowAnchor {
-                    visible_ix,
-                    worktree_ix,
-                })
-            })
-            .collect();
-        let plan = HistoryListPlan::new(show_summary, anchors);
+        let (plan, dirty) = indexed_list_plan(&shown, repo, show_summary);
         if let Some(logical) = &mut self.scroll_interaction.borrow_mut().logical {
-            let next_top = match self.indexed.plan.row_at(logical.top) {
-                Some(HistoryListRow::Commit { visible_ix }) => {
-                    Some(plan.list_ix_for_visible(visible_ix))
-                }
-                Some(HistoryListRow::WorktreeUncommitted { worktree_ix, .. }) => self
-                    .indexed
-                    .worktrees
-                    .get(worktree_ix)
-                    .and_then(|old| dirty.iter().position(|new| new.path == old.path))
-                    .and_then(|ix| plan.list_ix_for_worktree(ix)),
-                Some(HistoryListRow::WorkingTreeSummary)
-                    if plan.show_working_tree_summary_row() =>
-                {
-                    Some(0)
-                }
-                _ => None,
-            };
+            let next_top = self
+                .viewport_anchor(logical.top, logical.within)
+                .and_then(|row| row.list_ix(&plan, repo, Some(row.visible_ix)));
             logical.total = plan.list_len(shown.graph.projection.len());
             logical.set_position(
                 next_top.unwrap_or(logical.top) as f64 * logical.height + logical.within,
@@ -992,7 +917,12 @@ impl HistoryView {
             .window
             .as_ref()
             .map(|window| window.as_ref().clone());
-        let bootstrap = self.history_cache.as_ref().map(|cache| cache.page.clone());
+        let pages = [
+            self.history_cache.as_ref().map(|cache| cache.page.clone()),
+            // A refresh reloads this page before it builds the index, so the
+            // page has the text of commits the index adds at the top.
+            repo.history_state.log.ready().filter(|_| handoff).cloned(),
+        ];
         let ranges = repo.history_state.indexed.ranges.clone();
         let range_snapshot = repo
             .history_state
@@ -1047,14 +977,7 @@ impl HistoryView {
                         cached.key = task_key;
                         return Ok(cached);
                     }
-                    let seed: FxHashMap<_, _> = old_window
-                        .iter()
-                        .flat_map(|window| window.cache.page.commits.iter().zip(&window.loaded))
-                        .filter(|(_, loaded)| **loaded)
-                        .map(|(commit, _)| commit)
-                        .chain(bootstrap.iter().flat_map(|page| &page.commits))
-                        .map(|commit| (commit.id.clone(), commit.clone()))
-                        .collect();
+                    let seed = text_in_memory(old_window.as_ref(), &pages);
                     let graph = shown.graph.window_with_context(
                         start..end,
                         context.clone(),
@@ -1553,13 +1476,17 @@ impl HistoryView {
                             == Some(&shown.graph.projection.index.snapshot),
                     )
                 });
-            match indexed_reveal_miss(
+            let miss = indexed_reveal_miss(
                 pending.fallback_scope,
                 shown.key.history_scope,
                 !shown.key.history_focus.is_empty(),
                 repo_focused,
                 snapshot_current,
-            ) {
+            );
+            if miss != IndexedRevealMiss::Wait && self.reveal_waits_for_store(&pending) {
+                return true;
+            }
+            match miss {
                 IndexedRevealMiss::ClearFocus => self.store.dispatch(HistoryFilterMsg::SetFocus {
                     repo_id: pending.repo_id,
                     focus: Default::default(),
@@ -1571,9 +1498,7 @@ impl HistoryView {
                     if self.retry_missed_reveal(&pending, None) {
                         return true;
                     }
-                    if let HistoryRevealTarget::Tag(tag) = &pending.target {
-                        self.note_tag_not_in_log(tag, cx);
-                    }
+                    self.report_missed_reveal(&pending, cx);
                     self.cancel_history_scroll_reveal();
                 }
                 IndexedRevealMiss::Wait => {}

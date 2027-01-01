@@ -30,23 +30,40 @@ use gitcomet_core::submodule_push::SubmodulePushGuard;
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 /// A classic Git Flow clone of a bare `origin`, with `main` and `develop`
 /// published and tracking, and `v` as the version tag prefix.
 pub(crate) struct Fixture {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     pub(crate) repo: PathBuf,
     pub(crate) remote: PathBuf,
 }
 
 pub(crate) fn fixture() -> Fixture {
+    // Creating the same two repositories, configuring Git Flow and pushing
+    // both branches for every test costs hundreds of Git processes on Windows.
+    // Share only the initial bytes. Each test owns its worktree and bare remote.
+    static INITIAL: OnceLock<FixtureTemplate> = OnceLock::new();
+    INITIAL
+        .get_or_init(|| create_fixture().template())
+        .instantiate()
+}
+
+fn create_fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let remote = dir.path().join("origin.git");
     let repo = dir.path().join("repo");
     fs::create_dir_all(&remote).unwrap();
     run_git(&remote, &["init", "-q", "--bare", "-b", "main"]);
+    // A push does not pass `maintenance.auto=false` on to the other repository.
+    // Maintenance would still run there in the background after the push, and
+    // delete its lock while `template` reads the files.
+    gitcomet_core::test_support::git_fixture::append_config_file(
+        &remote.join("config"),
+        &[("receive.autogc", "false")],
+    );
     fs::create_dir_all(&repo).unwrap();
     run_git(&repo, &["init", "-q", "-b", "main"]);
     gitcomet_core::test_support::git_fixture::append_config(
@@ -76,43 +93,62 @@ pub(crate) fn fixture() -> Fixture {
     )
     .unwrap();
     run_git(&repo, &["push", "-q", "-u", "origin", "main", "develop"]);
-    Fixture {
-        _dir: dir,
-        repo,
-        remote,
-    }
+    Fixture { dir, repo, remote }
 }
 
 impl Fixture {
-    /// Another one in the same state. Copying files is much cheaper than the
-    /// Git processes that made them, above all on Windows.
-    fn copy(&self) -> Self {
+    fn template(&self) -> FixtureTemplate {
+        let mut template = FixtureTemplate::default();
+        template.read(self.dir.path(), Path::new(""));
+        template
+    }
+}
+
+// These fixtures contain only ordinary files and directories. Retain the
+// empty directories (e.g. hooks/) and release the source TempDir immediately.
+#[derive(Default)]
+struct FixtureTemplate {
+    dirs: Vec<PathBuf>,
+    files: Vec<(PathBuf, Vec<u8>, fs::Permissions)>,
+}
+
+impl FixtureTemplate {
+    fn read(&mut self, root: &Path, dir: &Path) {
+        for entry in fs::read_dir(root.join(dir)).unwrap() {
+            let entry = entry.unwrap();
+            let path = dir.join(entry.file_name());
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                self.dirs.push(path.clone());
+                self.read(root, &path);
+            } else {
+                assert!(kind.is_file(), "unexpected fixture entry: {path:?}");
+                self.files.push((
+                    path,
+                    fs::read(entry.path()).unwrap(),
+                    entry.metadata().unwrap().permissions(),
+                ));
+            }
+        }
+    }
+
+    fn instantiate(&self) -> Fixture {
         let dir = tempfile::tempdir().unwrap();
-        copy_files(self._dir.path(), dir.path());
+        for path in &self.dirs {
+            fs::create_dir(dir.path().join(path)).unwrap();
+        }
+        for (path, data, permissions) in &self.files {
+            let target = dir.path().join(path);
+            fs::write(&target, data).unwrap();
+            fs::set_permissions(&target, permissions.clone()).unwrap();
+        }
         let remote = dir.path().join("origin.git");
         let repo = dir.path().join("repo");
         run_git(
             &repo,
             &["remote", "set-url", "origin", remote.to_str().unwrap()],
         );
-        Self {
-            _dir: dir,
-            repo,
-            remote,
-        }
-    }
-}
-
-fn copy_files(from: &Path, to: &Path) {
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            fs::create_dir(&target).unwrap();
-            copy_files(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
+        Fixture { dir, repo, remote }
     }
 }
 
@@ -349,6 +385,7 @@ fn feature_finish_runs_every_merge_method() {
     );
     let [tip, develop, tree] =
         revisions(&started.repo, ["feature/x", "develop", "feature/x^{tree}"]);
+    let started = started.template();
     for method in [
         MergeMethod::MergeCommit,
         MergeMethod::MergeCommitUnlessSingle,
@@ -356,7 +393,7 @@ fn feature_finish_runs_every_merge_method() {
         MergeMethod::FastForwardOnly,
         MergeMethod::Squash,
     ] {
-        let fixture = started.copy();
+        let fixture = started.instantiate();
         let repo = &fixture.repo;
 
         completed(finish(repo, "feature/x", |options| options.method = method));
@@ -1093,13 +1130,14 @@ fn finish_cut_off_after_any_step_completes(method: MergeMethod) {
     // before its change, one after it.
     let most = plan.expect("the plan has no blockers").steps.len() * 2 + 1;
     let [main, develop, tip] = revisions(repo, ["main", "develop", "release/1.4"]);
+    let started = started.template();
     let mut last_outcome = String::new();
     for saves in 1.. {
         assert!(
             saves <= most,
             "{method:?} never finished within {most} saves; last outcome: {last_outcome}"
         );
-        let fixture = started.copy();
+        let fixture = started.instantiate();
         let repo = &fixture.repo;
         let cut = CutOff {
             inner: open(repo),

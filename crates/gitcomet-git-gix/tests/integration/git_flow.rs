@@ -14,6 +14,7 @@ use gitcomet_core::git_flow::settings::FlowPreset;
 use gitcomet_core::git_flow::setup::save_settings;
 use gitcomet_core::services::{CancellationToken, GitBackend};
 use gitcomet_core::submodule_push::SubmodulePushGuard;
+use gitcomet_core::test_support::git_fixture::append_config;
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ use std::path::{Path, PathBuf};
 fn init_repo(repo: &Path) {
     fs::create_dir_all(repo).unwrap();
     run_git(repo, &["init", "-q", "-b", "main"]);
-    gitcomet_core::test_support::git_fixture::append_config(
+    append_config(
         repo,
         &[
             ("user.name", "Test"),
@@ -51,16 +52,17 @@ fn git_flow_inputs_read_avh_keys() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     init_repo(&repo);
-    for (key, value) in [
-        ("gitflow.branch.master", "main"),
-        ("gitflow.branch.develop", "develop"),
-        ("gitflow.prefix.feature", "feature/"),
-        ("gitflow.prefix.versiontag", "v"),
-        ("gitflow.feature.finish.no-ff", "true"),
-        ("gitflow.branch.feature/x.base", "develop"),
-    ] {
-        run_git(&repo, &["config", key, value]);
-    }
+    append_config(
+        &repo,
+        &[
+            ("gitflow.branch.master", "main"),
+            ("gitflow.branch.develop", "develop"),
+            ("gitflow.prefix.feature", "feature/"),
+            ("gitflow.prefix.versiontag", "v"),
+            ("gitflow.feature.finish.no-ff", "true"),
+            ("gitflow.branch.feature/x.base", "develop"),
+        ],
+    );
     let mut config = fs::OpenOptions::new()
         .append(true)
         .open(repo.join(".git/config"))
@@ -93,24 +95,25 @@ fn git_flow_inputs_read_git_flow_next_keys() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     init_repo(&repo);
-    for (key, value) in [
-        ("gitflow.version", "1.0"),
-        ("gitflow.branch.main.type", "base"),
-        ("gitflow.branch.develop.type", "base"),
-        ("gitflow.branch.develop.parent", "main"),
-        ("gitflow.branch.develop.autoUpdate", "true"),
-        ("gitflow.branch.feature.type", "topic"),
-        ("gitflow.branch.feature.parent", "develop"),
-        ("gitflow.branch.feature.startPoint", "develop"),
-        ("gitflow.branch.feature.prefix", "feature/"),
-        ("gitflow.branch.release.v2.type", "topic"),
-        ("gitflow.branch.release.v2.parent", "main"),
-        ("gitflow.branch.release.v2.prefix", "release/v2/"),
-        ("gitflow.worktreePath", "../wt/{{ branch }}"),
-        ("core.hooksPath", "/srv/hooks"),
-    ] {
-        run_git(&repo, &["config", key, value]);
-    }
+    append_config(
+        &repo,
+        &[
+            ("gitflow.version", "1.0"),
+            ("gitflow.branch.main.type", "base"),
+            ("gitflow.branch.develop.type", "base"),
+            ("gitflow.branch.develop.parent", "main"),
+            ("gitflow.branch.develop.autoUpdate", "true"),
+            ("gitflow.branch.feature.type", "topic"),
+            ("gitflow.branch.feature.parent", "develop"),
+            ("gitflow.branch.feature.startPoint", "develop"),
+            ("gitflow.branch.feature.prefix", "feature/"),
+            ("gitflow.branch.release.v2.type", "topic"),
+            ("gitflow.branch.release.v2.parent", "main"),
+            ("gitflow.branch.release.v2.prefix", "release/v2/"),
+            ("gitflow.worktreePath", "../wt/{{ branch }}"),
+            ("core.hooksPath", "/srv/hooks"),
+        ],
+    );
 
     let inputs = inputs(&repo);
     assert!(
@@ -277,6 +280,55 @@ fn stored_operation_records_and_cleared_foreign_state_stay_in_their_worktree() {
     assert_eq!(inputs(&linked).state_files.own_operation, None);
 }
 
+#[cfg(windows)]
+#[test]
+fn a_reader_can_finish_before_git_flow_replaces_its_operation_record() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    run_git(repo, &["init", "-q", "-b", "main"]);
+    let opened = GixBackend.open(repo).unwrap();
+    opened.store_git_flow_operation(Some("first")).unwrap();
+    let state = repo
+        .join(".git")
+        .join(gitcomet_core::identity::current().directory_name());
+    let record = state.join("flow-operation.json");
+    // Let other readers see the old record, but withhold FILE_SHARE_DELETE
+    // until the writer has staged its replacement.
+    let reader = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1 | 2)
+        .open(&record)
+        .unwrap();
+    let staging_file = || {
+        fs::read_dir(&state).unwrap().flatten().find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(gitcomet_core::path_utils::SAVE_STAGING_PREFIX)
+        })
+    };
+    std::thread::scope(|scope| {
+        let save = scope.spawn(|| opened.store_git_flow_operation(Some("second")));
+        while !save.is_finished() {
+            if let Some(entry) = staging_file()
+                && fs::read(entry.path()).is_ok_and(|bytes| bytes == b"second")
+            {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        assert_eq!(fs::read(&record).unwrap(), b"first");
+        drop(reader);
+        save.join()
+            .unwrap()
+            .expect("replace after the reader closes");
+    });
+    assert_eq!(fs::read(&record).unwrap(), b"second");
+    assert!(staging_file().is_none());
+}
+
 #[test]
 fn commit_ancestry_and_divergence_compare_any_two_commits() {
     let dir = tempfile::tempdir().unwrap();
@@ -384,14 +436,15 @@ fn save_settings_replaces_avh_keys_when_the_shape_is_not_classic() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     init_repo(&repo);
-    for (key, value) in [
-        ("gitflow.branch.master", "main"),
-        ("gitflow.branch.develop", "develop"),
-        ("gitflow.prefix.feature", "feature/"),
-        ("gitflow.feature.finish.no-ff", "true"),
-    ] {
-        run_git(&repo, &["config", key, value]);
-    }
+    append_config(
+        &repo,
+        &[
+            ("gitflow.branch.master", "main"),
+            ("gitflow.branch.develop", "develop"),
+            ("gitflow.prefix.feature", "feature/"),
+            ("gitflow.feature.finish.no-ff", "true"),
+        ],
+    );
     let config = FlowPreset::GitHubFlow.config("main");
 
     save(&repo, &config).unwrap();

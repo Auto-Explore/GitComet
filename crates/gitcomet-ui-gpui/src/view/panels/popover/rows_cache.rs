@@ -137,10 +137,44 @@ pub(in crate::view) fn loadable_kind<T>(loadable: &Loadable<T>) -> u8 {
 
 /// Coarsens a clock reading for signatures whose rows show relative dates, so
 /// they rebuild at most once a bucket rather than on every frame.
-pub(in crate::view) fn date_bucket(now: SystemTime) -> u64 {
+fn date_bucket(now: SystemTime) -> u64 {
     now.duration_since(SystemTime::UNIX_EPOCH)
         .map(|since| since.as_secs() / DATE_BUCKET_SECS)
         .unwrap_or(0)
+}
+
+/// The bucket of the current clock reading.
+pub(in crate::view) fn current_date_bucket() -> u64 {
+    #[cfg(test)]
+    if let Some(held) = HELD_DATE_BUCKET.get() {
+        return held;
+    }
+    date_bucket(SystemTime::now())
+}
+
+#[cfg(test)]
+thread_local! {
+    static HELD_DATE_BUCKET: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Keeps this thread's bucket still until dropped, so that a test's cached rows
+/// do not rebuild when the minute turns.
+#[cfg(test)]
+pub(in crate::view) struct HeldDateBucket(());
+
+#[cfg(test)]
+impl HeldDateBucket {
+    pub(in crate::view) fn hold() -> Self {
+        HELD_DATE_BUCKET.set(Some(date_bucket(SystemTime::now())));
+        Self(())
+    }
+}
+
+#[cfg(test)]
+impl Drop for HeldDateBucket {
+    fn drop(&mut self) {
+        HELD_DATE_BUCKET.set(None);
+    }
 }
 
 /// A built row model plus the layout that filtering produced for it.

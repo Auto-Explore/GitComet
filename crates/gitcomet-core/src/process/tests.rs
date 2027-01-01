@@ -76,22 +76,16 @@ fn a_locale_without_utf8_gets_a_utf8_charset_and_keeps_everything_else() {
     );
 }
 
-struct GitRuntimePreferenceResetGuard {
-    original: GitExecutablePreference,
-}
-
-impl GitRuntimePreferenceResetGuard {
-    fn install(preference: GitExecutablePreference) -> Self {
-        let original = current_git_executable_preference();
-        let _ = install_git_executable_preference(preference);
-        Self { original }
-    }
-}
-
-impl Drop for GitRuntimePreferenceResetGuard {
-    fn drop(&mut self) {
-        let _ = install_git_executable_preference(self.original.clone());
-    }
+// These tests change the process-wide Git executable, sometimes while other
+// threads are waiting on a probe. Give each test its own real runtime so
+// ordinary Git users (including merge extraction) can run concurrently.
+fn in_runtime_child(name: &str) -> bool {
+    crate::test_support::child_test::in_child(
+        "GITCOMET_GIT_RUNTIME_TEST_CHILD",
+        module_path!(),
+        name,
+        |_| {},
+    )
 }
 
 fn git_runtime_probe_count(probe_log: &Path) -> usize {
@@ -109,8 +103,11 @@ fn git_runtime_probe_count(probe_log: &Path) -> usize {
 
 #[test]
 fn selecting_and_reading_runtime_never_spawns_and_concurrent_requests_coalesce() {
-    let _lock = lock_git_runtime_test();
-    let _restore = GitRuntimePreferenceResetGuard::install(current_git_executable_preference());
+    if !in_runtime_child(
+        "selecting_and_reading_runtime_never_spawns_and_concurrent_requests_coalesce",
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("probes");
     let (_script_dir, script) = create_git_probe_script("git version test", "", 0, Some(&log));
@@ -135,8 +132,9 @@ fn selecting_and_reading_runtime_never_spawns_and_concurrent_requests_coalesce()
 
 #[test]
 fn waiters_adopt_a_probe_started_elsewhere_without_probing_again() {
-    let _lock = lock_git_runtime_test();
-    let _restore = GitRuntimePreferenceResetGuard::install(current_git_executable_preference());
+    if !in_runtime_child("waiters_adopt_a_probe_started_elsewhere_without_probing_again") {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("probes");
     let (_script_dir, script) = create_git_probe_script("git version early", "", 0, Some(&log));
@@ -162,8 +160,9 @@ fn waiters_adopt_a_probe_started_elsewhere_without_probing_again() {
 
 #[test]
 fn dropping_an_unrun_probe_releases_its_claim_without_rate_limiting() {
-    let _lock = lock_git_runtime_test();
-    let _restore = GitRuntimePreferenceResetGuard::install(current_git_executable_preference());
+    if !in_runtime_child("dropping_an_unrun_probe_releases_its_claim_without_rate_limiting") {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("probes");
     let (_script_dir, script) = create_git_probe_script("git version late", "", 0, Some(&log));
@@ -179,8 +178,9 @@ fn dropping_an_unrun_probe_releases_its_claim_without_rate_limiting() {
 
 #[test]
 fn waiters_give_up_on_a_probe_abandoned_by_a_new_preference() {
-    let _lock = lock_git_runtime_test();
-    let _restore = GitRuntimePreferenceResetGuard::install(current_git_executable_preference());
+    if !in_runtime_child("waiters_give_up_on_a_probe_abandoned_by_a_new_preference") {
+        return;
+    }
     let (_a, a) = create_git_probe_script("git version old", "", 0, None);
     let (_b, b) = create_git_probe_script("git version new", "", 0, None);
     select_git_executable_path(Some(a));
@@ -195,8 +195,9 @@ fn waiters_give_up_on_a_probe_abandoned_by_a_new_preference() {
 
 #[test]
 fn superseded_probe_cannot_overwrite_new_preference_or_release_its_claim() {
-    let _lock = lock_git_runtime_test();
-    let _restore = GitRuntimePreferenceResetGuard::install(current_git_executable_preference());
+    if !in_runtime_child("superseded_probe_cannot_overwrite_new_preference_or_release_its_claim") {
+        return;
+    }
     let (_a, a) = create_git_probe_script("git version old", "", 0, None);
     let (_b, b) = create_git_probe_script("git version new", "", 0, None);
     select_git_executable_path(Some(a));
@@ -214,8 +215,9 @@ fn superseded_probe_cannot_overwrite_new_preference_or_release_its_claim() {
 
 #[test]
 fn unavailable_focus_recovery_is_throttled_but_diagnostics_can_recheck() {
-    let _lock = lock_git_runtime_test();
-    let _restore = GitRuntimePreferenceResetGuard::install(current_git_executable_preference());
+    if !in_runtime_child("unavailable_focus_recovery_is_throttled_but_diagnostics_can_recheck") {
+        return;
+    }
     select_git_executable_path(Some(PathBuf::new()));
     assert!(
         !begin_git_runtime_probe(false)
@@ -354,9 +356,11 @@ fn git_executable_preference_custom_path_and_display_label_cover_variants() {
 
 #[test]
 fn install_git_executable_preference_reports_missing_custom_path() {
-    let _lock = lock_git_runtime_test();
-    let missing = std::env::temp_dir().join("gitcomet-missing-git-executable");
-    let _restore = GitRuntimePreferenceResetGuard::install(current_git_executable_preference());
+    if !in_runtime_child("install_git_executable_preference_reports_missing_custom_path") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("gitcomet-missing-git-executable");
 
     let state = install_git_executable_preference(GitExecutablePreference::Custom(missing.clone()));
 
@@ -375,9 +379,10 @@ fn install_git_executable_preference_reports_missing_custom_path() {
 
 #[test]
 fn install_git_executable_preference_uses_custom_executable_stdout() {
-    let _lock = lock_git_runtime_test();
+    if !in_runtime_child("install_git_executable_preference_uses_custom_executable_stdout") {
+        return;
+    }
     let (_dir, script) = create_git_probe_script("git version 9.9.9-test", "", 0, None);
-    let _restore = GitRuntimePreferenceResetGuard::install(current_git_executable_preference());
 
     let state = install_git_executable_preference(GitExecutablePreference::Custom(script.clone()));
     assert!(state.is_available());
@@ -386,9 +391,10 @@ fn install_git_executable_preference_uses_custom_executable_stdout() {
 
 #[test]
 fn install_git_executable_preference_uses_stderr_when_stdout_is_empty() {
-    let _lock = lock_git_runtime_test();
+    if !in_runtime_child("install_git_executable_preference_uses_stderr_when_stdout_is_empty") {
+        return;
+    }
     let (_dir, script) = create_git_probe_script("", "git version 8.8.8-test", 0, None);
-    let _restore = GitRuntimePreferenceResetGuard::install(current_git_executable_preference());
 
     let state = install_git_executable_preference(GitExecutablePreference::Custom(script.clone()));
 
@@ -398,9 +404,10 @@ fn install_git_executable_preference_uses_stderr_when_stdout_is_empty() {
 
 #[test]
 fn install_git_executable_preference_reports_empty_version_output() {
-    let _lock = lock_git_runtime_test();
+    if !in_runtime_child("install_git_executable_preference_reports_empty_version_output") {
+        return;
+    }
     let (_dir, script) = create_git_probe_script("", "", 0, None);
-    let _restore = GitRuntimePreferenceResetGuard::install(current_git_executable_preference());
 
     let state = install_git_executable_preference(GitExecutablePreference::Custom(script.clone()));
 
@@ -418,9 +425,10 @@ fn install_git_executable_preference_reports_empty_version_output() {
 
 #[test]
 fn install_git_executable_preference_reports_process_failure_with_stderr() {
-    let _lock = lock_git_runtime_test();
+    if !in_runtime_child("install_git_executable_preference_reports_process_failure_with_stderr") {
+        return;
+    }
     let (_dir, script) = create_git_probe_script("", "fatal: not a git executable", 7, None);
-    let _restore = GitRuntimePreferenceResetGuard::install(current_git_executable_preference());
 
     let state = install_git_executable_preference(GitExecutablePreference::Custom(script.clone()));
 
@@ -438,9 +446,11 @@ fn install_git_executable_preference_reports_process_failure_with_stderr() {
 
 #[test]
 fn install_git_executable_preference_reports_process_failure_without_stderr() {
-    let _lock = lock_git_runtime_test();
+    if !in_runtime_child("install_git_executable_preference_reports_process_failure_without_stderr")
+    {
+        return;
+    }
     let (_dir, script) = create_git_probe_script("", "", 7, None);
-    let _restore = GitRuntimePreferenceResetGuard::install(current_git_executable_preference());
 
     let state = install_git_executable_preference(GitExecutablePreference::Custom(script.clone()));
 
@@ -454,8 +464,9 @@ fn install_git_executable_preference_reports_process_failure_without_stderr() {
 
 #[test]
 fn install_git_executable_preference_reports_missing_custom_selection() {
-    let _lock = lock_git_runtime_test();
-    let _restore = GitRuntimePreferenceResetGuard::install(current_git_executable_preference());
+    if !in_runtime_child("install_git_executable_preference_reports_missing_custom_selection") {
+        return;
+    }
 
     let state = install_git_executable_preference(GitExecutablePreference::Custom(PathBuf::new()));
 
@@ -474,11 +485,13 @@ fn install_git_executable_preference_reports_missing_custom_selection() {
 
 #[test]
 fn git_command_uses_installed_preference() {
-    let _lock = lock_git_runtime_test();
+    if !in_runtime_child("git_command_uses_installed_preference") {
+        return;
+    }
     let temp = tempfile::tempdir().expect("create temp dir");
     let probe_log = temp.path().join("git-probes.log");
     let (_dir, script) = create_git_probe_script("git version 7.7.7-test", "", 0, Some(&probe_log));
-    let _restore = GitRuntimePreferenceResetGuard::install(GitExecutablePreference::Custom(script));
+    install_git_executable_preference(GitExecutablePreference::Custom(script));
 
     assert_eq!(
         git_runtime_probe_count(&probe_log),
@@ -504,10 +517,11 @@ fn git_command_uses_installed_preference() {
 
 #[test]
 fn git_command_prepends_custom_git_parent_to_path() {
-    let _lock = lock_git_runtime_test();
+    if !in_runtime_child("git_command_prepends_custom_git_parent_to_path") {
+        return;
+    }
     let (_dir, script) = create_git_probe_script("git version 5.5.5-test", "", 0, None);
-    let _restore =
-        GitRuntimePreferenceResetGuard::install(GitExecutablePreference::Custom(script.clone()));
+    install_git_executable_preference(GitExecutablePreference::Custom(script.clone()));
 
     let command = git_command();
     let path_env = command
@@ -527,7 +541,9 @@ fn git_command_prepends_custom_git_parent_to_path() {
 #[cfg(unix)]
 #[test]
 fn custom_git_can_resolve_sibling_helper_from_path() {
-    let _lock = lock_git_runtime_test();
+    if !in_runtime_child("custom_git_can_resolve_sibling_helper_from_path") {
+        return;
+    }
     let dir = tempfile::tempdir().expect("create temp dir");
     let git = dir.path().join("git");
     let gpg = dir.path().join("gpg");
@@ -535,7 +551,7 @@ fn custom_git_can_resolve_sibling_helper_from_path() {
     crate::test_support::script::write_executable(&git, "#!/bin/sh\ngpg --version\n");
     crate::test_support::script::write_executable(&gpg, "#!/bin/sh\nprintf 'sibling gpg 1.0\\n'\n");
 
-    let _restore = GitRuntimePreferenceResetGuard::install(GitExecutablePreference::Custom(git));
+    install_git_executable_preference(GitExecutablePreference::Custom(git));
 
     assert_eq!(
         current_git_runtime().version_output(),
@@ -545,11 +561,13 @@ fn custom_git_can_resolve_sibling_helper_from_path() {
 
 #[test]
 fn refresh_git_runtime_reprobes_current_preference() {
-    let _lock = lock_git_runtime_test();
+    if !in_runtime_child("refresh_git_runtime_reprobes_current_preference") {
+        return;
+    }
     let temp = tempfile::tempdir().expect("create temp dir");
     let probe_log = temp.path().join("git-probes.log");
     let (_dir, script) = create_git_probe_script("git version 6.6.6-test", "", 0, Some(&probe_log));
-    let _restore = GitRuntimePreferenceResetGuard::install(GitExecutablePreference::Custom(script));
+    install_git_executable_preference(GitExecutablePreference::Custom(script));
 
     assert_eq!(git_runtime_probe_count(&probe_log), 1);
     let refreshed = refresh_git_runtime();

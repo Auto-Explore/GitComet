@@ -19,6 +19,14 @@ struct FollowedRows {
     followed: Vec<FollowedCommit>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Runs once on the calling thread when the cache has no tips for the
+    /// refs, before they are read.
+    pub(super) static BEFORE_TIPS: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
 impl GixRepo {
     pub(super) fn log_page_cache_key(
         &self,
@@ -322,7 +330,7 @@ impl GixRepo {
             return None;
         }
         let mut cmd = self.git_workdir_cmd();
-        crate::util::push_read_only_diff_flags(&mut cmd);
+        crate::util::push_display_diff_flags(&mut cmd);
         cmd.args([
             "diff",
             "--cached",
@@ -1011,9 +1019,7 @@ impl GixRepo {
 
         let uncancelled = CancellationToken::new();
         let cancellation_token = cancellation.unwrap_or(&uncancelled);
-        let refs = crate::refs::view_cancellable(repo, cancellation_token).map_err(|e| {
-            Error::new(ErrorKind::Backend(format!("gix references: {e}"))).with_source(e)
-        })?;
+        let refs = crate::refs::view_cancellable(repo, cancellation_token)?;
         let hidden_remote_refs = crate::repo::remotes::hidden_remote_tracking_refs(
             repo,
             &refs,
@@ -1034,42 +1040,47 @@ impl GixRepo {
                 || excluded_name(reference.name().as_bstr())
         };
 
-        // Fingerprint pass: names, raw targets and followed symbolic chains
-        // only, no object lookups.
         let head_id = refs.head_oid()?;
-        let mut hasher = FxHasher::default();
-        head_id.hash(&mut hasher);
-        fixed.hash(&mut hasher);
-        hidden_refs.hash(&mut hasher);
-        let mut ref_count = 0usize;
-        let iter = refs
-            .all()
-            .map_err(|e| crate::repo::object_store::gix_error("gix references(all)", e))?;
-        for reference in iter {
-            if let Some(cancellation) = cancellation {
-                cancellation.check_cancelled()?;
-            }
-            let mut reference =
-                reference.map_err(|e| crate::repo::object_store::gix_error("gix ref iter", e))?;
-            if matches!(
-                reference.name().category(),
-                Some(gix::reference::Category::Tag)
-            ) || excluded(&reference)
-            {
-                continue;
-            }
-            super::super::git_ops::hash_reference_identity(&mut hasher, &mut reference);
-            ref_count += 1;
-        }
         // Older stash entries are reflog-only and need explicit tips.
         let stash_tips = if excluded_name(b"refs/stash") {
             Vec::new()
         } else {
             stash_reflog_tips(repo, 50)?
         };
-        stash_tips.hash(&mut hasher);
-        let fingerprint = hasher.finish();
+        // Hands each ref that seeds the walk to `seed`, and returns the
+        // fingerprint of what it listed: names, raw targets and followed
+        // symbolic chains.
+        let list = |seed: &mut dyn FnMut(crate::refs::Reference<'_>) -> Result<()>| {
+            let mut hasher = FxHasher::default();
+            head_id.hash(&mut hasher);
+            fixed.hash(&mut hasher);
+            hidden_refs.hash(&mut hasher);
+            for reference in refs.all()? {
+                if let Some(cancellation) = cancellation {
+                    cancellation.check_cancelled()?;
+                }
+                let mut reference = reference
+                    .map_err(|e| crate::repo::object_store::gix_error("gix ref iter", e))?;
+                if matches!(
+                    reference.name().category(),
+                    Some(gix::reference::Category::Tag)
+                ) || excluded(&reference)
+                {
+                    continue;
+                }
+                super::super::git_ops::hash_reference_identity(&mut hasher, &mut reference);
+                seed(reference)?;
+            }
+            stash_tips.hash(&mut hasher);
+            Result::Ok(hasher.finish())
+        };
 
+        // Fingerprint pass: no object lookups.
+        let mut ref_count = 0usize;
+        let fingerprint = list(&mut |_| {
+            ref_count += 1;
+            Ok(())
+        })?;
         if let Some(cached) = self
             .history_cache
             .tips
@@ -1080,6 +1091,8 @@ impl GixRepo {
         {
             return Ok(Arc::clone(&cached.tips));
         }
+        #[cfg(test)]
+        BEFORE_TIPS.take().into_iter().for_each(|hook| hook());
 
         // Include custom ref namespaces while leaving tags out of the graph.
         let capacity = ref_count + stash_tips.len() + 1;
@@ -1090,33 +1103,19 @@ impl GixRepo {
             seen.insert(head_id);
         }
 
-        let iter = refs
-            .all()
-            .map_err(|e| crate::repo::object_store::gix_error("gix references(all)", e))?;
-        for reference in iter {
-            if let Some(cancellation) = cancellation {
-                cancellation.check_cancelled()?;
-            }
-            let reference =
-                reference.map_err(|e| crate::repo::object_store::gix_error("gix ref iter", e))?;
-            if matches!(
-                reference.name().category(),
-                Some(gix::reference::Category::Tag)
-            ) || excluded(&reference)
+        // Git can change the refs before this second listing, so the tips are
+        // cached under its fingerprint.
+        let fingerprint = list(&mut |reference| {
+            if let Some(id) = reference_commit_id(reference)?
+                && seen.insert(id)
             {
-                continue;
-            }
-            let Some(id) = reference_commit_id(reference)? else {
-                continue;
-            };
-            if seen.insert(id) {
                 tips.push(id);
             }
-        }
-
-        for id in stash_tips {
-            if seen.insert(id) {
-                tips.push(id);
+            Ok(())
+        })?;
+        for id in &stash_tips {
+            if seen.insert(*id) {
+                tips.push(*id);
             }
         }
 
@@ -1324,7 +1323,8 @@ impl GixRepo {
         let files = commit_file_changes(self, &repo, &commit, &parent_oids)?;
 
         Ok(CommitDetails {
-            id: id.clone(),
+            // The commit's own id: `id` may be an abbreviation or a ref name.
+            id: CommitId(oid_to_arc_str(&commit.id)),
             message,
             author_name,
             author_email,

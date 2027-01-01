@@ -5,9 +5,9 @@
 
 use super::GixRepo;
 use crate::util::{
-    git_workdir_cmd_for, path_buf_from_git_bytes, push_literal_paths, run_git_background_output,
-    run_git_capture, run_git_simple, run_git_with_output, submodule_script_path,
-    validate_hex_commit_id, validate_ref_like_arg,
+    git_index_write_cmd_for, git_workdir_cmd_for, path_buf_from_git_bytes, push_literal_paths,
+    run_git_background_output, run_git_capture, run_git_simple, run_git_with_output,
+    submodule_script_path, validate_hex_commit_id, validate_ref_like_arg,
 };
 use gitcomet_core::commit_identity::CommitIdentity;
 use gitcomet_core::domain::{
@@ -175,7 +175,7 @@ impl GixRepo {
         hooks: GitHooks,
     ) -> Result<CommitOperationOutcome> {
         validate_submodule_path(path)?;
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("commit");
         match record {
             SubmoduleRecord::New(message) => cmd.arg("-m").arg(message),
@@ -348,7 +348,7 @@ impl GixRepo {
         report: &mut SubmoduleCheckoutReport,
     ) -> Result<()> {
         if unstage {
-            let mut reset = self.git_workdir_cmd();
+            let mut reset = self.git_index_write_cmd();
             reset.arg("reset").arg("-q").arg("--");
             push_literal_paths(&mut reset, [&row.path]);
             run_git_simple(reset, "git reset")?;
@@ -585,7 +585,7 @@ impl GixRepo {
             return Ok(done);
         }
         let moved = if target_fetched {
-            let mut checkout = git_workdir_cmd_for(&submodule_workdir);
+            let mut checkout = git_index_write_cmd_for(&submodule_workdir);
             checkout
                 .arg("checkout")
                 .arg("-q")
@@ -596,7 +596,7 @@ impl GixRepo {
         } else {
             // Not fetched yet: Git fetches it the way `submodule update`
             // does, still without forcing over local changes.
-            let mut update = self.git_workdir_cmd();
+            let mut update = self.git_index_write_cmd();
             update
                 .arg("submodule")
                 .arg("update")
@@ -623,7 +623,7 @@ impl GixRepo {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| self.spec.workdir.display().to_string());
-        let mut stash = git_workdir_cmd_for(submodule_workdir);
+        let mut stash = git_index_write_cmd_for(submodule_workdir);
         stash.arg("stash").arg("push").arg("-m").arg(format!(
             "Before checking out {} to match {parent}",
             short_commit_id(target.as_ref())
@@ -662,7 +662,7 @@ fn give_back_stash(workdir: &Path, path: &Path, stashed: bool, error: Error) -> 
     if !stashed {
         return error;
     }
-    let mut pop = git_workdir_cmd_for(workdir);
+    let mut pop = git_index_write_cmd_for(workdir);
     pop.arg("stash").arg("pop").arg("-q").arg("--index");
     match run_git_simple(pop, "git stash pop") {
         Ok(()) => error,
@@ -765,8 +765,7 @@ fn inner_change_flags(
     cancellation: &CancellationToken,
 ) -> Result<Vec<(PathBuf, bool)>> {
     let mut cmd = git_workdir_cmd_for(workdir);
-    cmd.arg("--no-optional-locks")
-        .arg("status")
+    cmd.arg("status")
         .arg("--porcelain=v2")
         .arg("-z")
         .arg("--untracked-files=no")

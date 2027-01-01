@@ -953,18 +953,34 @@ fn is_terminal_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | '~')
 }
 
-/// Inclusive word boundaries `(left, right)` around `col` within a single grid
-/// row's characters, or `None` when the cell at `col` is not a word character.
-pub(super) fn terminal_word_bounds(chars: &[char], col: usize) -> Option<(usize, usize)> {
-    if col >= chars.len() || !is_terminal_word_char(chars[col]) {
+/// Inclusive cell bounds. A double-click needs a word, but a word drag can
+/// end on punctuation or whitespace and must include the entire glyph.
+pub(super) fn terminal_word_bounds(
+    cells: &[AlacCell],
+    col: usize,
+    dragging: bool,
+) -> Option<(usize, usize)> {
+    if col >= cells.len() {
         return None;
     }
+    let is_spacer = |i: usize| cells[i].flags.contains(Flags::WIDE_CHAR_SPACER);
+    let owner = |i| if i > 0 && is_spacer(i) { i - 1 } else { i };
+    let is_word = |i| is_terminal_word_char(cells[owner(i)].c);
+    if !is_word(col) {
+        let start = owner(col);
+        let end = if start + 1 < cells.len() && is_spacer(start + 1) {
+            start + 1
+        } else {
+            start
+        };
+        return dragging.then_some((start, end));
+    }
     let mut left = col;
-    while left > 0 && is_terminal_word_char(chars[left - 1]) {
+    while left > 0 && is_word(left - 1) {
         left -= 1;
     }
     let mut right = col;
-    while right + 1 < chars.len() && is_terminal_word_char(chars[right + 1]) {
+    while right + 1 < cells.len() && is_word(right + 1) {
         right += 1;
     }
     Some((left, right))

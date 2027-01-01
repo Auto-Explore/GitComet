@@ -34,7 +34,6 @@ fn windows_ssh_error(command: &str) -> Error {
 
 #[test]
 fn windows_ssh_pull_retry_keeps_auth_attempts_out_of_terminal_failure_feedback() {
-    let _lock = super::super::staged_auth_test_lock();
     for outcome in ["success", "failure", "cancel"] {
         let repo_id = RepoId(1);
         let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
@@ -168,7 +167,6 @@ fn windows_ssh_pull_retry_keeps_auth_attempts_out_of_terminal_failure_feedback()
 
 #[test]
 fn auth_prompt_does_not_clear_an_unrelated_existing_error() {
-    let _lock = super::super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -202,7 +200,6 @@ fn auth_prompt_does_not_clear_an_unrelated_existing_error() {
 
 #[test]
 fn auth_recovery_marks_only_its_own_hook_operation() {
-    let _lock = super::super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -286,7 +283,6 @@ fn auth_recovery_marks_only_its_own_hook_operation() {
 
 #[test]
 fn clone_authentication_waits_then_retries_or_cancels_quietly() {
-    let _lock = super::super::staged_auth_test_lock();
     for outcome in ["success", "failure", "cancel"] {
         let mut repos: RepositoryRuntimes = Default::default();
         let mut state = AppState::test_default();
@@ -375,7 +371,6 @@ fn clone_authentication_waits_then_retries_or_cancels_quietly() {
 
 #[test]
 fn cancelling_auth_does_not_remove_an_unrelated_clone() {
-    let _lock = super::super::staged_auth_test_lock();
     let mut repos: RepositoryRuntimes = Default::default();
     let mut state = AppState::test_default();
     let id_alloc = AtomicU64::new(1);
@@ -407,7 +402,6 @@ fn cancelling_auth_does_not_remove_an_unrelated_clone() {
 
 #[test]
 fn aborting_a_clone_that_exits_for_credentials_cancels_without_a_prompt() {
-    let _lock = super::super::staged_auth_test_lock();
     let mut repos: RepositoryRuntimes = Default::default();
     let mut state = AppState::test_default();
     let id_alloc = AtomicU64::new(1);
@@ -448,7 +442,6 @@ fn aborting_a_clone_that_exits_for_credentials_cancels_without_a_prompt() {
 
 #[test]
 fn aborting_a_clone_that_exits_for_credentials_stays_quiet_behind_another_prompt() {
-    let _lock = super::super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -500,7 +493,6 @@ fn aborting_a_clone_that_exits_for_credentials_stays_quiet_behind_another_prompt
 
 #[test]
 fn closing_a_repository_discards_its_pending_auth_prompt() {
-    let _lock = super::super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -529,7 +521,6 @@ fn closing_a_repository_discards_its_pending_auth_prompt() {
 
 #[test]
 fn a_command_that_succeeds_another_way_discards_only_its_own_prompt() {
-    let _lock = super::super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -572,7 +563,6 @@ fn a_command_that_succeeds_another_way_discards_only_its_own_prompt() {
 
 #[test]
 fn a_second_auth_failure_does_not_silently_discard_the_pending_prompt() {
-    let _lock = super::super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);

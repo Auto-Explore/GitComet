@@ -2,7 +2,7 @@ use super::pull::{unique_tracking_ref, upstream_matches};
 use super::remotes::{UpstreamBranch, push_destinations, write_branch_upstream_config};
 use super::{GixRepo, object_id_from_commit_id, oid_to_arc_str};
 use crate::util::{
-    SharedGitAuth, git_workdir_cmd_for, push_read_only_diff_flags, reject_cancelled_operation,
+    SharedGitAuth, git_index_write_cmd_for, git_workdir_cmd_for, reject_cancelled_operation,
     run_git_capture, run_git_with_output, validate_ref_like_arg,
 };
 use gitcomet_core::branch_ops::{
@@ -93,7 +93,6 @@ fn check_linked_checkout(
 
 fn refuse_local_changes(path: &Path) -> Result<()> {
     let mut status = git_workdir_cmd_for(path);
-    push_read_only_diff_flags(&mut status);
     status.args([
         "status",
         "--porcelain=v1",
@@ -305,7 +304,7 @@ impl GixRepo {
         let branch = &request.branch;
         let expected = &request.expected_tip;
         if let Some(path) = &request.expected_worktree {
-            let mut cmd = git_workdir_cmd_for(path);
+            let mut cmd = git_index_write_cmd_for(path);
             cmd.args([
                 "-c",
                 "submodule.recurse=false",

@@ -28,15 +28,13 @@ pub(super) fn local_branch<'a>(
 pub(in crate::view) enum PushRequest<'a> {
     Push,
     SetUpstream { remote: &'a str },
-    NoRemotes,
-    NotReady,
+    Unavailable(&'static str),
 }
 
 impl PushRequest<'_> {
     pub(in crate::view) fn unavailable_reason(self) -> Option<&'static str> {
         match self {
-            Self::NotReady => Some(REPOSITORY_LOADING_REASON),
-            Self::NoRemotes => Some("Add a remote to push to first"),
+            Self::Unavailable(reason) => Some(reason),
             Self::Push | Self::SetUpstream { .. } => None,
         }
     }
@@ -95,27 +93,44 @@ impl<'a> BranchActions<'a> {
         }
     }
 
+    // Checkout records the detached commit before the branch name refreshes.
+    fn push_head_is_detached(&self) -> bool {
+        self.repo.detached_head_commit.is_some() || head_is_detached(self.repo)
+    }
+
+    fn branch_to_push(&self) -> Result<&'a Branch, &'static str> {
+        // Git omits the current branch from the list until its first commit.
+        self.local.ok_or_else(|| {
+            if self.repo.head_branch.ready().is_some() && self.repo.branches.ready().is_some() {
+                "Make a commit on this branch first"
+            } else {
+                REPOSITORY_LOADING_REASON
+            }
+        })
+    }
+
     pub fn push(&self) -> PushRequest<'a> {
         // Plain push still lets Git diagnose a detached HEAD.
-        if head_is_detached(self.repo) {
+        if self.push_head_is_detached() {
             return PushRequest::Push;
         }
-        let Some(branch) = self.local else {
-            return PushRequest::NotReady;
+        let branch = match self.branch_to_push() {
+            Ok(branch) => branch,
+            Err(reason) => return PushRequest::Unavailable(reason),
         };
         // A missing tracking ref is still a valid push destination.
         if branch.upstream.is_some() || self.annex {
             return PushRequest::Push;
         }
         let Some(remotes) = self.repo.remotes.ready() else {
-            return PushRequest::NotReady;
+            return PushRequest::Unavailable(REPOSITORY_LOADING_REASON);
         };
         let Some(remote) = remotes
             .iter()
             .find(|remote| remote.name == "origin")
             .or_else(|| remotes.first())
         else {
-            return PushRequest::NoRemotes;
+            return PushRequest::Unavailable("Add a remote to push to first");
         };
         PushRequest::SetUpstream {
             remote: &remote.name,
@@ -125,10 +140,10 @@ impl<'a> BranchActions<'a> {
     /// Tag previews name a remote explicitly. A configured upstream can
     /// outlive the remote itself, or its tracking ref may not exist yet.
     fn tag_destination(&self) -> Result<TagDestination<'a>, &'static str> {
-        if self.repo.detached_head_commit.is_some() {
+        if self.push_head_is_detached() {
             return Err("HEAD is detached — check out a branch first");
         }
-        let local = self.local.ok_or(REPOSITORY_LOADING_REASON)?;
+        let local = self.branch_to_push()?;
         if let Some(upstream) = &local.upstream {
             require_upstream_remote(self.repo, upstream)?;
             return Ok(TagDestination {
@@ -145,9 +160,8 @@ impl<'a> BranchActions<'a> {
                 target: &local.name,
                 configure: true,
             }),
-            other => Err(other
-                .unavailable_reason()
-                .unwrap_or("The current branch cannot be pushed")),
+            PushRequest::Unavailable(reason) => Err(reason),
+            PushRequest::Push => Err("The current branch cannot be pushed"),
         }
     }
 

@@ -618,8 +618,8 @@ fn configuration_repair_reopens_main_and_linked_windows_and_preserves_index() {
     let index = fs::read(root.join(".git/index")).unwrap();
     run_git(&root, &["config", "core.bare", "true"]);
     let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
-    let (main, _events) = AppStore::new_test(Arc::clone(&backend));
-    let (other, _other_events) = AppStore::new_test_sharing_preferences(backend, &main);
+    let (main, events) = AppStore::new_test(Arc::clone(&backend));
+    let (other, other_events) = AppStore::new_test_sharing_preferences(backend, &main);
     main.disable_repo_monitors_for_test();
     other.disable_repo_monitors_for_test();
     let repo_id = super::worktree_redirect::open_repo_and_wait(&main, &root);
@@ -628,8 +628,8 @@ fn configuration_repair_reopens_main_and_linked_windows_and_preserves_index() {
     let other_lifetime = other.snapshot().repos[0].lifetime();
     let old = main.repository(repo_id, main_lifetime).unwrap();
     main.dispatch(Msg::PreviewDisableBareMode { repo_id });
-    super::worktree_redirect::wait_until("configuration repair and main reopen", || {
-        main.snapshot()
+    wait_for_store(&main, &events, |state| {
+        state
             .repos
             .iter()
             .find(|repo| repo.id == repo_id)
@@ -642,9 +642,8 @@ fn configuration_repair_reopens_main_and_linked_windows_and_preserves_index() {
                     && matches!(repo.open, Loadable::Ready(()))
             })
     });
-    super::worktree_redirect::wait_until("linked window reopen", || {
-        other
-            .snapshot()
+    wait_for_store(&other, &other_events, |state| {
+        state
             .repos
             .iter()
             .find(|repo| repo.id == other_id)
@@ -1300,7 +1299,7 @@ fn bare_directory_conversion_rekeys_preferences_and_rebuilds_watching() {
     let root = canonicalize_or_original(root);
     let session = directory.path().join("session.json");
     let _session = crate::session::push_test_session_file_path_override(Some(session.clone()));
-    let (store, _events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
+    let (store, events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
     let repo_id = super::worktree_redirect::open_repo_and_wait(&store, &root);
     let lifetime = store.snapshot().repos[0].lifetime();
     store.dispatch(Msg::UpdateRepositoryPreference {
@@ -1321,8 +1320,7 @@ fn bare_directory_conversion_rekeys_preferences_and_rebuilds_watching() {
             })
     });
     store.dispatch(Msg::PreviewDisableBareMode { repo_id });
-    super::worktree_redirect::wait_until("bare directory confirmation", || {
-        let snapshot = store.snapshot();
+    wait_for_store(&store, &events, |snapshot| {
         if let BareModeConversionState::Failed(error) = &snapshot.repos[0].bare_mode_conversion {
             panic!("bare preview failed: {error:?}");
         }
@@ -1337,8 +1335,7 @@ fn bare_directory_conversion_rekeys_preferences_and_rebuilds_watching() {
         unreachable!();
     };
     store.dispatch(Msg::DisableBareMode { repo_id, preview });
-    super::worktree_redirect::wait_until("bare directory reopened", || {
-        let snapshot = store.snapshot();
+    wait_for_store(&store, &events, |snapshot| {
         let repo = &snapshot.repos[0];
         if let BareModeConversionState::Failed(error) = &repo.bare_mode_conversion {
             panic!("bare conversion failed: {error:?}");
