@@ -29,6 +29,7 @@ type Found = Vec<(gix::dir::Entry, Option<entry::Status>)>;
 #[derive(Clone)]
 struct WorktreeEq<'a, Find> {
     index: &'a gix::index::State,
+    converts_resized: bool,
     annex: bool,
     drivers: &'a [BString],
     lookup: Option<(gix::worktree::Stack, gix::attrs::search::Outcome, Find)>,
@@ -52,6 +53,11 @@ fn clean_driver_names(pipeline: &mut gix::filter::plumbing::Pipeline) -> Vec<BSt
 
 impl<Find: gix::objs::Find + gix::objs::FindHeader> WorktreeEq<'_, Find> {
     fn comparison(&mut self, entry: &gix::index::Entry, size: u64) -> Comparison {
+        // Git before 2.98 trusts a nonzero cached size. A zero size can be
+        // a racy marker or an empty file that a clean filter also produces.
+        if !self.converts_resized && entry.stat.size != 0 {
+            return Comparison::Fast;
+        }
         let check_empty_key = self.annex && size == 0 && !entry.id.is_empty_blob();
         let size_shortcut = size != u64::from(entry.stat.size)
             && (entry.stat.size != 0 || entry.id.is_empty_blob());
@@ -167,7 +173,7 @@ impl<Find: gix::objs::Find + gix::objs::FindHeader> CompareBlobs for WorktreeEq<
 /// tracking or sorting, in no particular order.
 pub(super) fn index_as_worktree_with_untracked<'index, U>(
     repo: &gix::Repository,
-    index: &'index gix::index::State,
+    worktree_index: super::WorktreeIndex<'index>,
     worktree: &Path,
     collector: &mut impl combined::VisitEntry<'index, ContentChange = (), SubmoduleStatus = U>,
     submodule: impl index_as_worktree::traits::SubmoduleStatus<Output = U> + Send + Clone,
@@ -179,6 +185,7 @@ pub(super) fn index_as_worktree_with_untracked<'index, U>(
 where
     U: Send + Clone,
 {
+    let index = worktree_index.file;
     let objects = repo
         .objects
         .clone()
@@ -206,6 +213,7 @@ where
     let drivers = clean_driver_names(&mut ctx.resource_cache.filter.worktree_filter);
     let compare = WorktreeEq {
         index,
+        converts_resized: worktree_index.converts_resized,
         annex,
         drivers: &drivers,
         lookup: (annex || !drivers.is_empty()).then(|| {

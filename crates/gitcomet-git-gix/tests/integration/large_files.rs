@@ -2,7 +2,9 @@
 //! use the real `git-lfs` filter (installed on every CI lane); annex fixtures
 //! are built by hand so they need no git-annex binary.
 
-use crate::git_cli::{git_cmd, git_command, git_stdout, git_stdout_raw, run_git};
+use crate::git_cli::{
+    git_cmd, git_command, git_stdout, git_stdout_raw, installed_git_version, run_git,
+};
 #[cfg(unix)]
 use crate::test_git_env;
 
@@ -11,6 +13,7 @@ use gitcomet_core::large_files::{
     LargeFileContent, LargeFilePointer, LargeFileSide, LargeFileWorktree,
 };
 use gitcomet_core::path_utils::canonicalize_or_original;
+use gitcomet_core::process::GitVersion;
 use gitcomet_core::services::{CancellationToken, ComparisonOptions, GitBackend};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
@@ -360,6 +363,7 @@ fn lfs_status_follows_pointer_and_content_swaps_without_an_index_refresh() {
     if !git_lfs_available() {
         return;
     }
+    let version = installed_git_version().expect("probe Git before the first status scan");
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     init_repo(repo);
@@ -377,12 +381,26 @@ fn lfs_status_follows_pointer_and_content_swaps_without_an_index_refresh() {
 
     // Both representations clean to the indexed pointer. Leave the old
     // size in the index, as an external tool replacing just the file does.
+    // Before 2.98 Git reports these swaps as modified based on size alone.
+    let (porcelain, expected) = if version >= GitVersion::STATUS_CONVERTS_RESIZED {
+        ("", vec![])
+    } else {
+        (" M a.bin\0", vec![row("a.bin", FileStatusKind::Modified)])
+    };
     for bytes in [pointer.as_bytes(), &content] {
         let index = fs::read(repo.join(".git/index")).unwrap();
         fs::write(&path, bytes).unwrap();
-        assert!(git_stdout_raw(repo, &["--no-optional-locks", "status", "--porcelain"]).is_empty());
-        assert_eq!(opened.status(&token).unwrap(), RepoStatus::default());
-        assert!(opened.worktree_status(&token).unwrap().is_empty());
+        assert_eq!(
+            git_stdout_raw(
+                repo,
+                &["--no-optional-locks", "status", "--porcelain", "-z"]
+            ),
+            porcelain
+        );
+        let status = opened.status(&token).unwrap();
+        assert!(status.staged.is_empty());
+        assert_eq!(*status.unstaged, expected);
+        assert_eq!(opened.worktree_status(&token).unwrap(), expected);
         assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index);
         run_git(repo, &["add", "a.bin"]);
     }

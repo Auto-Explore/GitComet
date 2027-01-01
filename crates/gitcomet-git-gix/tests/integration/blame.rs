@@ -738,14 +738,11 @@ fn blame_has_every_line_where_a_list_of_revisions_is_missing() {
 }
 
 /// Whether Git can be given the lists of revisions in place of those it finds,
-/// which is so from 2.98. Probed once, as a probe that races another gets the
-/// runtime without its version.
+/// which is so from 2.98.
 fn git_names_lists() -> bool {
-    use gitcomet_core::process::{GitVersion, current_git_runtime, refresh_git_runtime};
-    static PROBED: std::sync::Once = std::sync::Once::new();
-    PROBED.call_once(|| drop(refresh_git_runtime()));
-    let version = current_git_runtime().version();
-    version.is_some_and(|version| version >= GitVersion::BLAME_DEFAULT_IGNORE_REVS)
+    use gitcomet_core::process::GitVersion;
+    crate::git_cli::installed_git_version()
+        .is_some_and(|version| version >= GitVersion::BLAME_DEFAULT_IGNORE_REVS)
 }
 
 /// The lists that exist still count beside one that is missing, from Git 2.98.

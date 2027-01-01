@@ -1,23 +1,16 @@
-use crate::git_cli::{git_cmd, run_git};
+use crate::git_cli::{git_cmd, installed_git_version, run_git};
 use gitcomet_core::path_utils::canonicalize_or_original;
-use gitcomet_core::process::{GitVersion, refresh_git_runtime};
+use gitcomet_core::process::GitVersion;
 use gitcomet_core::services::{GitBackend, MAINTENANCE_CHECK_COMMAND};
 use gitcomet_core::test_support::git_fixture::{LinearCommit, import_linear_history};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 /// `git maintenance is-needed` arrived in 2.53; older git skips these tests.
-/// Probed once: a refresh racing another test's probe returns the unprobed
-/// runtime, which would skip the test.
 fn supports_is_needed() -> bool {
-    static SUPPORTED: OnceLock<bool> = OnceLock::new();
-    let supported = *SUPPORTED.get_or_init(|| {
-        refresh_git_runtime()
-            .version()
-            .is_some_and(|version| version >= GitVersion::MAINTENANCE_IS_NEEDED)
-    });
+    let supported =
+        installed_git_version().is_some_and(|version| version >= GitVersion::MAINTENANCE_IS_NEEDED);
     if !supported {
         eprintln!(
             "skipping: git older than {}",

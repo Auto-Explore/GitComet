@@ -377,6 +377,9 @@ fn shell_path(path: &Path) -> String {
 
 #[test]
 fn size_changes_respect_the_effective_clean_filter_and_nested_overrides() {
+    use crate::test_support::git_stdout;
+    use gitcomet_core::process::GitVersion;
+
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     init_test_repo(root);
@@ -391,23 +394,59 @@ fn size_changes_respect_the_effective_clean_filter_and_nested_overrides() {
     for path in paths {
         write_file(root, path, "ab\n");
     }
+    // Neither version trusts a cached size of zero, even for an empty blob.
+    write_file(root, "empty.txt", "");
     git_success(root, &["add", "."]);
     git_success(root, &["commit", "-qm", "seed"]);
     let repo = open_repo(root);
+    write_file(root, "empty.txt", " ");
     for path in paths {
         write_file(root, path, "a b\n");
+        // Make the new size eligible for the in-memory stat refresh.
+        crate::test_support::set_file_mtime(
+            root.join(path),
+            filetime::FileTime::from_unix_time(1_700_000_000, 0),
+        )
+        .unwrap();
     }
-    assert_eq!(
-        crate::test_support::git_stdout(root, &["--no-optional-locks", "status", "--porcelain"]),
-        "M sub/plain.txt"
-    );
-    let status = repo.status_impl().unwrap();
-    assert_eq!(status.unstaged.len(), 1, "{status:?}");
-    assert_eq!(status.unstaged[0].path, Path::new("sub/plain.txt"));
+
+    // Exercise both rules on one handle, including switching back to Git
+    // 2.56 after 2.98 has cached the new sizes of the two clean files.
+    let git = repo.status_repo();
+    let snapshot = super::StatusIndex::read(&git).unwrap();
+    let modified = |version| {
+        let mut rows = Vec::new();
+        super::collect_index_worktree_status_direct(
+            &git,
+            &snapshot,
+            version,
+            &repo.stat_refreshed_index,
+            &mut rows,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+        super::sort_and_dedup_status_entries(&mut rows);
+        assert!(rows.iter().all(|row| row.kind == FileStatusKind::Modified));
+        rows.into_iter().map(|row| row.path).collect::<Vec<_>>()
+    };
+    let old = GitVersion::parse("2.56.1");
+    let new = GitVersion::parse("2.98.0");
+    let paths = paths.map(Path::new);
+    assert_eq!(modified(None), paths);
+    assert_eq!(modified(new), [Path::new("sub/plain.txt")]);
+    assert_eq!(modified(old), paths);
+
+    let installed = GitVersion::parse(&git_stdout(root, &["--version"]));
+    let porcelain = git_stdout(root, &["--no-optional-locks", "status", "--porcelain"]);
+    let expected = porcelain
+        .lines()
+        .map(|line| Path::new(line.trim_start().strip_prefix("M ").unwrap()))
+        .collect::<Vec<_>>();
+    assert_eq!(modified(installed), expected);
+
     write_file(root, "sub/filtered.txt", "a bc\n");
-    let status = repo.status_impl().unwrap();
-    assert_eq!(status.unstaged.len(), 2, "{status:?}");
-    assert_eq!(status.unstaged[0].path, Path::new("sub/filtered.txt"));
+    assert_eq!(modified(new), paths[..2]);
+    assert_eq!(modified(old), paths);
 }
 
 #[test]

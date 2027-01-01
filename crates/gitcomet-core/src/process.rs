@@ -85,6 +85,13 @@ impl GitVersion {
         minor: 98,
     };
 
+    /// First Git that checks conversions before declaring a regular file
+    /// modified solely because its nonzero indexed size changed.
+    pub const STATUS_CONVERTS_RESIZED: Self = Self {
+        major: 2,
+        minor: 98,
+    };
+
     /// The first version token of `git --version` output, e.g.
     /// `git version 2.45.1.windows.1`.
     pub fn parse(raw: &str) -> Option<Self> {
