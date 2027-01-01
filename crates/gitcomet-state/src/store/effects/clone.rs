@@ -142,6 +142,8 @@ fn clone_option_arguments(options: &CloneOptions) -> Vec<String> {
     }
     if let Some(depth) = options.depth {
         arguments.push(format!("--depth={depth}"));
+        // Git copies a repository on this machine whole, whatever the depth.
+        arguments.push("--no-local".to_owned());
         // A depth alone makes Git fetch one branch, which was not asked for.
         if !options.single_branch {
             arguments.push("--no-single-branch".to_owned());
@@ -694,6 +696,7 @@ mod tests {
                 std::ffi::OsStr::new("--branch=release"),
                 std::ffi::OsStr::new("--single-branch"),
                 std::ffi::OsStr::new("--depth=5"),
+                std::ffi::OsStr::new("--no-local"),
                 std::ffi::OsStr::new("--no-tags"),
                 std::ffi::OsStr::new("--origin=upstream"),
                 std::ffi::OsStr::new("--"),
@@ -703,7 +706,7 @@ mod tests {
         );
         assert_eq!(
             clone_command_label("https://example.com/org/repo.git", dest, &options),
-            "git clone --progress --branch=release --single-branch --depth=5 --no-tags --origin=upstream https://example.com/org/repo.git /tmp/gitcomet-clone-dest"
+            "git clone --progress --branch=release --single-branch --depth=5 --no-local --no-tags --origin=upstream https://example.com/org/repo.git /tmp/gitcomet-clone-dest"
         );
     }
 
@@ -716,8 +719,14 @@ mod tests {
                 ..CloneOptions::default()
             })
         };
-        assert_eq!(arguments(false), ["--depth=2", "--no-single-branch"]);
-        assert_eq!(arguments(true), ["--single-branch", "--depth=2"]);
+        assert_eq!(
+            arguments(false),
+            ["--depth=2", "--no-local", "--no-single-branch"]
+        );
+        assert_eq!(
+            arguments(true),
+            ["--single-branch", "--depth=2", "--no-local"]
+        );
         assert_eq!(
             clone_option_arguments(&CloneOptions::default()),
             [] as [String; 0],
@@ -973,10 +982,74 @@ mod tests {
         assert!(!dest.exists(), "partial file should be removed");
     }
 
+    fn run_clone(
+        url: &str,
+        dest: &Path,
+        options: CloneOptions,
+        remote_url_policy: RemoteUrlPolicy,
+    ) -> Result<CommandOutput, Error> {
+        let executor = TaskExecutor::new(1);
+        let (sender, messages) = std::sync::mpsc::channel();
+        schedule_clone_repo(
+            &executor,
+            StoreWorkerSender::for_test_msg_sender(sender),
+            CloneRequest {
+                url: url.to_owned(),
+                dest: dest.to_path_buf(),
+                options,
+            },
+            remote_url_policy,
+            None,
+        );
+        messages
+            .into_iter()
+            .find_map(|message| match message {
+                Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished { result, .. }) => {
+                    Some(result)
+                }
+                _ => None,
+            })
+            .expect("the clone reports how it finished")
+    }
+
+    #[test]
+    fn a_depth_limits_the_history_of_a_clone_made_from_a_path_on_this_machine() {
+        use gitcomet_core::test_support::git_tool::{
+            commit_all, init_repo, output_text, run_git_capture, write_file,
+        };
+        let root = tempfile::tempdir().expect("fixture directory");
+        let source = root.path().join("source");
+        fs::create_dir(&source).expect("create the source repository");
+        init_repo(&source);
+        for revision in ["first", "second", "third", "fourth"] {
+            write_file(&source, "file.txt", revision);
+            commit_all(&source, revision);
+        }
+        let dest = root.path().join("clone");
+
+        run_clone(
+            source.to_str().expect("a UTF-8 fixture path"),
+            &dest,
+            CloneOptions {
+                depth: std::num::NonZeroU32::new(1),
+                ..CloneOptions::default()
+            },
+            RemoteUrlPolicy::default(),
+        )
+        .expect("the clone succeeds");
+
+        let answer = |arguments: &[&str]| {
+            output_text(&run_git_capture(&dest, arguments))
+                .trim()
+                .to_owned()
+        };
+        assert_eq!(answer(&["rev-list", "--count", "HEAD"]), "1");
+        assert_eq!(answer(&["rev-parse", "--is-shallow-repository"]), "true");
+    }
+
     #[cfg(unix)]
     mod provided_credentials {
         use super::*;
-        use crate::msg::InternalMsg;
         use gitcomet_core::auth::provided::{GitCredentialAnswer, ProvidedGitCredential};
         use gitcomet_core::auth::{AuthChallenge, GitAuthKind};
         use gitcomet_core::remote_url::RemoteProtocol;
@@ -1024,26 +1097,12 @@ mod tests {
         }
 
         fn clone(url: &str, dest: &Path) -> Result<CommandOutput, Error> {
-            let executor = TaskExecutor::new(1);
-            let (sender, messages) = std::sync::mpsc::channel();
-            schedule_clone_repo(
-                &executor,
-                StoreWorkerSender::for_test_msg_sender(sender),
-                CloneRequest {
-                    url: url.to_owned(),
-                    dest: dest.to_path_buf(),
-                    options: CloneOptions::default(),
-                },
+            run_clone(
+                url,
+                dest,
+                CloneOptions::default(),
                 RemoteUrlPolicy::default().with_allowed(RemoteProtocol::Http, true),
-                None,
-            );
-            messages
-                .into_iter()
-                .find_map(|message| match message {
-                    Msg::Internal(InternalMsg::CloneRepoFinished { result, .. }) => Some(result),
-                    _ => None,
-                })
-                .expect("the clone reports how it finished")
+            )
         }
 
         #[test]
