@@ -1104,7 +1104,7 @@ where
     drop(timing);
     #[cfg(feature = "benchmarks")]
     let timing = crate::status_trace::StageTimer::new("resource-cache");
-    let resource_cache = gix::diff::resource_cache(
+    let mut resource_cache = gix::diff::resource_cache(
         repo,
         gix::diff::blob::pipeline::Mode::ToGit,
         attrs_and_excludes.detach(),
@@ -1118,6 +1118,7 @@ where
             "gix status resource cache: {e}"
         )))
     })?;
+    super::read_filters::guard(&mut resource_cache.filter.worktree_filter);
     #[cfg(feature = "benchmarks")]
     drop(timing);
     #[cfg(feature = "benchmarks")]

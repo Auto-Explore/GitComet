@@ -89,6 +89,7 @@ mod patch;
 mod patch_action;
 mod porcelain;
 mod pull;
+mod read_filters;
 mod remotes;
 mod remotes_push;
 mod shared;

@@ -745,11 +745,12 @@ impl GixRepo {
         })?;
         let mut stack = self.attribute_index.stack(repo, &index)?;
         let attributes = super::text_attributes::resolve_text_attributes_on(repo, &mut stack, path);
-        let mut pipeline = gix::filter::Pipeline::new(repo, stack.detach()).map_err(|e| {
+        let pipeline = gix::filter::Pipeline::new(repo, stack.detach()).map_err(|e| {
             Error::new(ErrorKind::Backend(format!(
                 "gix worktree filter pipeline: {e}"
             )))
         })?;
+        let mut pipeline = super::read_filters::ReadFilters::new(pipeline);
         let converted;
         let normalized = if super::text_attributes::decodes_working_tree_encoding(&attributes) {
             converted = worktree_encoding_to_git(repo, &index, path, &full, &attributes)?;

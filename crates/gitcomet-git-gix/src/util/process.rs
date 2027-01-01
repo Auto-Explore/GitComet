@@ -95,6 +95,29 @@ pub(crate) fn push_display_diff_flags(cmd: &mut Command) {
     cmd.args(["-c", "diff.autoRefreshIndex=false"]);
 }
 
+const DISABLE_FSMONITOR: &str = "core.fsmonitor=false";
+
+/// gix starts clean and process filters itself, outside our Git command.
+/// A filter such as Git LFS may read the index through Git. Append the
+/// equivalent of `git -c` to inherited settings for the whole filter script.
+pub(crate) fn guard_read_filter(command: &[u8]) -> Vec<u8> {
+    // Let gix launch simple commands like `git-lfs filter-process` directly
+    // on Windows. Compound scripts need the export for every command.
+    let simple = command
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || b" -_./".contains(b));
+    let prefix = if simple && std::env::var_os("GIT_CONFIG_PARAMETERS").is_none() {
+        format!(r#"GIT_CONFIG_PARAMETERS="'{DISABLE_FSMONITOR}'" GIT_OPTIONAL_LOCKS=0 "#)
+    } else {
+        format!(
+            r#"export GIT_CONFIG_PARAMETERS="${{GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }}'{DISABLE_FSMONITOR}'" GIT_OPTIONAL_LOCKS=0; "#
+        )
+    };
+    let mut guarded = prefix.into_bytes();
+    guarded.extend_from_slice(command);
+    guarded
+}
+
 /// `git -C <workdir>` for a command that leaves the checkout's index alone.
 ///
 /// `core.fsmonitor` can name a program, and a repository's own config can set
@@ -104,7 +127,7 @@ pub(crate) fn push_display_diff_flags(cmd: &mut Command) {
 /// command answers.
 pub(crate) fn git_workdir_cmd_for(workdir: &Path) -> Command {
     let mut cmd = git_index_write_cmd_for(workdir);
-    cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false"]);
+    cmd.args(["--no-optional-locks", "-c", DISABLE_FSMONITOR]);
     cmd
 }
 
@@ -1267,9 +1290,9 @@ pub(super) fn command_path_budget_len(path: &Path) -> usize {
     }
 }
 
-/// Runs an index-writing command over `paths`, in batches that fit a command line.
-pub(crate) fn run_git_index_write_with_paths(
-    workdir: &Path,
+/// Run a Git command over literal paths in batches that fit a command line.
+pub(crate) fn run_git_with_paths(
+    make_command: impl Fn() -> Command,
     label: &str,
     args: &[&str],
     paths: &[&Path],
@@ -1278,7 +1301,7 @@ pub(crate) fn run_git_index_write_with_paths(
     const MAX_PATHS_PER_CMD: usize = 1024;
 
     let run_batch = |batch: &[&Path]| -> Result<()> {
-        let mut cmd = git_index_write_cmd_for(workdir);
+        let mut cmd = make_command();
         cmd.args(args);
         if !batch.is_empty() {
             push_literal_paths(&mut cmd, batch);

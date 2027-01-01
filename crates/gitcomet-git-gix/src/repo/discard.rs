@@ -1,5 +1,5 @@
 use super::GixRepo;
-use crate::util::run_git_index_write_with_paths;
+use crate::util::run_git_with_paths;
 use gitcomet_core::domain::FileStatusKind;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{ConflictSide, Result};
@@ -76,24 +76,24 @@ impl GixRepo {
 
         // Keep behavior deterministic for mixed selections.
         if !remove_paths.is_empty() {
-            run_git_index_write_with_paths(
-                &self.spec.workdir,
+            run_git_with_paths(
+                || self.git_index_write_cmd(),
                 "git rm -f",
                 &["rm", "-f"],
                 &remove_paths,
             )?;
         }
         if !clean_paths.is_empty() {
-            run_git_index_write_with_paths(
-                &self.spec.workdir,
+            run_git_with_paths(
+                || self.git_workdir_cmd(),
                 "git clean -fd",
                 &["clean", "-fd"],
                 &clean_paths,
             )?;
         }
         if !checkout_paths.is_empty() {
-            run_git_index_write_with_paths(
-                &self.spec.workdir,
+            run_git_with_paths(
+                || self.git_index_write_cmd(),
                 "git checkout --",
                 &["checkout"],
                 &checkout_paths,

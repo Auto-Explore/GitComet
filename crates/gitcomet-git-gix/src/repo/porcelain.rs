@@ -2,8 +2,8 @@ use super::GixRepo;
 use super::remotes::tracking_refs_for_remote_branch;
 use crate::util::{
     bytes_to_text_preserving_utf8, git_command_failed_error, git_command_failed_error_with_id,
-    git_index_write_cmd_for, path_buf_from_git_bytes, run_git_index_write_with_paths,
-    run_git_raw_output, run_git_simple, validate_hex_commit_id, validate_ref_like_arg,
+    git_index_write_cmd_for, path_buf_from_git_bytes, run_git_raw_output, run_git_simple,
+    run_git_with_paths, validate_hex_commit_id, validate_ref_like_arg,
 };
 use gitcomet_core::domain::{CommitId, FileStatusKind, StashEntry, Upstream};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
@@ -977,8 +977,8 @@ impl GixRepo {
 
     pub(super) fn stage_impl(&self, paths: &[&Path]) -> Result<()> {
         if paths.is_empty() {
-            return run_git_index_write_with_paths(
-                &self.spec.workdir,
+            return run_git_with_paths(
+                || self.git_index_write_cmd(),
                 "git add",
                 &["add", "-A"],
                 paths,
@@ -991,15 +991,20 @@ impl GixRepo {
         let (deletions, others): (Vec<&Path>, Vec<&Path>) =
             paths.iter().partition(|path| replaced.contains(*path));
         if !deletions.is_empty() {
-            run_git_index_write_with_paths(
-                &self.spec.workdir,
+            run_git_with_paths(
+                || self.git_index_write_cmd(),
                 "git rm --cached",
                 &["rm", "--cached", "--quiet"],
                 &deletions,
             )?;
         }
         if !others.is_empty() {
-            run_git_index_write_with_paths(&self.spec.workdir, "git add", &["add", "-A"], &others)?;
+            run_git_with_paths(
+                || self.git_index_write_cmd(),
+                "git add",
+                &["add", "-A"],
+                &others,
+            )?;
         }
         Ok(())
     }
@@ -1228,8 +1233,8 @@ impl GixRepo {
                     conflict.display()
                 ))));
             }
-            run_git_index_write_with_paths(
-                &self.spec.workdir,
+            run_git_with_paths(
+                || self.git_index_write_cmd(),
                 "git reset HEAD",
                 &["reset", "HEAD"],
                 paths,
@@ -1277,8 +1282,8 @@ impl GixRepo {
             requested.extend(sources.iter().map(PathBuf::as_path));
             reset_paths(&requested)
         } else {
-            run_git_index_write_with_paths(
-                &self.spec.workdir,
+            run_git_with_paths(
+                || self.git_index_write_cmd(),
                 "git rm --cached",
                 &["rm", "--cached"],
                 &requested,

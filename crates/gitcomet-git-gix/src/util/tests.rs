@@ -1397,36 +1397,29 @@ fn repo_with_file_monitor_marker() -> (tempfile::TempDir, PathBuf) {
     git_success(repo.path(), &["commit", "--quiet", "-m", "f"]);
     crate::test_support::write_file(repo.path(), "f", "one\ntwo\n");
 
-    let shell_path = |path: &Path| path.to_string_lossy().replace('\\', "/");
-    let marker = repo.path().join(".git/file-monitor-ran");
-    let program = repo.path().join(".git/file-monitor");
-    gitcomet_core::test_support::script::write_executable(
-        &program,
-        &format!("#!/bin/sh\n: > '{}'\n", shell_path(&marker)),
-    );
-    let setting = format!("'{}'", shell_path(&program));
-    git_success(repo.path(), &["config", "core.fsmonitor", &setting]);
+    let marker =
+        gitcomet_core::test_support::git_fixture::configure_file_monitor_marker(repo.path());
     (repo, marker)
 }
 
 #[test]
 fn workdir_commands_do_not_start_a_file_monitor_the_repository_configures() {
     let (repo, marker) = repo_with_file_monitor_marker();
-    for args in [
-        &["status", "--porcelain"][..],
-        &["diff", "--quiet"],
-        &["diff-tree", "-r", "HEAD"],
-        &["ls-files", "--modified"],
-        &["check-attr", "--all", "--", "f"],
-        &["blame", "--porcelain", "--", "f"],
+    for (args, expected) in [
+        (&["status", "--porcelain"][..], 0),
+        (&["diff", "--quiet"], 1),
+        (&["diff-tree", "-r", "HEAD"], 0),
+        (&["ls-files", "--modified"], 0),
+        (&["check-attr", "--all", "--", "f"], 0),
+        (&["blame", "--porcelain", "--", "f"], 0),
     ] {
         let output = git_workdir_cmd_for(repo.path())
             .args(args)
             .output()
             .expect("run git");
-        // `diff --quiet` exits 1 for the edit; anything else did not run.
-        assert!(
-            matches!(output.status.code(), Some(0 | 1)),
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
             "git {args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -1443,8 +1436,7 @@ fn workdir_commands_do_not_start_a_file_monitor_the_repository_configures() {
     assert!(marker.exists());
 }
 
-#[test]
-fn workdir_commands_answer_as_git_does_and_leave_the_index_file_alone() {
+fn repo_with_touched_file() -> tempfile::TempDir {
     let repo = tempfile::tempdir().expect("tempdir");
     crate::test_support::init_test_repo(repo.path());
     crate::test_support::write_file(repo.path(), "f", "one\n");
@@ -1457,10 +1449,17 @@ fn workdir_commands_answer_as_git_does_and_leave_the_index_file_alone() {
         filetime::FileTime::from_unix_time(1_000_000_000, 0),
     )
     .expect("set the file time");
+    repo
+}
+
+#[test]
+fn workdir_status_leaves_the_index_file_alone() {
+    let repo = repo_with_touched_file();
     let index = repo.path().join(".git/index");
     let recorded = std::fs::read(&index).expect("read the index");
 
     let status = git_workdir_cmd_for(repo.path())
+        .env("GIT_OPTIONAL_LOCKS", "1")
         .args(["status", "--porcelain"])
         .output()
         .expect("run git status");
@@ -1468,22 +1467,36 @@ fn workdir_commands_answer_as_git_does_and_leave_the_index_file_alone() {
     assert_eq!(String::from_utf8_lossy(&status.stdout), "");
     assert_eq!(std::fs::read(&index).expect("read the index"), recorded);
 
-    let diff = git_workdir_cmd_for(repo.path())
-        .args(["diff", "--name-only"])
-        .output()
-        .expect("run git diff");
-    assert!(diff.status.success());
-    assert_eq!(String::from_utf8_lossy(&diff.stdout), "");
-
-    // The index is able to change: the same status rewrites it when it is
-    // built to.
-    std::fs::write(&index, &recorded).expect("restore the index");
+    // Let Git take optional locks even if the test runner disabled them.
     let status = git_index_write_cmd_for(repo.path())
+        .env("GIT_OPTIONAL_LOCKS", "1")
         .args(["status", "--porcelain"])
         .status()
         .expect("run git status");
     assert!(status.success());
     assert_ne!(std::fs::read(&index).expect("read the index"), recorded);
+}
+
+#[test]
+fn only_display_diffs_disable_index_refresh() {
+    let repo = repo_with_touched_file();
+    let index = repo.path().join(".git/index");
+    let recorded = std::fs::read(&index).unwrap();
+    let mut display = git_workdir_cmd_for(repo.path());
+    push_display_diff_flags(&mut display);
+    let patch = display.arg("diff").output().unwrap();
+    assert!(patch.status.success());
+    assert!(patch.stdout.is_empty());
+    assert_eq!(std::fs::read(&index).unwrap(), recorded);
+
+    // This checks the default answer only. A plain diff may refresh the
+    // index despite --no-optional-locks, so decision diffs use the writer.
+    let names = git_workdir_cmd_for(repo.path())
+        .args(["diff", "--name-only"])
+        .output()
+        .unwrap();
+    assert!(names.status.success());
+    assert!(names.stdout.is_empty());
 }
 
 #[test]
