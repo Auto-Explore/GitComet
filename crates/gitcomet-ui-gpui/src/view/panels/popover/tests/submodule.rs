@@ -442,15 +442,7 @@ mod a_trust_prompt_for_a_tab_behind {
     #[cfg(target_os = "linux")]
     #[ignore = "renders the submodule trust prompt using the native text backend and a GPU"]
     fn trust_prompt_on_tab_return_visual_capture() {
-        let mut cx = gpui::HeadlessAppContext::with_platform(
-            gpui_platform::current_platform(true).text_system(),
-            Arc::new(crate::assets::GitCometAssets::default()),
-            || {
-                Some(Box::new(
-                    gpui_wgpu::WgpuHeadlessRenderer::new().expect("headless GPU renderer"),
-                ))
-            },
-        );
+        let mut cx = crate::view::test_support::capture_context();
         let directory = std::env::var_os("GITCOMET_TRUST_PROMPT_PREVIEWS").map_or_else(
             || {
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

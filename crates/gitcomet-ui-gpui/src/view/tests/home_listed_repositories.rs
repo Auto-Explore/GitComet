@@ -1267,17 +1267,6 @@ fn home_listed_repositories_visual_capture() {
             named_saved_workspace("Release work", "/home/someone/src/gitcomet"),
         ]
     };
-    let context = || {
-        gpui::HeadlessAppContext::with_platform(
-            gpui_platform::current_platform(true).text_system(),
-            Arc::new(crate::assets::GitCometAssets::default()),
-            || {
-                Some(Box::new(
-                    gpui_wgpu::WgpuHeadlessRenderer::new().expect("headless GPU renderer"),
-                ))
-            },
-        )
-    };
     let sizes = |percent: u32| {
         [
             ("roomy", gpui::size(px(1700.0), px(1100.0))),
@@ -1289,7 +1278,7 @@ fn home_listed_repositories_visual_capture() {
         ]
     };
 
-    let mut plain = context();
+    let mut plain = test_support::capture_context();
     plain.update(|app| crate::workspaces::initialize_for_test(app, workspaces()));
     for percent in [100, 200] {
         for (name, size) in sizes(percent) {
@@ -1301,7 +1290,7 @@ fn home_listed_repositories_visual_capture() {
     }
     drop(plain);
 
-    let mut cx = context();
+    let mut cx = test_support::capture_context();
     let forge = Forge::new();
     cx.update(|app| {
         crate::workspaces::initialize_for_test(app, workspaces());

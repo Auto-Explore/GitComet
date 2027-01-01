@@ -1081,16 +1081,7 @@ fn capture_clone_dialog(
 #[cfg(target_os = "linux")]
 #[ignore = "renders Clone dialog previews using the native text backend and a GPU"]
 fn clone_dialog_visual_capture() {
-    let text_system = gpui_platform::current_platform(true).text_system();
-    let mut cx = gpui::HeadlessAppContext::with_platform(
-        text_system,
-        Arc::new(crate::assets::GitCometAssets::default()),
-        || {
-            Some(Box::new(
-                gpui_wgpu::WgpuHeadlessRenderer::new().expect("headless GPU renderer"),
-            ))
-        },
-    );
+    let mut cx = crate::view::test_support::capture_context();
     let directory = std::env::var_os("GITCOMET_CLONE_DIALOG_PREVIEWS").map_or_else(
         || {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
