@@ -713,11 +713,9 @@ fn fresh_rows_cancel_the_commit_switch_timer(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn filtered_and_empty_commits_do_not_flash_progress_or_delay_errors(cx: &mut gpui::TestAppContext) {
     let (list, entity, cx) = mount_list(cx, ["old.rs".into()]);
-    let id = list_id(cx, &entity);
-    let status = selector(format!("hosted_file_list_{id}_status"));
     cx.update(|_, app| list.set_filter("missing".into(), Default::default(), app));
     switch_commit(cx, &list, "empty");
-    assert!(cx.debug_bounds(status).is_none());
+    assert_eq!(drawn_status(cx, &entity).as_deref(), Some("No changes"));
     cx.update(|_, app| {
         entity.update(app, |view, cx| {
             view.apply_files(Loadable::Ready(Arc::default()), 3, false, cx)
@@ -726,10 +724,10 @@ fn filtered_and_empty_commits_do_not_flash_progress_or_delay_errors(cx: &mut gpu
         list.set_filter("".into(), Default::default(), app);
     });
     draw(cx);
-    assert!(cx.debug_bounds(status).is_some());
+    assert_eq!(drawn_status(cx, &entity).as_deref(), Some("No changes"));
     assert!(shown(cx, &list).is_empty());
     switch_commit(cx, &list, "bad");
-    assert!(cx.debug_bounds(status).is_none());
+    assert_eq!(drawn_status(cx, &entity).as_deref(), Some("No changes"));
     cx.update(|_, app| {
         entity.update(app, |view, cx| {
             view.apply_files(Loadable::Error("unavailable".into()), 5, false, cx)
@@ -738,7 +736,68 @@ fn filtered_and_empty_commits_do_not_flash_progress_or_delay_errors(cx: &mut gpu
         assert_eq!(entity.read(app).load_error(), Some("unavailable"));
     });
     draw(cx);
-    assert!(cx.debug_bounds(status).is_some());
+    assert_eq!(drawn_status(cx, &entity).as_deref(), Some("unavailable"));
+}
+
+/// The status the list drew in place of rows, if it drew one.
+fn drawn_status(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<FileListView>,
+) -> Option<String> {
+    let id = list_id(cx, entity);
+    let status = cx.update(|_, app| entity.read(app).status_for_test());
+    assert_eq!(
+        cx.debug_bounds(selector(format!("hosted_file_list_{id}_status")))
+            .is_some(),
+        status.is_some()
+    );
+    status.map(|status| status.to_string())
+}
+
+#[gpui::test]
+fn a_commit_switch_keeps_the_progress_text_of_a_commit_still_loading(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (list, entity, cx) = mount_list(cx, ["old.rs".into()]);
+    switch_commit(cx, &list, "second");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(100));
+    draw(cx);
+    assert_eq!(drawn_status(cx, &entity).as_deref(), Some("Loading…"));
+    switch_commit(cx, &list, "third");
+    assert_eq!(drawn_status(cx, &entity).as_deref(), Some("Loading…"));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(100));
+    draw(cx);
+    assert_eq!(drawn_status(cx, &entity).as_deref(), Some("Loading…"));
+}
+
+#[gpui::test]
+fn a_switched_commits_rows_start_at_the_top(cx: &mut gpui::TestAppContext) {
+    let files = |commit: &str| {
+        (0..400)
+            .map(|ix| edited(&format!("{commit}{ix:03}.rs"), "a"))
+            .collect::<Vec<_>>()
+    };
+    let (list, entity, _shell, cx) = mount_changes(cx, files("first"), None);
+    let scroll = cx.update(|_, app| entity.read(app).test_parts().1);
+    let offset = |scroll: &gpui::UniformListScrollHandle| scroll.0.borrow().base_handle.offset().y;
+    scroll.scroll_to_item(300, gpui::ScrollStrategy::Top);
+    cx.update(|_, app| entity.update(app, |_, cx| cx.notify()));
+    draw(cx);
+    assert!(offset(&scroll) < gpui::px(-1.0));
+    switch_commit(cx, &list, "second");
+    cx.update(|_, app| {
+        entity.update(app, |view, cx| {
+            view.apply_files(Loadable::Ready(Arc::new(files("second"))), 3, false, cx)
+        })
+    });
+    draw(cx);
+    assert_eq!(
+        shown(cx, &list).first().map(String::as_str),
+        Some("second000.rs")
+    );
+    assert!(offset(&scroll) > gpui::px(-1.0));
 }
 
 #[gpui::test]

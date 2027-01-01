@@ -25,6 +25,13 @@ use crate::view::file_list_controller::*;
 
 const COMMIT_SWITCH_DELAY: Duration = Duration::from_millis(100);
 
+/// What a commit switch leaves on screen until the new commit's rows land or
+/// the delay ends: the previous rows, or the status shown in their place.
+struct HeldRows {
+    status: Option<SharedString>,
+    _clear: gpui::Task<()>,
+}
+
 pub(crate) struct FileListView {
     host: WindowHost,
     store: std::sync::Weak<AppStore>,
@@ -42,7 +49,7 @@ pub(crate) struct FileListView {
     /// line-stats revision: the counts arrive after the files.
     list_rev: Option<(u64, Option<u64>)>,
     loading: bool,
-    previous_rows: Option<gpui::Task<()>>,
+    previous_rows: Option<HeldRows>,
     source_generation: u64,
     error: Option<SharedString>,
     on_select: FileSelected,
@@ -270,7 +277,12 @@ impl FileListView {
         self.error = None;
         match files {
             Loadable::Ready(files) => {
-                self.previous_rows = None;
+                // Another commit's rows replace the held ones with no empty
+                // frame between to bring the list back to its top.
+                if self.previous_rows.take().is_some() {
+                    self.scroll
+                        .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+                }
                 self.controller.borrow_mut().set_files(files, rev);
             }
             Loadable::Error(error) => {
@@ -292,24 +304,30 @@ impl FileListView {
 
     pub(crate) fn set_source(&mut self, source: ChangeSource, cx: &mut gpui::Context<Self>) {
         let switch = matches!((&self.source, &source), (ChangeSource::Commit(a), ChangeSource::Commit(b)) if a != b);
+        if !switch {
+            self.clear_rows();
+        } else if self.previous_rows.is_none() {
+            // Read before this switch replaces the loading state and error.
+            let status = self.status(self.controller.borrow_mut().row_count());
+            let delay = cx.background_executor().timer(COMMIT_SWITCH_DELAY);
+            let clear = cx.spawn(async move |this, cx| {
+                delay.await;
+                let _ = this.update(cx, |list, cx| {
+                    list.clear_rows();
+                    cx.notify();
+                });
+            });
+            self.previous_rows = Some(HeldRows {
+                status,
+                _clear: clear,
+            });
+        }
         self.source_generation = self.source_generation.wrapping_add(1);
         self.source = source.clone();
         self.loading = true;
         self.error = None;
         self.base = None;
         self.controller.borrow_mut().selected = None;
-        if !switch {
-            self.clear_rows();
-        } else if self.previous_rows.is_none() {
-            let delay = cx.background_executor().timer(COMMIT_SWITCH_DELAY);
-            self.previous_rows = Some(cx.spawn(async move |this, cx| {
-                delay.await;
-                let _ = this.update(cx, |list, cx| {
-                    list.clear_rows();
-                    cx.notify();
-                });
-            }));
-        }
         if let Some(store) = self.store.upgrade() {
             store.dispatch(Msg::DiffSession(DiffSessionMsg::OpenChanges {
                 repo_id: self.repository.repo_id(),
@@ -369,6 +387,33 @@ impl FileListView {
     #[cfg(test)]
     pub(crate) fn load_error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn status_for_test(&self) -> Option<SharedString> {
+        self.shown_status(self.controller.borrow_mut().row_count())
+    }
+
+    /// What the list says in place of rows: its load error, or that it is
+    /// loading or has no changes.
+    fn status(&self, rows: usize) -> Option<SharedString> {
+        self.error.clone().or_else(|| {
+            (rows == 0).then(|| {
+                if self.loading {
+                    "Loading…".into()
+                } else {
+                    "No changes".into()
+                }
+            })
+        })
+    }
+
+    /// The status on screen: the one a commit switch holds, while it does.
+    fn shown_status(&self, rows: usize) -> Option<SharedString> {
+        match &self.previous_rows {
+            Some(held) => held.status.clone(),
+            None => self.status(rows),
+        }
     }
 
     /// A click steps to the next layout, as in every changed-file list.
@@ -954,26 +999,15 @@ impl Render for FileListView {
                     )
                     .child(self.controls(list_id, cx)),
             )
-            .when_some(
-                self.error.clone().or_else(|| {
-                    (rows == 0 && self.previous_rows.is_none()).then(|| {
-                        if self.loading {
-                            "Loading…".into()
-                        } else {
-                            "No changes".into()
-                        }
-                    })
-                }),
-                |list, status| {
-                    list.child(
-                        div()
-                            .debug_selector(move || format!("hosted_file_list_{list_id}_status"))
-                            .p_2()
-                            .text_color(theme.colors.foreground.secondary)
-                            .child(status),
-                    )
-                },
-            )
+            .when_some(self.shown_status(rows), |list, status| {
+                list.child(
+                    div()
+                        .debug_selector(move || format!("hosted_file_list_{list_id}_status"))
+                        .p_2()
+                        .text_color(theme.colors.foreground.secondary)
+                        .child(status),
+                )
+            })
             .child(
                 div()
                     .id(("hosted_file_list_body", self.source_generation))
