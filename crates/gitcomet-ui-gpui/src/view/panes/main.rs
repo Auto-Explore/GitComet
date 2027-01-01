@@ -499,13 +499,8 @@ impl MainPaneView {
         // Resolve and show the commit immediately; the history walk below only
         // has to find its row. Without this the details pane would sit on the
         // working tree — or flip in and out of it — for the whole walk.
-        self.store.dispatch(Msg::RevealCommit {
-            repo_id,
-            reference: commit_id.clone(),
-        });
-        self.history_view.update(cx, |view, cx| match tag {
-            Some(name) => view.request_reveal_tag(repo_id, commit_id, name, cx),
-            None => view.request_reveal_commit(repo_id, commit_id, fallback_scope, cx),
+        self.history_view.update(cx, |view, cx| {
+            view.reveal_referenced_commit(repo_id, commit_id, fallback_scope, tag, cx);
         });
         cx.notify();
     }

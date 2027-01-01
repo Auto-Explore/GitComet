@@ -1290,8 +1290,13 @@ fn reduce_inner(
         Msg::BrowseRepositoryAtCommit { repo_id, commit_id } => {
             effects::browse_repository_at_commit(state, repo_id, commit_id)
         }
-        Msg::RevealCommit { repo_id, reference } => {
-            effects::reveal_commit(state, repo_id, reference)
+        Msg::RevealCommit {
+            repo_id,
+            reference,
+            request,
+        } => effects::reveal_commit(state, repo_id, reference, request),
+        Msg::CommitOutsideLog { repo_id, commit_id } => {
+            effects::commit_outside_log(inputs, state, repo_id, commit_id)
         }
         Msg::FinishCommitReveal { repo_id } => effects::finish_commit_reveal(state, repo_id),
         Msg::ResolveCommitLookup {
