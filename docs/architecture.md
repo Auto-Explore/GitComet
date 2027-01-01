@@ -113,7 +113,8 @@ The confirmation stays open with its button busy while the host waits for those 
 An extension that holds credentials for a Git host registers `Registrar::git_credential_provider(local, provider)`. At most one extension may. The host asks it before Git runs, on the thread that runs Git, so a command signs in on its first attempt. [Provided credentials](../crates/gitcomet-core/src/auth/provided.rs)
 
 - **When it is asked:** before `clone`, `fetch`, `pull`, `push`, `ls-remote`, `submodule`, `lfs` and `annex`, background fetch included.
-- **With the Git LFS filter:** also before a command that writes the working tree, such as `checkout`, `merge` or `stash pop`, which can download objects. This covers a fresh clone's first checkout. The filter counts where it has a `process` command, or a `smudge` command and no `process` key. An empty `process` turns it off. It may be configured for the repository, the user or the whole machine, as Git for Windows does.
+- **With the Git LFS filter:** also before a command that writes the working tree, such as `checkout`, `merge` or `stash pop`, which can download objects. A fresh clone's first checkout counts.
+- **What counts as the filter:** a `process` command, or a `smudge` command with no `process` key. An empty `process` turns it off. The repository, the user or the whole machine may configure it, as Git for Windows does.
 - **Otherwise:** no local command asks, including `worktree list` and the `reset` that unstages a file.
 - **What it is told:** the repository's working directory, or the address a clone is about to read, and whether the operation was cancelled.
 - **Cancelled:** Git does not start for an operation cancelled by the time the provider answers.
@@ -140,7 +141,8 @@ An extension that knows of repositories elsewhere, such as an account's on a Git
 - **Activate:** Enter or a click opens a row that has a path, and opens the Clone dialog with the row's address for one that has none. A row built with `ListedRepository::with_activation(action)` runs that action instead and shows its label in place of "Open" or "Clone", for an extension that has something to do before the clone or the opening. A setup step runs its action.
 - **Menu:** a row's menu opens on right click, from the row's button and with Shift+F10. An entry that clones from another address calls `WindowHost::open_clone_dialog(address)`.
 - **Update:** the host asks `listing` while it draws, and again only after the source's `SlotSignal` has moved. After the list changes, bump the signal and invalidate `Slot::Home` in each window.
-- **Reading:** `listing` must not start work. The host calls `RepositorySource::on_shown` when Home's lists come into view and when their window becomes active again, once that update has ended. Lists behind a document, a window gate or the screen shown while Git is looked for or missing are not in view. Start reading there.
+- **Reading:** `listing` must not start work. Start reading in `RepositorySource::on_shown`. The host calls it, once the current update has ended, when Home's lists come into view and when their window becomes active again.
+- **Not in view:** lists behind a document, a window gate or the screen shown while Git is looked for or missing. The host does not call `on_shown` for them.
 
 Only a main window has a Clone dialog, so `open_clone_dialog` answers `HostError::Unsupported` in a Settings, focused diff or merge tool window. Open it in the main window instead, as [Reaching a main window from Settings](#reaching-a-main-window-from-settings) says. Nothing opens while the main window lets no repository in, as behind a window gate or without Git.
 

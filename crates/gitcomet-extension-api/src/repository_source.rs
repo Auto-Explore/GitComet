@@ -10,7 +10,7 @@ pub type RepositoryMenu = Rc<dyn Fn(&App) -> Vec<HostedMenuItem>>;
 pub type AskRepositoryListing = Rc<dyn Fn(&WindowHost, &App) -> RepositoryListing>;
 
 /// Told that a window's list has come into view, or that its window has
-/// become active again, which is where reading starts.
+/// become active again with the list in view, which is where reading starts.
 pub type RepositoryListingShown = Rc<dyn Fn(&WindowHost, &mut App)>;
 
 /// A repository the user can clone, or open where it is already cloned.
@@ -181,8 +181,9 @@ impl RepositoryListing {
 /// The host asks `listing` while it draws, and again only after `signal` has
 /// moved: bump `signal` and invalidate [`crate::Slot::Home`] when the list
 /// changes. `listing` must not start work. The host calls `shown` when the
-/// list comes into view and each time its window becomes active again, which
-/// is where reading starts.
+/// list comes into view, and when its window becomes active again with the
+/// list in view, which is where reading starts. A list behind a document, a
+/// window gate or the screen shown without Git is not in view.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct RepositorySource {
