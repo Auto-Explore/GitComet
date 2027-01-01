@@ -23,9 +23,8 @@ use std::sync::RwLock;
 use super::super::{RepoId, executor::TaskExecutor, worker_channel::StoreWorkerSender};
 use super::repo_actions::following_submodule_pointers;
 use super::util::{
-    GitOperationTask, SKIPPING_HOOKS_CONTEXT, message_subject, missing_repo_error,
-    run_with_git_auth, send_or_log, short_commit_id, single_line_context, spawn_with_repo,
-    spawn_with_repo_or_else,
+    GitOperationTask, message_subject, missing_repo_error, run_with_git_auth, send_or_log,
+    short_commit_id, single_line_context, spawn_with_repo, spawn_with_repo_or_else,
 };
 
 const GITIGNORE_FILE_NAME: &str = gitcomet_core::gitignore::FILE_NAME;
@@ -155,7 +154,7 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
                 target.local_branch, target.remote, target.branch
             );
             if hooks.skipped() {
-                format!("{context} · {SKIPPING_HOOKS_CONTEXT}")
+                format!("{context} · skipping pre-push")
             } else {
                 context
             }

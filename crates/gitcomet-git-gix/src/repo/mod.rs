@@ -858,7 +858,7 @@ impl GitRepository for GixRepo {
         target: &DiffTarget,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::patch_action::DiffActionSnapshot> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.require_working_tree()?;
         self.diff_action_snapshot_impl(target, cancellation)
     }
@@ -872,7 +872,7 @@ impl GitRepository for GixRepo {
         new: &str,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::patch_action::PreparedDiffPatch> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.require_working_tree()?;
         let snapshot = self.diff_action_snapshot_impl(target, cancellation)?;
         gitcomet_core::patch_action::prepare(snapshot, operation, selection, old, new).map_err(
@@ -953,7 +953,7 @@ impl GitRepository for GixRepo {
         focus: &HistoryFocusSet,
         cancellation: &CancellationToken,
     ) -> Result<Arc<[Arc<str>]>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.with_store_retry(|| self.history_authors_impl(walk, focus, cancellation))
     }
     fn spec(&self) -> &RepoSpec {
@@ -998,7 +998,7 @@ impl GitRepository for GixRepo {
         cancellation: &CancellationToken,
         on_progress: &mut dyn FnMut(gitcomet_core::history_index::HistoryIndexProgress),
     ) -> Result<Option<gitcomet_core::history_index::HistoryIndexHandle>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.with_store_retry(|| {
             self.build_history_index_impl(walk, author, focus, cancellation, &mut *on_progress)
         })
@@ -1010,7 +1010,7 @@ impl GitRepository for GixRepo {
         range: std::ops::Range<usize>,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::history_index::HistoryRange> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.with_store_retry(|| self.read_history_range_impl(index, range.clone(), cancellation))
     }
 
@@ -1020,7 +1020,7 @@ impl GitRepository for GixRepo {
         range: std::ops::Range<usize>,
         cancellation: &CancellationToken,
     ) -> Result<Arc<gitcomet_core::history_index::HistoryRange>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.with_store_retry(|| self.read_shared_history_range(index, range.clone(), cancellation))
     }
 
@@ -1033,7 +1033,7 @@ impl GitRepository for GixRepo {
         cancellation: &CancellationToken,
         on_chunk: &mut dyn FnMut(gitcomet_core::services::LogChunk),
     ) -> Result<gitcomet_core::services::HistoryReadResult> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.with_store_retry(|| {
             self.read_history_impl(walk, author, focus, request, cancellation, &mut *on_chunk)
         })
@@ -1046,7 +1046,7 @@ impl GitRepository for GixRepo {
         cursor: Option<&LogCursor>,
         cancellation: &CancellationToken,
     ) -> Result<std::sync::Arc<LogPage>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::LogWalk);
         self.log_history_mode_page_cancellable_impl(mode, limit, cursor, cancellation)
     }
@@ -1060,7 +1060,7 @@ impl GitRepository for GixRepo {
         cancellation: &CancellationToken,
         on_chunk: &mut dyn FnMut(gitcomet_core::services::LogChunk),
     ) -> Result<std::sync::Arc<LogPage>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::LogWalk);
         self.log_history_mode_page_streaming_impl(
             mode,
@@ -1080,7 +1080,7 @@ impl GitRepository for GixRepo {
         cursor: Option<&LogCursor>,
         cancellation: &CancellationToken,
     ) -> Result<Arc<LogPage>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::LogWalk);
         self.log_history_mode_page_filtered_cancellable_impl(
             mode,
@@ -1097,7 +1097,7 @@ impl GitRepository for GixRepo {
         cursor: Option<&LogCursor>,
         cancellation: &CancellationToken,
     ) -> Result<std::sync::Arc<LogPage>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::LogWalk);
         self.log_head_page_cancellable_impl(limit, cursor, cancellation)
     }
@@ -1108,7 +1108,7 @@ impl GitRepository for GixRepo {
         cursor: Option<&LogCursor>,
         cancellation: &CancellationToken,
     ) -> Result<std::sync::Arc<LogPage>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::LogWalk);
         self.log_all_branches_page_cancellable_impl(limit, cursor, cancellation)
     }
@@ -1131,7 +1131,7 @@ impl GitRepository for GixRepo {
         cursor: Option<&LogCursor>,
         cancellation: &CancellationToken,
     ) -> Result<std::sync::Arc<LogPage>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::LogWalk);
         self.log_file_page_impl(path, limit, cursor, cancellation)
     }
@@ -1147,7 +1147,7 @@ impl GitRepository for GixRepo {
         formats: gitcomet_core::domain::SignatureFormats,
         cancellation: &gitcomet_core::services::CancellationToken,
     ) -> Result<Vec<(CommitId, CommitSignature)>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.verify_commit_signatures_cancellable_impl(ids, formats, Some(cancellation))
     }
 
@@ -1163,7 +1163,7 @@ impl GitRepository for GixRepo {
         options: &gitcomet_core::services::ComparisonOptions,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::services::Comparison> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         if to.is_none() {
             self.require_working_tree()?;
         }
@@ -1174,7 +1174,7 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::domain::UncommittedLineStats> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.require_working_tree()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
         self.uncommitted_line_stats_impl(cancellation)
@@ -1185,7 +1185,7 @@ impl GitRepository for GixRepo {
         status: &RepoStatus,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::domain::UncommittedLineStats> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.require_working_tree()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
         self.line_stats_for_entries_impl(&status.unstaged, cancellation)
@@ -1195,7 +1195,7 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::large_files::LargeFileSupport> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.large_file_support_impl(cancellation)
     }
 
@@ -1203,7 +1203,7 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::git_flow::inputs::GitFlowInputs> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.git_flow_inputs_impl(cancellation)
     }
 
@@ -1226,7 +1226,7 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::git_flow::record::PendingGit> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         cancellation.check_cancelled()?;
         self.git_flow_pending_impl()
     }
@@ -1285,7 +1285,7 @@ impl GitRepository for GixRepo {
         checks: &[gitcomet_core::git_flow::preflight::FlowCheck],
         cancellation: &CancellationToken,
     ) -> Result<Vec<gitcomet_core::git_flow::preflight::FlowPrediction>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.check_flow_plan(checks, cancellation)
     }
 
@@ -1324,7 +1324,7 @@ impl GitRepository for GixRepo {
         request: &gitcomet_core::git_flow::hooks::FlowHookRequest,
         cancellation: &CancellationToken,
     ) -> Result<Option<CommandOutput>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.run_git_flow_hook_impl(request, cancellation)
     }
 
@@ -1341,7 +1341,7 @@ impl GitRepository for GixRepo {
         status: &RepoStatus,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::large_files::UncommittedLargeFiles> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.require_working_tree()?;
         self.uncommitted_large_files_impl(status, cancellation)
     }
@@ -1362,7 +1362,7 @@ impl GitRepository for GixRepo {
         key: &str,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::large_files::AnnexWhereis> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.annex_whereis_impl(key, cancellation)
     }
 
@@ -1370,7 +1370,7 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::large_files::AnnexUnused> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.annex_unused_impl(cancellation)
     }
 
@@ -1378,7 +1378,7 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<Vec<gitcomet_core::large_files::LfsLock>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.lfs_locks_impl(cancellation)
     }
 
@@ -1403,7 +1403,7 @@ impl GitRepository for GixRepo {
     }
 
     fn current_branch(&self, cancellation: &CancellationToken) -> Result<String> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         cancellation.check_cancelled()?;
         let branch = self.current_branch_impl()?;
         cancellation.check_cancelled()?;
@@ -1416,7 +1416,7 @@ impl GitRepository for GixRepo {
     }
 
     fn list_branches(&self, cancellation: &CancellationToken) -> Result<Vec<Branch>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::RefEnumerate);
         cancellation.check_cancelled()?;
         let branches = self.list_branches_impl()?;
@@ -1425,19 +1425,19 @@ impl GitRepository for GixRepo {
     }
 
     fn list_tags(&self, cancellation: &CancellationToken) -> Result<Vec<Tag>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::RefEnumerate);
         self.list_tags_cancellable_impl(cancellation)
     }
 
     fn list_remote_tags(&self, cancellation: &CancellationToken) -> Result<Vec<RemoteTag>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::RefEnumerate);
         self.list_remote_tags_cancellable_impl(cancellation)
     }
 
     fn list_remotes(&self, cancellation: &CancellationToken) -> Result<Vec<Remote>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::RefEnumerate);
         cancellation.check_cancelled()?;
         let remotes = self.list_remotes_impl()?;
@@ -1449,7 +1449,7 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::tag_push::RemoteListing> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::RefEnumerate);
         cancellation.check_cancelled()?;
         let listing = self.remote_listing_with_push_destinations()?;
@@ -1458,7 +1458,7 @@ impl GitRepository for GixRepo {
     }
 
     fn list_remote_branches(&self, cancellation: &CancellationToken) -> Result<Vec<RemoteBranch>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::RefEnumerate);
         self.list_remote_branches_cancellable_impl(cancellation)
     }
@@ -1467,7 +1467,7 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<Vec<gitcomet_core::domain::FileStatus>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Status);
         self.worktree_status_cancellable_impl(cancellation)
     }
@@ -1476,13 +1476,13 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<Vec<gitcomet_core::domain::FileStatus>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Status);
         self.staged_status_cancellable_impl(cancellation)
     }
 
     fn status(&self, cancellation: &CancellationToken) -> Result<RepoStatus> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Status);
         self.status_cancellable_impl(cancellation)
     }
@@ -1496,7 +1496,7 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::domain::HeadTracking> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         cancellation.check_cancelled()?;
         let repo = self.reopen_repo()?;
         let tracking = git_ops::head_tracking(&repo, &self.divergence_cache, cancellation)?;
@@ -1508,7 +1508,7 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<Option<UpstreamDivergence>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.upstream_divergence_cancellable_impl(cancellation)
     }
 
@@ -1568,7 +1568,7 @@ impl GitRepository for GixRepo {
         paths: &[&Path],
         cancellation: &CancellationToken,
     ) -> Option<Vec<Diff>> {
-        let _operation = self.operation_lease().ok()?;
+        let _operation = self.cancellable_operation_lease(cancellation).ok()?;
         self.require_working_tree().ok()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
         self.unstaged_patches_impl(paths, cancellation)
@@ -1580,7 +1580,7 @@ impl GitRepository for GixRepo {
         encoding: Option<gitcomet_core::text_format::TextEncoding>,
         cancellation: &CancellationToken,
     ) -> Result<Diff> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let source = self.checked_diff_target(target)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
         let mut diff = self.diff_parsed_with_encoding_impl(&source, encoding, cancellation)?;
@@ -1596,7 +1596,7 @@ impl GitRepository for GixRepo {
         encoding: Option<gitcomet_core::text_format::TextEncoding>,
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffText>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let target = self.checked_diff_target(target)?;
         let result = self.diff_file_text_decoded_impl(&target, encoding, cancellation);
         cancellation.check_cancelled()?;
@@ -1614,7 +1614,7 @@ impl GitRepository for GixRepo {
         max_blob_bytes: u64,
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffText>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let target = self.checked_diff_target(target)?;
         self.prefetch_file_text_impl(&target, max_blob_bytes, cancellation)
     }
@@ -1624,7 +1624,7 @@ impl GitRepository for GixRepo {
         target: &DiffTarget,
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffImage>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let target = self.checked_diff_target(target)?;
         let result = self.diff_file_image_impl_cancellable(&target, cancellation);
         cancellation.check_cancelled()?;
@@ -1638,7 +1638,7 @@ impl GitRepository for GixRepo {
         directory: &Path,
         cancellation: &CancellationToken,
     ) -> Result<ExternalDiffFiles> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let target = self.checked_diff_target(target)?;
         let files = self.write_external_diff_impl(&target, kind, directory, cancellation)?;
         cancellation.check_cancelled()?;
@@ -1652,7 +1652,7 @@ impl GitRepository for GixRepo {
         directory: &Path,
         cancellation: &CancellationToken,
     ) -> Result<DifftoolOutcome> {
-        let operation = self.operation_lease()?;
+        let operation = self.cancellable_operation_lease(cancellation)?;
         cancellation.check_cancelled()?;
         let source = self.checked_diff_target(target)?;
         let Some(tool) = difftool::resolve(&self.repo_with_current_config()?)? else {
@@ -1670,7 +1670,7 @@ impl GitRepository for GixRepo {
         side: DiffPreviewTextSide,
         cancellation: &CancellationToken,
     ) -> Result<Option<DiffPreviewTextFile>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let target = self.checked_diff_target(target)?;
         let result = self.diff_preview_text_file_impl_cancellable(&target, side, cancellation);
         cancellation.check_cancelled()?;
@@ -1809,7 +1809,7 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::stash::StashSnapshot> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.require_working_tree()?;
         self.stash_snapshot_impl(cancellation, None)
     }
@@ -1824,7 +1824,7 @@ impl GitRepository for GixRepo {
     }
 
     fn stash_list(&self, cancellation: &CancellationToken) -> Result<Vec<StashEntry>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         cancellation.check_cancelled()?;
         let stashes = self.stash_list_impl()?;
         cancellation.check_cancelled()?;
@@ -1877,7 +1877,7 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::commit_identity::CommitAuthors> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.commit_authors_impl(cancellation)
     }
 
@@ -1930,7 +1930,7 @@ impl GitRepository for GixRepo {
         prune: bool,
         cancellation: &CancellationToken,
     ) -> Result<CommandOutput> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         crate::util::background::with_background_git(cancellation, || {
             self.fetch_all_with_output_impl(prune, &[])
         })
@@ -1942,7 +1942,7 @@ impl GitRepository for GixRepo {
         skipped: &[String],
         cancellation: &CancellationToken,
     ) -> Result<CommandOutput> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         crate::util::background::with_background_git(cancellation, || {
             self.fetch_all_with_output_impl(prune, skipped)
         })
@@ -1959,12 +1959,12 @@ impl GitRepository for GixRepo {
     }
 
     fn tracking_stamp(&self, cancellation: &CancellationToken) -> Result<u64> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.tracking_stamp_impl(cancellation)
     }
 
     fn refs_fingerprint(&self, cancellation: &CancellationToken) -> Result<u64> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::RefEnumerate);
         self.refs_fingerprint_impl(cancellation)
     }
@@ -2002,7 +2002,7 @@ impl GitRepository for GixRepo {
         request: &gitcomet_core::tag_push::TagPushRequest,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::tag_push::TagPushPreview> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.preview_tag_push_impl(request, cancellation)
     }
 
@@ -2142,7 +2142,7 @@ impl GitRepository for GixRepo {
     }
 
     fn rebase_in_progress(&self, cancellation: &CancellationToken) -> Result<bool> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         cancellation.check_cancelled()?;
         let in_progress = self.rebase_in_progress_impl()?;
         cancellation.check_cancelled()?;
@@ -2150,7 +2150,7 @@ impl GitRepository for GixRepo {
     }
 
     fn sequencer_state(&self, cancellation: &CancellationToken) -> Result<SequencerState> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         cancellation.check_cancelled()?;
         let state = self.sequencer_state_impl()?;
         cancellation.check_cancelled()?;
@@ -2158,7 +2158,7 @@ impl GitRepository for GixRepo {
     }
 
     fn merge_commit_message(&self, cancellation: &CancellationToken) -> Result<Option<String>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         cancellation.check_cancelled()?;
         let message = self.merge_commit_message_impl()?;
         cancellation.check_cancelled()?;
@@ -2176,7 +2176,7 @@ impl GitRepository for GixRepo {
         right: &CommitId,
         cancellation: &CancellationToken,
     ) -> Result<UpstreamDivergence> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         self.ref_divergence_impl(left, right, cancellation)
     }
 
@@ -2405,7 +2405,7 @@ impl GitRepository for GixRepo {
     }
 
     fn list_worktrees(&self, cancellation: &CancellationToken) -> Result<Vec<Worktree>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         cancellation.check_cancelled()?;
         let worktrees = self.list_worktrees_cancellable_impl(cancellation)?;
         cancellation.check_cancelled()?;
@@ -2416,7 +2416,7 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<Arc<rustc_hash::FxHashMap<String, RefMetadata>>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         cancellation.check_cancelled()?;
         let metadata = self.list_ref_metadata_impl()?;
         cancellation.check_cancelled()?;
@@ -2463,7 +2463,7 @@ impl GitRepository for GixRepo {
     }
 
     fn list_submodules(&self, cancellation: &CancellationToken) -> Result<Vec<Submodule>> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         cancellation.check_cancelled()?;
         if self.repository_mode_impl()? == gitcomet_core::domain::RepositoryMode::Bare {
             return Ok(Vec::new());
@@ -2492,7 +2492,7 @@ impl GitRepository for GixRepo {
         target: &DiffTarget,
         cancellation: &CancellationToken,
     ) -> Result<SubmoduleDiffSummary> {
-        let _operation = self.operation_lease()?;
+        let _operation = self.cancellable_operation_lease(cancellation)?;
         let target = self.checked_diff_target(target)?;
         self.submodule_diff_summary_cancellable_impl(&target, cancellation)
     }

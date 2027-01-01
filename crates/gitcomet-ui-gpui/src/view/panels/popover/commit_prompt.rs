@@ -8,6 +8,11 @@ pub(super) fn panel(
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
     let disabled_reason = this.commit_prompt_disabled_reason(cx);
+    let (label, _) = this
+        .details_pane
+        .read(cx)
+        .palette_commit_options()
+        .button_text();
     let scaled_px = super::popover_scaled_px_fn(cx);
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let author = CommitAuthorSlot::for_commit(&this.state, repo, false)
@@ -17,6 +22,12 @@ pub(super) fn panel(
         .flex()
         .flex_col()
         .w(scaled_px(420.0))
+        .on_action(
+            cx.listener(|this, _: &crate::view::TextInputCommitSubmit, window, cx| {
+                this.submit_commit_prompt(window, cx);
+                cx.stop_propagation();
+            }),
+        )
         .child(popover_title(theme, "Commit Changes"))
         .child(super::popover_rule(theme).debug_selector(|| "commit_prompt_rule".to_owned()))
         .child(
@@ -42,7 +53,7 @@ pub(super) fn panel(
                         }),
                 )
                 .child(
-                    components::Button::new("commit_prompt_submit", "Commit")
+                    components::Button::new("commit_prompt_submit", label)
                         .focus_handle(this.commit_prompt_focus.submit.clone())
                         .separated_end_slot(super::hotkey_hint(
                             theme,

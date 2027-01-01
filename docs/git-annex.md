@@ -34,7 +34,7 @@ The **Blame** toggle is disabled over annexed content, because blame describes w
 | Sync, get everything, switch to or leave an adjusted branch, add or enable a special remote, set numcopies, describe this repository, check content | Right-click the **git-annex** sidebar header |
 | Get from, copy to, move to or drop from one repository; mark as trusted, semitrusted or untrusted; describe; enable a special remote | Right-click a repository in the **git-annex** section |
 | Initialize git-annex in this clone | **git-annex** section, until the clone is initialized |
-| Refresh annexed files left stale | **git-annex** section when a cancelled or failed command left files reading as modified; also the header menu |
+| Refresh annexed files left stale | Command palette, under **git-annex**. When git-annex reports a pending refresh, the sidebar and header menu also offer it. |
 | Find unused content, then Drop or Drop without verified copies | Right-click the **git-annex** sidebar header |
 | Open git-annex webapp, Stop git-annex assistant | Right-click the **git-annex** sidebar header; Stop appears while the assistant runs |
 | Sync, pull, push, get all, check, adjust, leave adjusted, initialize, refresh, find unused content, open the webapp | Command palette, under **git-annex** |
@@ -44,6 +44,8 @@ git-annex refuses to drop content when it cannot verify enough copies elsewhere.
 **Mark as trusted** asks you to confirm before trusting a repository. git-annex then counts its recorded copies without checking that they still exist, which can cause data loss if those copies disappear. Semitrusted and untrusted changes apply immediately.
 
 GitComet never lets git-annex commit. Sync runs with `--no-commit`, so your changes stay in the working tree until you commit them. The one exception is the webapp, which you start on purpose: it runs the git-annex assistant, which adds and commits changes by itself until you stop it. GitComet asks before starting it.
+
+GitComet can run up to ten webapp commands at once across all windows. If you reach that limit, stop an assistant before starting another webapp.
 
 **Find unused content** lists old versions no branch or tag uses any more, corrupt copies `fsck` set aside, and partial downloads, with their sizes. **Drop** keeps anything git-annex cannot verify in another repository; **Drop without verified copies** deletes it anyway. Both refresh the list first, so they drop what is unused at that moment.
 
@@ -69,8 +71,12 @@ backup directory=/media/usb/annex
 - **Use git-annex pull and push on adjusted branches** is on by default. On an adjusted branch, Pull, Push and commit & push run `git annex pull` and `git annex push`. A plain merge into an adjusted branch would commit the adjusted files to the wrong branch, and a plain push would publish the adjusted branch. Pull from another branch, push with tags and force push have no git-annex equivalent, so GitComet refuses them there; check out the base branch to use them. Without git-annex installed, Pull and Push are refused on an adjusted branch for the same reason.
 - **git-annex pull, push and sync also move file content** is off by default, so these commands only exchange branches.
 
+## Removing a submodule
+
+**Remove submodule** removes the checkout and stages its removal in the parent. GitComet keeps the submodule's Git directory when it contains an annex or nested repositories. The command output shows where it kept the data. Save edits to unlocked files before removing the checkout.
+
 ## Troubleshooting
 
 - **A drop was refused.** Copy the file to another repository first, raise trust in a repository that has it, or lower numcopies with **Set number of copies**.
-- **Files read as modified after a cancelled download.** git-annex updates Git's index at the end of a command, which a cancel skips. GitComet refreshes it after every git-annex command it runs; for files left by other tools, use **Refresh** in the git-annex section.
+- **Files appear modified after a cancelled download or an unlocked add.** Git's index may lack the timestamps for the downloaded or added files. GitComet asks git-annex to restage after interrupted transfers and refreshes the metadata of unlocked files it adds. If another tool left files in this state, choose **Refresh Annexed Files Left Stale** in the command palette. This preserves staged content and leaves later edits unstaged.
 - **The git-annex section lists no repositories, or misses one.** The list comes from this clone's `git-annex` branch, so it is empty until the clone is initialized. Repositories another clone added appear once a git-annex pull or sync merges its `git-annex` branch; a plain fetch does not.

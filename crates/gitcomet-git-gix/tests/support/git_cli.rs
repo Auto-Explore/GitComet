@@ -1,7 +1,16 @@
 use crate::test_git_env;
+use gitcomet_core::process::{GitVersion, refresh_git_runtime};
 use gitcomet_core::test_support::git_fixture::FixtureTimer;
 use std::path::Path;
 use std::process::{Command, Output};
+use std::sync::OnceLock;
+
+/// Share one probe across the integration suite. A concurrent refresh can
+/// otherwise return the runtime while the first probe is still running.
+pub(crate) fn installed_git_version() -> Option<GitVersion> {
+    static VERSION: OnceLock<Option<GitVersion>> = OnceLock::new();
+    *VERSION.get_or_init(|| refresh_git_runtime().version())
+}
 
 /// Fixture git isolated from the user's config; first use also isolates the
 /// backend under test.

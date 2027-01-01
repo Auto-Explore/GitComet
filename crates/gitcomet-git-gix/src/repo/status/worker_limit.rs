@@ -1,27 +1,82 @@
-//! Each status worker owns its filter processes. On Windows, starting many LFS
-//! pipelines can cost much more than comparing the files themselves.
+//! Limit status parallelism separately from the processes a worker may keep
+//! alive. A worker can cache several long-running filter commands, plus a
+//! single short-lived clean command. Reserve those slots together on its
+//! first actual use of a filter. A walk that never filters a file never waits.
+use crate::util::process_budget::{ProcessBudget, ProcessPriority};
 use gitcomet_core::services::{CancellationToken, Result};
+use gix::filter::plumbing::{Driver, Pipeline};
+use std::num::NonZeroUsize;
+
+const FILTER_PROCESS_LIMIT: usize = 16;
+static FILTER_PROCESSES: ProcessBudget = ProcessBudget::new(FILTER_PROCESS_LIMIT, 0);
+
+/// gix keys persistent clients by command, not by driver name. One-shot
+/// programs share a slot since a worker finishes each before starting another.
+fn processes_per_worker(drivers: &[Driver]) -> usize {
+    let mut persistent = rustc_hash::FxHashSet::default();
+    let mut one_shot = false;
+    for driver in drivers {
+        if let Some(command) = driver.process.as_ref().filter(|cmd| !cmd.is_empty()) {
+            persistent.insert(command);
+        } else if driver.clean.as_ref().is_some_and(|cmd| !cmd.is_empty()) {
+            one_shot = true;
+        }
+    }
+    persistent.len() + usize::from(one_shot)
+}
+
+pub(super) fn limit_processes(
+    budget: &'static ProcessBudget,
+    pipeline: &mut Pipeline,
+    cancellation: &CancellationToken,
+) -> usize {
+    let wanted = processes_per_worker(&pipeline.options_mut().drivers);
+    let Some(slots) = NonZeroUsize::new(wanted.min(budget.limit(ProcessPriority::Background)))
+    else {
+        return 0;
+    };
+    let token = cancellation.clone();
+    pipeline
+        .driver_state_mut()
+        .set_process_limit(slots, move || {
+            budget
+                .acquire_until(ProcessPriority::Background, slots.get(), None, || {
+                    token.is_cancelled()
+                })
+                .map(|permit| permit.expect("no deadline"))
+                .map_err(std::io::Error::other)
+        });
+    slots.get()
+}
 
 pub(super) fn for_index(
     repo: &gix::Repository,
     index: &gix::index::State,
+    pipeline: &mut Pipeline,
     cancellation: &CancellationToken,
 ) -> Result<Option<usize>> {
+    cancellation.check_cancelled()?;
+    let slots = limit_processes(&FILTER_PROCESSES, pipeline, cancellation);
     #[cfg(windows)]
-    {
-        if let Some(limit) = benchmark_override() {
-            return Ok(limit);
-        }
-        production_limit(repo, index, cancellation)
+    if let Some(limit) = benchmark_override() {
+        return Ok(limit);
     }
+    if slots == 0 {
+        return Ok(None);
+    }
+    #[cfg(windows)]
+    let wanted = production_limit(repo, index, cancellation, &pipeline.options_mut().drivers)?;
     #[cfg(not(windows))]
-    {
-        let _ = (repo, index, cancellation);
-        Ok(None)
-    }
+    let wanted = {
+        let _ = (repo, index);
+        Some(bounded_limit())
+    };
+    // Leave room for another walk where possible. Starting eight workers
+    // with two drivers each would otherwise occupy the whole budget.
+    let workers = (FILTER_PROCESS_LIMIT / 2 / slots).max(1);
+    Ok(wanted.map(|threads| threads.min(workers)))
 }
 
-#[cfg(any(windows, test))]
 fn bounded_limit() -> usize {
     std::thread::available_parallelism()
         .map_or(1, usize::from)
@@ -33,9 +88,10 @@ fn production_limit(
     repo: &gix::Repository,
     index: &gix::index::State,
     cancellation: &CancellationToken,
+    drivers: &[Driver],
 ) -> Result<Option<usize>> {
     use gix::index::entry::Mode;
-    if !super::super::large_files::lfs_filter_configured(&repo.config_snapshot()) {
+    if processes_per_worker(drivers) == 0 {
         return Ok(None);
     }
     cancellation.check_cancelled()?;
@@ -63,11 +119,23 @@ fn production_limit(
             return Ok(Some(bounded_limit()));
         };
         platform.matching_attributes(&mut outcome);
-        let lfs = outcome.iter_selected().any(|matched| {
-            matches!(matched.assignment.state, gix::attrs::StateRef::Value(value) if value.as_bstr() == super::super::large_files::LFS_FILTER_DRIVER)
-        });
-        if !lfs {
+        let Some(name) = outcome.iter_selected().find_map(|matched| {
+            let gix::attrs::StateRef::Value(value) = matched.assignment.state else {
+                return None;
+            };
+            Some(value.as_bstr())
+        }) else {
             continue;
+        };
+        if !drivers.iter().any(|driver| {
+            driver.name == name
+                && (driver.process.as_ref().is_some_and(|cmd| !cmd.is_empty())
+                    || driver.clean.as_ref().is_some_and(|cmd| !cmd.is_empty()))
+        }) {
+            continue;
+        }
+        if name != super::super::large_files::LFS_FILTER_DRIVER {
+            return Ok(Some(bounded_limit()));
         }
         filtered += 1;
         // Large and mixed worktrees keep enough parallelism for ordinary files.
@@ -156,8 +224,48 @@ mod tests {
             repo,
             &repo.index_or_empty().unwrap(),
             &CancellationToken::new(),
+            &gix::filter::Pipeline::options(repo).unwrap().drivers,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn counts_distinct_processes_and_one_shared_clean_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        git_success(dir.path(), &["init"]);
+        let slots = || {
+            let repo = open_gix(dir.path());
+            processes_per_worker(&gix::filter::Pipeline::options(&repo).unwrap().drivers)
+        };
+        assert_eq!(slots(), 0);
+        git_success(dir.path(), &["config", "filter.crypt.smudge", "cat"]);
+        git_success(dir.path(), &["config", "filter.crypt.clean", ""]);
+        assert_eq!(slots(), 0);
+        git_success(dir.path(), &["config", "filter.crypt.clean", "cat"]);
+        git_success(dir.path(), &["config", "filter.other.clean", "other"]);
+        assert_eq!(slots(), 1);
+        git_success(dir.path(), &["config", "filter.crypt.process", "first"]);
+        git_success(dir.path(), &["config", "filter.share.process", "first"]);
+        assert_eq!(slots(), 2);
+        git_success(
+            dir.path(),
+            &["config", "filter.lfs.process", "git-lfs filter-process"],
+        );
+        assert_eq!(slots(), 3);
+    }
+
+    #[test]
+    fn windows_limits_custom_drivers_with_or_without_lfs() {
+        let (dir, _) = fixture("*.bin filter=demo\n");
+        git_success(dir.path(), &["config", "filter.demo.clean", "cat"]);
+        assert_eq!(policy(&open_gix(dir.path())), Some(bounded_limit()));
+        git_success(dir.path(), &["config", "--unset", "filter.lfs.process"]);
+        git_success(dir.path(), &["config", "--unset", "filter.demo.clean"]);
+        git_success(
+            dir.path(),
+            &["config", "filter.demo.process", "demo-filter"],
+        );
+        assert_eq!(policy(&open_gix(dir.path())), Some(bounded_limit()));
     }
 
     #[test]
@@ -248,7 +356,15 @@ mod tests {
         assert_eq!(policy(&repo), Some(bounded_limit()));
         let token = CancellationToken::new();
         token.cancel();
-        assert!(production_limit(&repo, &repo.index_or_empty().unwrap(), &token).is_err());
+        assert!(
+            production_limit(
+                &repo,
+                &repo.index_or_empty().unwrap(),
+                &token,
+                &gix::filter::Pipeline::options(&repo).unwrap().drivers
+            )
+            .is_err()
+        );
     }
 
     /// `GITCOMET_PROBE_REPO=<worktree> cargo test -p gitcomet-git-gix --lib
@@ -266,7 +382,13 @@ mod tests {
         let mut limit = None;
         for _ in 0..5 {
             let started = std::time::Instant::now();
-            limit = production_limit(&repo, &index, &CancellationToken::new()).unwrap();
+            limit = production_limit(
+                &repo,
+                &index,
+                &CancellationToken::new(),
+                &gix::filter::Pipeline::options(&repo).unwrap().drivers,
+            )
+            .unwrap();
             samples.push(started.elapsed());
         }
         samples.sort();

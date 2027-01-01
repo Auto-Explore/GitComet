@@ -10,7 +10,7 @@ use gitcomet_core::git_flow::hooks::FlowHookRequest;
 use gitcomet_core::git_flow::run::FlowRefusal;
 use gitcomet_core::process::background_command;
 use gitcomet_core::services::{CancellationToken, CommandOutput, Result};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Windows can't run a script itself, so Git for Windows' `sh` runs it.
@@ -39,8 +39,8 @@ pub(super) fn hooks_dir(repo: &gix::Repository, override_path: Option<&Path>) ->
 /// with or without `.exe`.
 #[cfg(unix)]
 pub(super) fn is_hook_program(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::metadata(path).is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+    // Like Git, check access for this user, including ACLs and noexec mounts.
+    rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
 #[cfg(not(unix))]
@@ -50,8 +50,7 @@ pub(super) fn is_hook_program(path: &Path) -> bool {
 
 /// A name that joins onto the hooks directory as one entry inside it.
 fn is_one_file_name(name: &str) -> bool {
-    let mut components = Path::new(name).components();
-    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
+    Path::new(name).file_name() == Some(std::ffi::OsStr::new(name))
 }
 
 impl GixRepo {

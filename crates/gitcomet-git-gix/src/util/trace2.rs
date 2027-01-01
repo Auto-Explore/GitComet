@@ -25,14 +25,16 @@ impl Trace2Monitor {
             .tempfile()
             .ok()?;
         let path = file.into_temp_path();
-        cmd.env("GIT_TRACE2_EVENT", path.as_os_str());
 
         let done = Arc::new(AtomicBool::new(false));
         let thread_done = Arc::clone(&done);
         let thread_path = path.to_path_buf();
-        let handle = thread::spawn(move || {
-            trace2_tail_loop(&thread_path, &context, &thread_done, &liveness);
-        });
+        let handle = thread::Builder::new()
+            .spawn(move || {
+                trace2_tail_loop(&thread_path, &context, &thread_done, &liveness);
+            })
+            .ok()?;
+        cmd.env("GIT_TRACE2_EVENT", path.as_os_str());
         Some(Self {
             _path: path,
             done,
@@ -162,15 +164,17 @@ impl LfsProgressMonitor {
             .tempfile()
             .ok()?;
         let path = file.into_temp_path();
-        cmd.env("GIT_LFS_PROGRESS", path.as_os_str());
         let done = Arc::new(AtomicBool::new(false));
         let thread_done = Arc::clone(&done);
         let thread_path = path.to_path_buf();
         let context = context.cloned();
         let liveness = liveness.clone();
-        let handle = thread::spawn(move || {
-            lfs_progress_tail_loop(&thread_path, context.as_ref(), &thread_done, &liveness);
-        });
+        let handle = thread::Builder::new()
+            .spawn(move || {
+                lfs_progress_tail_loop(&thread_path, context.as_ref(), &thread_done, &liveness);
+            })
+            .ok()?;
+        cmd.env("GIT_LFS_PROGRESS", path.as_os_str());
         Some(Self {
             _path: path,
             done,

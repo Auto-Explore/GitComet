@@ -16,22 +16,39 @@ pub struct GixBackend;
 /// held by its other working trees.
 static OPEN_REPOS: Mutex<Vec<Weak<GixRepo>>> = Mutex::new(Vec::new());
 
-fn reuse_or_register(repo: GixRepo) -> Arc<GixRepo> {
-    let mut open = OPEN_REPOS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    open.retain(|repo| repo.strong_count() > 0);
-    if let Some(existing) = open.iter().filter_map(Weak::upgrade).find(|existing| {
-        existing.identity == repo.identity
-            && existing.options == repo.options
-            && existing.has_same_opened_mode(&repo)
-            && existing.ensure_current().is_ok()
-    }) {
-        return existing;
+fn reuse_or_register(
+    repo: GixRepo,
+    cancellation: Option<&CancellationToken>,
+) -> Result<Arc<GixRepo>> {
+    let mut stale = Vec::new();
+    loop {
+        let mut open = OPEN_REPOS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(token) = cancellation {
+            token.check_cancelled()?;
+        }
+        open.retain(|repo| repo.strong_count() > 0);
+        let candidate = open.iter().filter_map(Weak::upgrade).find(|existing| {
+            existing.identity == repo.identity
+                && existing.options == repo.options
+                && existing.has_same_opened_mode(&repo)
+                && !stale.iter().any(|old| Arc::ptr_eq(old, existing))
+        });
+        let Some(existing) = candidate else {
+            let repo = Arc::new(repo);
+            open.push(Arc::downgrade(&repo));
+            return Ok(repo);
+        };
+        // A changed config may require another Git command. Never hold the
+        // registry mutex while waiting for a slot. Retry under the lock so a
+        // concurrent open can still supply the replacement handle.
+        drop(open);
+        if existing.ensure_current().is_ok() {
+            return Ok(existing);
+        }
+        stale.push(existing);
     }
-    let repo = Arc::new(repo);
-    open.push(Arc::downgrade(&repo));
-    repo
 }
 
 /// Called under the common repository's maintenance lock. Active readers own
@@ -103,18 +120,23 @@ impl GixBackend {
         let repo = crate::open::open_worktree_repo(&workdir)
             .map_err(|e| crate::open::map_open_error(e, "gix open", &workdir))?;
         let _discovery = crate::repo::bare::discovery_lock(repo.common_dir())?;
-        crate::refs::validate_open(&repo, cancellation)?;
-        if let Some(cancellation) = cancellation {
-            cancellation.check_cancelled()?;
+        // The reftable capability probe, mode discovery and validation of a
+        // previously opened handle can each wait for a Git process.
+        let open = || -> Result<Arc<dyn GitRepository>> {
+            crate::refs::validate_open(&repo, cancellation)?;
+            if let Some(cancellation) = cancellation {
+                cancellation.check_cancelled()?;
+            }
+            gitcomet_core::history_perf::register_shared_memory_provider(
+                crate::shared_history_memory,
+            );
+            let repo = GixRepo::new_with_options(workdir, repo.into_sync(), options.clone())?;
+            Ok(reuse_or_register(repo, cancellation)?)
+        };
+        match cancellation {
+            Some(token) => crate::util::background::with_command_cancellation(token, open),
+            None => open(),
         }
-
-        gitcomet_core::history_perf::register_shared_memory_provider(crate::shared_history_memory);
-        let repo = reuse_or_register(GixRepo::new_with_options(
-            workdir,
-            repo.into_sync(),
-            options.clone(),
-        )?);
-        Ok(repo)
     }
 }
 
@@ -251,4 +273,49 @@ impl GitBackend for GixBackend {
         crate::ignore::GixWorktreeIgnoreMatcher::load(workdir)
             .map(|matcher| Some(Box::new(matcher) as Box<dyn WorktreeIgnoreMatcher>))
     }
+}
+
+#[test]
+fn revalidating_a_changed_config_never_blocks_unrelated_registrations() {
+    use crate::test_support::{git_success, init_test_repo, open_repo};
+    use crate::util::background::with_command_cancellation;
+    use crate::util::process_budget::{ProcessBudget, ProcessPriority, with_git_process_budget};
+    use gitcomet_core::error::ErrorKind;
+    use std::time::Duration;
+
+    static BUDGET: ProcessBudget = ProcessBudget::new(1, 0);
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    init_test_repo(first.path());
+    init_test_repo(second.path());
+    let original = reuse_or_register(open_repo(first.path()), None).unwrap();
+    git_success(first.path(), &["config", "test.changed", "yes"]);
+    let reopen = open_repo(first.path());
+    let unrelated = open_repo(second.path());
+    let held = BUDGET
+        .acquire(ProcessPriority::Background, || false)
+        .unwrap();
+    let token = CancellationToken::new();
+    std::thread::scope(|scope| {
+        let pending = scope.spawn(|| {
+            with_git_process_budget(&BUDGET, || {
+                with_command_cancellation(&token, || {
+                    reuse_or_register(reopen, Some(&token)).map(drop)
+                })
+            })
+        });
+        BUDGET.wait_for_waiter();
+        let (tx, rx) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let _ = tx.send(reuse_or_register(unrelated, None).map(drop));
+        });
+        let registered = rx.recv_timeout(Duration::from_secs(2));
+        token.cancel();
+        drop(held);
+        registered.expect("registry remained available").unwrap();
+        let error = pending.join().unwrap().unwrap_err();
+        assert!(matches!(error.kind(), ErrorKind::Cancelled));
+    });
+    let next = reuse_or_register(open_repo(first.path()), None).unwrap();
+    assert!(Arc::ptr_eq(&original, &next));
 }

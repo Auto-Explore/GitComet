@@ -9,6 +9,7 @@
 
 use gix::bstr::{BStr, BString, ByteSlice as _, ByteVec as _};
 use gix::dir::{EntryRef, entry, walk};
+use gix::status::plumbing::index_as_worktree::traits::{CompareBlobs, FastEq, HashEq, ReadData};
 use gix::status::plumbing::{index_as_worktree, index_as_worktree_with_renames as combined};
 use gix::worktree::stack::State;
 use std::path::{Path, PathBuf};
@@ -22,14 +23,160 @@ const SCANNERS_MAX: usize = 8;
 
 type Found = Vec<(gix::dir::Entry, Option<entry::Status>)>;
 
+/// A pointer and its checked-out payload differ in length but can clean
+/// to the same blob. Only bypass the size shortcut for an effective clean
+/// driver. Ordinary size changes should never read the whole file.
+#[derive(Clone)]
+struct WorktreeEq<'a, Find> {
+    index: &'a gix::index::State,
+    converts_resized: bool,
+    annex: bool,
+    drivers: &'a [BString],
+    lookup: Option<(gix::worktree::Stack, gix::attrs::search::Outcome, Find)>,
+}
+
+enum Comparison {
+    Fast,
+    Hash,
+    EmptyAnnexContent,
+}
+
+fn clean_driver_names(pipeline: &mut gix::filter::plumbing::Pipeline) -> Vec<BString> {
+    pipeline
+        .options_mut()
+        .drivers
+        .iter()
+        .filter(|driver| driver.required || driver.process.is_some() || driver.clean.is_some())
+        .map(|driver| driver.name.clone())
+        .collect()
+}
+
+impl<Find: gix::objs::Find + gix::objs::FindHeader> WorktreeEq<'_, Find> {
+    fn comparison(&mut self, entry: &gix::index::Entry, size: u64) -> Comparison {
+        // Git before 2.98 trusts a nonzero cached size. A zero size can be
+        // a racy marker or an empty file that a clean filter also produces.
+        if !self.converts_resized && entry.stat.size != 0 {
+            return Comparison::Fast;
+        }
+        let check_empty_key = self.annex && size == 0 && !entry.id.is_empty_blob();
+        let size_shortcut = size != u64::from(entry.stat.size)
+            && (entry.stat.size != 0 || entry.id.is_empty_blob());
+        if !check_empty_key && !size_shortcut {
+            return Comparison::Fast;
+        }
+        let Some((stack, selected, objects)) = &mut self.lookup else {
+            return Comparison::Fast;
+        };
+        let Ok(platform) = stack.at_entry(entry.path(self.index), Some(entry.mode), objects) else {
+            // Let the worktree reader report an attribute lookup failure.
+            return Comparison::Hash;
+        };
+        platform.matching_attributes(selected);
+        let Some(name) = selected.iter_selected().find_map(|matched| {
+            let gix::attrs::StateRef::Value(value) = matched.assignment.state else {
+                return None;
+            };
+            Some(value.as_bstr())
+        }) else {
+            return Comparison::Fast;
+        };
+        if check_empty_key
+            && name == super::super::large_files::ANNEX_FILTER_DRIVER
+            && empty_annex_key(objects, &entry.id)
+        {
+            Comparison::EmptyAnnexContent
+        } else if self.drivers.iter().any(|driver| driver == name)
+            && (name != super::super::large_files::LFS_FILTER_DRIVER
+                || lfs_may_match(objects, &entry.id, size))
+        {
+            Comparison::Hash
+        } else {
+            Comparison::Fast
+        }
+    }
+}
+
+/// Background status strips the annex filter. An unlocked zero-byte file
+/// still cleans to a nonempty pointer. Its key can confirm the one possible
+/// payload of that length without invoking git-annex.
+fn empty_annex_key(
+    objects: &(impl gix::objs::Find + gix::objs::FindHeader),
+    id: &gix::hash::oid,
+) -> bool {
+    use gitcomet_core::annex::{POINTER_MAX_BYTES, key_from_pointer};
+    let Ok(Some(header)) = objects.try_header(id) else {
+        return false;
+    };
+    if header.size > POINTER_MAX_BYTES as u64 {
+        return false;
+    }
+    let mut buf = Vec::new();
+    let Ok(Some(blob)) = objects.try_find(id, &mut buf) else {
+        return false;
+    };
+    key_from_pointer(blob.data).is_some_and(|key| key.size == Some(0))
+}
+
+/// Cleaning an edit can write another copy to the local LFS store. Check
+/// the small indexed pointer first. The worktree can contain the pointer
+/// itself or its payload. Extensions can transform the size of the latter.
+fn lfs_may_match(
+    objects: &(impl gix::objs::Find + gix::objs::FindHeader),
+    id: &gix::hash::oid,
+    size: u64,
+) -> bool {
+    use gitcomet_core::lfs::{POINTER_MAX_BYTES, parse_pointer_like_git_lfs};
+    let Ok(Some(header)) = objects.try_header(id) else {
+        return true;
+    };
+    if header.size >= POINTER_MAX_BYTES as u64 {
+        return false;
+    }
+    if size == header.size {
+        return true;
+    }
+    let mut buf = Vec::new();
+    let Ok(Some(blob)) = objects.try_find(id, &mut buf) else {
+        return true;
+    };
+    let Some(pointer) = parse_pointer_like_git_lfs(blob.data) else {
+        return false;
+    };
+    if pointer.size == size || blob.data.contains_str(b"ext-") {
+        return true;
+    }
+    // A text attribute can normalize CRLF after the clean filter.
+    size > header.size && size <= header.size + blob.data.find_iter(b"\n").count() as u64
+}
+
+impl<Find: gix::objs::Find + gix::objs::FindHeader> CompareBlobs for WorktreeEq<'_, Find> {
+    type Output = ();
+
+    fn compare_blobs<'a, 'b>(
+        &mut self,
+        entry: &gix::index::Entry,
+        size: u64,
+        data: impl ReadData<'a>,
+        buf: &mut Vec<u8>,
+    ) -> gix::Result<Option<()>> {
+        match self.comparison(entry, size) {
+            Comparison::EmptyAnnexContent => Ok(None),
+            Comparison::Fast => FastEq.compare_blobs(entry, size, data, buf),
+            Comparison::Hash => HashEq
+                .compare_blobs(entry, size, data, buf)
+                .map(|changed| changed.map(|_| ())),
+        }
+    }
+}
+
 /// What gix's `index_as_worktree_with_renames` reports without rename
 /// tracking or sorting, in no particular order.
-pub(super) fn index_as_worktree_with_untracked<'index, U, Find>(
-    index: &'index gix::index::State,
+pub(super) fn index_as_worktree_with_untracked<'index, U>(
+    repo: &gix::Repository,
+    worktree_index: super::WorktreeIndex<'index>,
     worktree: &Path,
     collector: &mut impl combined::VisitEntry<'index, ContentChange = (), SubmoduleStatus = U>,
     submodule: impl index_as_worktree::traits::SubmoduleStatus<Output = U> + Send + Clone,
-    objects: Find,
     progress: &mut dyn gix::Progress,
     mut ctx: combined::Context<'_>,
     tracked: index_as_worktree::Options,
@@ -37,8 +184,14 @@ pub(super) fn index_as_worktree_with_untracked<'index, U, Find>(
 ) -> gix::Result<combined::Outcome>
 where
     U: Send + Clone,
-    Find: gix::objs::Find + gix::objs::FindHeader + Send + Clone,
 {
+    let index = worktree_index.file;
+    let objects = repo
+        .objects
+        .clone()
+        .into_arc()
+        .expect("arc conversion always works");
+    let annex = repo.config_snapshot().string("annex.uuid").is_some();
     // Only the scan needs ignores; content filters and pathspecs need
     // attributes. This is how gix splits the one stack it is given.
     let has_ignores = matches!(
@@ -57,6 +210,20 @@ where
         *state = State::AttributesStack(std::mem::take(attributes));
     }
     let attributes = ctx.resource_cache.attr_stack;
+    let drivers = clean_driver_names(&mut ctx.resource_cache.filter.worktree_filter);
+    let compare = WorktreeEq {
+        index,
+        converts_resized: worktree_index.converts_resized,
+        annex,
+        drivers: &drivers,
+        lookup: (annex || !drivers.is_empty()).then(|| {
+            (
+                attributes.clone(),
+                attributes.selected_attribute_matches(["filter"]),
+                objects.clone(),
+            )
+        }),
+    };
     let pathspec_attributes = ctx
         .pathspec
         .patterns()
@@ -99,7 +266,7 @@ where
             index,
             worktree,
             &mut Tracked { collector, entries },
-            index_as_worktree::traits::FastEq,
+            compare,
             submodule,
             objects.clone(),
             progress,

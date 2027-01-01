@@ -3288,8 +3288,6 @@ dependencies = [
 [[package]]
 name = "gix-filter"
 version = "0.37.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e0be902515f7d8039eda97acc917c9080065ba57b385291a949df68d66b6c71"
 dependencies = [
  "bstr",
  "gix-attributes",
@@ -3694,8 +3692,6 @@ dependencies = [
 [[package]]
 name = "gix-status"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a18285b7f0da9b951dc07039f1baee038f593de30aa85ac8de9d4a4894516a8"
 dependencies = [
  "bstr",
  "filetime",

@@ -1076,6 +1076,87 @@ fn commit_finished_push_after_commit_enqueues_safe_push_only_on_success() {
     assert_eq!(state.repos[0].push_in_flight, 0);
 }
 
+#[test]
+fn commit_finished_after_head_moved_never_retries_or_pushes() {
+    use crate::msg::InternalMsg;
+    use gitcomet_core::git_operation::{GitOperationEvent, GitOperationId, HookExecutionId};
+    let mut repos = RepositoryRuntimes::default();
+    let mut state = AppState::test_default();
+    let repo_id = RepoId(1);
+    repos.attach_repository_for_test(repo_id, Arc::new(DummyRepo::new("/tmp/repo")));
+    let mut repo = RepoState::new_opening(
+        repo_id,
+        RepoSpec {
+            workdir: PathBuf::from("/tmp/repo"),
+        },
+    );
+    let request = crate::model::CommitRequest {
+        message: "ship".into(),
+        amend: true,
+        push_after_commit: true,
+        hooks: gitcomet_core::services::GitHooks::Skip,
+    };
+    repo.pending.commit_retry = Some(request.clone());
+    state.repos.push(repo);
+    let operation_id = GitOperationId(42);
+    let ids = AtomicU64::new(1);
+    let mut dispatch = |msg| reduce(&mut repos, &ids, &mut state, Msg::Internal(msg));
+    dispatch(InternalMsg::GitOperationStarted {
+        repo_id,
+        operation_id,
+        label: "Amend commit".into(),
+        context: None,
+        time: std::time::SystemTime::UNIX_EPOCH,
+        progress_lane: false,
+    });
+    dispatch(InternalMsg::GitOperationEvent {
+        repo_id,
+        operation_id,
+        event: GitOperationEvent::HookStarted {
+            id: HookExecutionId {
+                sid: "test".into(),
+                child_id: 1,
+            },
+            name: "post-rewrite".into(),
+        },
+    });
+    let effects = dispatch(InternalMsg::GitOperationFinished {
+        repo_id,
+        operation_id,
+        duration: std::time::Duration::from_secs(3),
+        outer_outcome: crate::model::GitOperationOuterOutcome::Cancelled,
+        message: Box::new(InternalMsg::CommitFinished {
+            repo_id,
+            request,
+            shelve: None,
+            result: Err(Error::new(ErrorKind::CommitHeadChanged {
+                head: CommitId("ab12cd34".into()),
+                reason: Error::new(ErrorKind::Backend("fatal: Authentication failed".into())),
+            })),
+        }),
+    });
+    let activity = &state.repos[0].feedback.hook_activity[0];
+    assert!(
+        activity
+            .output
+            .iter()
+            .any(|chunk| chunk.text.contains("HEAD changed to ab12cd34"))
+    );
+    assert!(state.auth_prompt.is_none());
+    assert!(state.repos[0].pending.commit_retry.is_none());
+    assert!(
+        state.repos[0]
+            .feedback
+            .last_error
+            .as_deref()
+            .is_some_and(|s| s.contains("HEAD changed to ab12cd34"))
+    );
+    assert!(!effects.iter().any(|e| matches!(
+        e,
+        Effect::Commit { .. } | Effect::RepoCommand(RepoCommandEffect::SafePushAfterCommit { .. })
+    )));
+}
+
 /// The push after a commit follows the request that commit was made with,
 /// even when another commit was started before it finished.
 #[test]

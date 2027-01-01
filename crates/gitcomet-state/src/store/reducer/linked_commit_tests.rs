@@ -238,6 +238,42 @@ fn a_failed_submodule_commit_records_nothing_in_the_parent() {
 }
 
 #[test]
+fn an_interrupted_commit_with_a_changed_head_neither_pushes_nor_suggests_recommitting() {
+    for in_parent in [false, true] {
+        let mut state = state();
+        start(&mut state, true);
+        let error = Error::new(ErrorKind::CommitHeadChanged {
+            head: CommitId("new".into()),
+            reason: Error::new(ErrorKind::Cancelled),
+        });
+        let seq = state.notifications_seq;
+        if in_parent {
+            child_commit_finished(&clock(), &mut state, CHILD, &Ok(outcome("c1")));
+            let effects = recorded(
+                &clock(),
+                &RepositoryRuntimes::default(),
+                &mut state,
+                PARENT,
+                Err(error),
+            );
+            assert_eq!(safe_push_of(&effects), None);
+            assert_eq!(
+                notices(&state, seq),
+                vec!["lib is committed. Check the history of app to see if it was recorded."]
+            );
+        } else {
+            assert!(child_commit_finished(&clock(), &mut state, CHILD, &Err(error)).is_empty());
+            assert_eq!(
+                notices(&state, seq),
+                vec!["Check the history of lib. Nothing was recorded in app."]
+            );
+        }
+        assert!(state.linked_commit.is_none());
+        assert_eq!(state.repos[0].commit_in_flight, 0);
+    }
+}
+
+#[test]
 fn a_failed_recording_says_how_to_record_by_hand() {
     let mut state = state();
     start(&mut state, true);

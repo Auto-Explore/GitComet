@@ -875,9 +875,12 @@ with them:
 - **Leave and commit** commits and leaves the changes as they are.
 
 The stash runs as part of the commit, so if it fails nothing is committed.
-If the commit fails, the shelved changes go back into the submodules,
-unstaged. Retrying after a sign-in shelves them again. If they cannot go
-back, an error names the submodules whose stash still holds them.
+If the commit fails or you stop it before `HEAD` changes, the shelved
+changes go back into the submodules, unstaged. Retrying after a sign-in
+shelves them again. If they cannot go back, an error names the submodules
+whose stash still holds them. If a hook stops after `HEAD` changes,
+GitComet reports the new tip, leaves the changes stashed and stops any
+follow-up push. Check the history before trying to commit again.
 Untracked files stay where they are. An amend does not ask. The answer applies to the tab that asked; if another
 tab is active by then, nothing is committed.
 
@@ -917,16 +920,17 @@ tab, or cancelling a sign-in the commit waits on, ends the recording.
 
 ## Skip Git hooks
 
-Open the commit button's options menu and turn on **Skip Git hooks** (`H`) to
-commit with `--no-verify`. Git then skips the repository's `pre-commit` and
-`commit-msg` hooks; other hooks, such as `prepare-commit-msg` and
-`post-commit`, still run. With **Push after commit** on, that push also skips
-the `pre-push` hook. While the option is on, the commit button says so, for
-example **Commit without Hooks** or **Amend without Hooks and Push Safely**.
+Select **Skip hooks** under the commit message to commit with `--no-verify`.
+Git skips the repository's `pre-commit` and `commit-msg` hooks. Other hooks,
+including `prepare-commit-msg` and `post-commit`, still run. **Commit & Push**
+and **Amend & Push** also skip the `pre-push` hook. Pushes from the toolbar's
+Push menu always run hooks.
 
-The option stays on for later commits until you turn it off. It belongs to the
-window and is never saved, so a new window always runs hooks. Pushes from the
-toolbar's Push menu always run hooks.
+The option stays on in this window until you turn it off. The commit buttons
+say **without Hooks** while it's on. The command palette's **Commit Changes**
+dialog uses the same setting. It always makes a new local commit, even if
+**Amend previous commit** is selected in the form. A new window starts with
+hooks enabled.
 
 Git LFS uploads objects from its own `pre-push` hook. When a push after commit
 skips a `pre-push` hook Git would run, and the commits it publishes contain LFS

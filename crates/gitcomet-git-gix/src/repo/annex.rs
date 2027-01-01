@@ -691,7 +691,15 @@ impl super::GixRepo {
     }
 
     pub(super) fn run_annex_command(&self, command: &LargeFileCommand) -> Result<CommandOutput> {
-        let result = crate::util::with_shared_git_auth(|| self.run_annex_command_inner(command));
+        let result = crate::util::with_shared_git_auth(|| {
+            let output = self.run_annex_command_inner(command)?;
+            match command {
+                LargeFileCommand::AnnexAdd { paths } => self.refresh_unlocked_adds(Some(paths))?,
+                LargeFileCommand::AnnexRestage => self.refresh_unlocked_adds(None)?,
+                _ => {}
+            }
+            Ok(output)
+        });
         if result.is_err() && command.restages_after() {
             // After a failure or a cancel, which can kill git-annex before its
             // own restage. A fresh operation keeps a cancelled one's flag from
@@ -705,6 +713,73 @@ impl super::GixRepo {
             let _ = run_git_with_output(self.git_annex_action(&["restage"]), "git annex restage");
         }
         result
+    }
+
+    /// Adding unlocked content can write a pointer with no stat data and no
+    /// restage.log entry. Let Git verify those files once during the explicit
+    /// command. `add --refresh` updates only stats, even for later edits.
+    fn refresh_unlocked_adds(&self, selection: Option<&[PathBuf]>) -> Result<()> {
+        use gix::index::entry::{Flags, Mode};
+        let repo = self.repo();
+        let Some(workdir) = repo.workdir() else {
+            return Ok(());
+        };
+        // A normal locked add produces symlinks. No index scan is needed.
+        if selection.is_some_and(|paths| paths.iter().all(|path| workdir.join(path).is_symlink()))
+            || !repo.index_path().try_exists()?
+        {
+            return Ok(());
+        }
+        let operation = gitcomet_core::git_operation::current();
+        if let Some(operation) = &operation {
+            operation.cancellation().check_cancelled()?;
+        }
+        let index = repo
+            .open_index()
+            .map_err(|error| backend(format!("read annex index: {error}")))?;
+        let selected = selection.map(|paths| {
+            paths
+                .iter()
+                .map(|path| {
+                    let path = path.strip_prefix(workdir).unwrap_or(path);
+                    path.strip_prefix(".").unwrap_or(path)
+                })
+                .collect::<rustc_hash::FxHashSet<_>>()
+        });
+        let mut paths = Vec::new();
+        for entry in index.entries() {
+            if entry.stat != Default::default()
+                || entry.stage_raw() != 0
+                || !matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE)
+                || entry
+                    .flags
+                    .intersects(Flags::SKIP_WORKTREE | Flags::ASSUME_VALID | Flags::INTENT_TO_ADD)
+            {
+                continue;
+            }
+            let key = entry.path(&index);
+            if let Some(selected) = &selected {
+                let path = gix::path::from_bstr(key)
+                    .map_err(|err| backend(format!("read annex path: {err}")))?;
+                if !path.ancestors().any(|part| selected.contains(part)) {
+                    continue;
+                }
+            }
+            if let Some(operation) = &operation {
+                operation.cancellation().check_cancelled()?;
+            }
+            if super::large_files::is_unlocked_annex_blob(&repo, entry.id) {
+                paths.push(key.as_ref());
+            }
+        }
+        if !paths.is_empty() {
+            let pathspec = super::patch::write_pathspec_file(paths)?;
+            let mut cmd = self.git_index_write_cmd();
+            cmd.args(["add", "--refresh"]);
+            crate::util::push_literal_pathspec_file(&mut cmd, pathspec.path());
+            run_git_with_output_until_done(cmd, "git add --refresh")?;
+        }
+        Ok(())
     }
 
     fn run_annex_command_inner(&self, command: &LargeFileCommand) -> Result<CommandOutput> {
@@ -1024,21 +1099,7 @@ impl super::GixRepo {
     /// runs the assistant until stopped, so it outlives the command runner's
     /// timeout. A thread reaps it when it exits.
     fn spawn_annex_webapp(&self) -> Result<CommandOutput> {
-        let mut cmd = self.git_annex_action(&["webapp"]);
-        cmd.stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        let mut child = cmd.spawn().map_err(|e| {
-            backend(format!("could not start git annex webapp: {e}"))
-                .with_source(e)
-                .with_context("start git annex webapp", Some(Path::new(cmd.get_program())))
-        })?;
-        std::thread::Builder::new()
-            .name("git-annex-webapp".into())
-            .spawn(move || {
-                let _ = child.wait();
-            })
-            .map_err(Error::from)?;
+        crate::util::start_git_service(self.git_annex_action(&["webapp"]), "git annex webapp")?;
         Ok(CommandOutput {
             command: "git annex webapp".to_string(),
             stdout: "Started the git-annex webapp; it opens in your browser.".to_string(),

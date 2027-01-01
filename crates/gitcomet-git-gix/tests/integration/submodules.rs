@@ -1617,6 +1617,67 @@ fn remove_submodule_cleans_custom_logical_name_metadata() {
     assert!(!parent_repo.join(".git/modules/custom").exists());
 }
 
+#[test]
+fn remove_submodule_keeps_local_large_file_stores_and_their_git_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source");
+    let parent = dir.path().join("parent");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir(&parent).unwrap();
+    init_repo_with_seed(&source, "a", "child\n", "child");
+    init_repo_with_seed(&parent, "b", "parent\n", "parent");
+
+    for (name, store) in [
+        ("annexed", "annex/objects"),
+        ("large", "lfs/objects"),
+        ("custom", "my store/objects"),
+        ("previous", "archive/old store/objects/aa/bb"),
+        ("shared-root", "objects/aa/bb"),
+        ("nested", "modules/inner/annex/objects"),
+    ] {
+        let path = Path::new("checkout");
+        add_submodule_raw(&parent, &source, path, Some(name));
+        run_git(&parent, &["commit", "-qm", "add submodule"]);
+        let checkout = parent.join(path);
+        run_git(&checkout, &["branch", "local-only"]);
+        if name == "custom" {
+            run_git(&checkout, &["config", "lfs.storage", "my store"]);
+        }
+        let module = parent.join(".git/modules").join(name);
+        let object = module.join(store).join("payload");
+        fs::create_dir_all(object.parent().unwrap()).unwrap();
+        fs::write(&object, b"local content").unwrap();
+        let expected = git_stdout(&checkout, &["rev-parse", "HEAD"]);
+        let opened = GixBackend.open(&parent).unwrap();
+        let result = opened.remove_submodule_with_output(path).unwrap();
+        assert_eq!(result.exit_code, Some(0));
+        assert!(!checkout.exists());
+        assert!(git_stdout(&parent, &["ls-files", "--", "checkout"]).is_empty());
+        assert!(local_submodule_config_entries(&parent).is_empty());
+        assert_eq!(
+            fs::read(&object).expect("keep local content"),
+            b"local content"
+        );
+        assert!(result.stdout.contains("preserve local data"));
+        assert!(module.join("HEAD").is_file());
+        assert!(module.join("config").is_file());
+        let git_dir = format!("--git-dir=.git/modules/{name}");
+        assert_eq!(
+            git_stdout(
+                &parent,
+                &[
+                    &git_dir,
+                    "--work-tree=.",
+                    "rev-parse",
+                    "refs/heads/local-only"
+                ]
+            ),
+            expected
+        );
+        run_git(&parent, &["commit", "-qm", "remove submodule"]);
+    }
+}
+
 /// `[z]` was a glob to the submodule commands: adding a submodule there
 /// failed because the tracked `z` "already exists in the index", and removing
 /// it ran `git rm -f -- [z]`, which also deleted `z`.

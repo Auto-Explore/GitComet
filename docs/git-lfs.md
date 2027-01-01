@@ -36,6 +36,10 @@ GitComet never polls the LFS server for locks. It loads them when the repository
 
 **Track this file in Git LFS** treats the filename literally, including spaces and brackets. When an already tracked file is converted, GitComet stages `.gitattributes` along with its new pointer.
 
+## Removing a submodule
+
+**Remove submodule** removes the checkout and stages its removal in the parent. When GitComet finds an LFS store or a custom `lfs.storage` setting, it keeps the submodule's Git directory and reports its path in the command output. This includes stores left behind after the setting changed. If you restore the submodule, set `lfs.storage` back to the original location to access those objects. Commit or save working changes before removing the checkout.
+
 ## Long transfers
 
 Git commands time out after five minutes without output (`GITCOMET_GIT_COMMAND_TIMEOUT_SECS` changes this). git-lfs prints no progress when it is not attached to a terminal, so GitComet reads its progress file instead. A transfer that keeps reporting progress is never cut off, however long it takes.

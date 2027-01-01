@@ -166,7 +166,7 @@ Compatibility note:
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
-| Commit staged changes | `Cmd-Enter` | `Ctrl-Enter` | Commit message input only, and only when the Commit action is enabled. |
+| Commit staged changes | `Cmd-Enter` | `Ctrl-Enter` | In the commit message input or the Commit Changes dialog, when the Commit action is enabled. |
 | Commit staged changes and push | `Cmd-Shift-Enter` | `Ctrl-Shift-Enter` | Commit message input only, and only when the Commit & Push action is enabled. |
 | Summary to Description | `Tab`, `Enter`, `Down` | `Tab`, `Enter`, `Down` | `Tab` or `Enter` anywhere in the Summary, `Down` on its last row. The caret goes to the start of the Description. |
 | Description to Summary | `Shift-Tab`, `Backspace`, `Up` | `Shift-Tab`, `Backspace`, `Up` | `Shift-Tab` anywhere in the Description, `Backspace` at its start, `Up` on its first row. The caret goes to the end of the Summary. |

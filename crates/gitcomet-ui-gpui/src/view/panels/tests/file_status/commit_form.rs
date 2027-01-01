@@ -1412,6 +1412,44 @@ fn amend_cannot_turn_on_while_a_commit_runs(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn amend_can_only_be_turned_off_during_a_cherry_pick(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::hover_tooltip;
+    use gitcomet_core::services::SequencerState;
+    use gitcomet_state::model::Loadable;
+
+    let (view, cx) = new_commit_view(cx);
+    let mut repo = amendable_repo(73);
+    let id = repo.id;
+    commit_box_window(cx, &view, app_state_with_repo(repo.clone(), id));
+    set_commit_box_text(cx, &view, "resolution");
+    toggle_amend(cx, &view);
+    assert_eq!(commit_box_text_of(cx, &view), "head subject");
+
+    repo.sequencer_state = Loadable::Ready(SequencerState::CherryPick);
+    repo.rebase_in_progress = Loadable::Ready(true);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            push_test_state(this, app_state_with_repo(repo, id), cx);
+        });
+    });
+    cx.run_until_parked();
+
+    toggle_amend(cx, &view);
+    assert_eq!(commit_box_text_of(cx, &view), "resolution");
+    toggle_amend(cx, &view);
+    assert_eq!(commit_box_text_of(cx, &view), "resolution");
+    assert_eq!(
+        hover_tooltip(cx, "commit_amend_toggle").as_deref(),
+        Some("Finish the cherry-pick before amending a commit.")
+    );
+    submit_commit_box(cx, &view);
+    cx.update(|_window, app| {
+        let pane = view.read(app).details_pane.read(app);
+        assert!(!pane.pending_commits[&id].amend);
+    });
+}
+
+#[gpui::test]
 fn switching_repo_while_amending_keeps_the_pre_amend_draft(cx: &mut gpui::TestAppContext) {
     let (view, cx) = new_commit_view(cx);
     let (repo_a_id, repo_b_id) = (

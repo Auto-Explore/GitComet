@@ -218,6 +218,20 @@ pub fn current() -> Option<GitOperationContext> {
     CURRENT_OPERATION.with(|slot| slot.borrow().clone())
 }
 
+/// Run only the cleanup needed to undo an interrupted operation. The user's
+/// stop request must not also prevent the rollback. Keep its hook events and
+/// output on the original operation, and leave command timeouts in effect.
+pub fn with_rollback<T>(run: impl FnOnce() -> T) -> T {
+    let Some(operation) = current() else {
+        return run();
+    };
+    let rollback = GitOperationContext::new(Arc::clone(&operation.inner.label), move |_, event| {
+        operation.emit(event);
+    });
+    let _scope = attach(&rollback);
+    run()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,6 +267,21 @@ mod tests {
             assert_eq!(current().map(|context| context.id()), Some(inner.id()));
         }
         assert_eq!(current().map(|context| context.id()), Some(outer.id()));
+    }
+
+    #[test]
+    fn rollback_keeps_the_operation_events_and_restores_its_cancellation() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let context = GitOperationContext::new("commit", move |id, _| tx.send(id).unwrap());
+        let _scope = attach(&context);
+        assert!(cancel(context.id()));
+        with_rollback(|| {
+            let rollback = current().unwrap();
+            assert!(!rollback.is_cancelled());
+            rollback.emit(GitOperationEvent::CommandStarted);
+        });
+        assert_eq!(rx.try_recv().unwrap(), context.id());
+        assert!(current().unwrap().is_cancelled());
     }
 
     #[test]

@@ -23,13 +23,36 @@ fn has_first_operation_lease(method: &syn::ImplItemFn) -> bool {
     let syn::Expr::Try(guard) = init.expr.as_ref() else {
         return false;
     };
-    matches!(
-        guard.expr.as_ref(),
-        syn::Expr::MethodCall(call)
-            if call.method == "operation_lease"
-                && call.args.is_empty()
-                && matches!(call.receiver.as_ref(), syn::Expr::Path(path) if path.path.is_ident("self"))
-    )
+    let syn::Expr::MethodCall(call) = guard.expr.as_ref() else {
+        return false;
+    };
+    if !matches!(call.receiver.as_ref(), syn::Expr::Path(path) if path.path.is_ident("self")) {
+        return false;
+    }
+
+    // Lease validation can run Git. An override with a cancellation token
+    // must pass that same token to the lease before doing any other work.
+    let token = method.sig.inputs.iter().find_map(|input| {
+        let syn::FnArg::Typed(arg) = input else {
+            return None;
+        };
+        let Type::Reference(reference) = arg.ty.as_ref() else {
+            return None;
+        };
+        let Type::Path(path) = reference.elem.as_ref() else {
+            return None;
+        };
+        (path.path.segments.last()?.ident == "CancellationToken").then_some(arg.pat.as_ref())
+    });
+    match token {
+        None => call.method == "operation_lease" && call.args.is_empty(),
+        Some(syn::Pat::Ident(token)) => {
+            call.method == "cancellable_operation_lease"
+                && call.args.len() == 1
+                && matches!(call.args.first(), Some(syn::Expr::Path(path)) if path.path.is_ident(&token.ident))
+        }
+        Some(_) => false,
+    }
 }
 
 #[test]
@@ -72,7 +95,7 @@ fn every_repository_result_override_holds_an_operation_lease() {
     }
     assert!(
         missing.is_empty(),
-        "repository calls without a lease: {missing:?}"
+        "repository calls without the expected lease: {missing:?}"
     );
     assert!(exclusive.is_subset(&implemented));
 
@@ -119,4 +142,28 @@ fn operation_inventory_rejects_missing_or_late_leases() {
     )
     .unwrap();
     assert!(has_first_operation_lease(&method));
+}
+
+#[test]
+fn cancellable_overrides_must_attach_the_callers_token_to_the_lease() {
+    let method = |lease: &str| {
+        syn::parse_str::<syn::ImplItemFn>(&format!(
+            "fn read(&self, stop: &services::CancellationToken) -> Result<()> {{
+                let _operation = {lease}?;
+                self.read()
+            }}"
+        ))
+        .unwrap()
+    };
+    assert!(has_first_operation_lease(&method(
+        "self.cancellable_operation_lease(stop)"
+    )));
+    for wrong in [
+        "self.operation_lease()",
+        "other.cancellable_operation_lease(stop)",
+        "self.cancellable_operation_lease(another)",
+        "self.cancellable_operation_lease(&CancellationToken::new())",
+    ] {
+        assert!(!has_first_operation_lease(&method(wrong)), "{wrong}");
+    }
 }

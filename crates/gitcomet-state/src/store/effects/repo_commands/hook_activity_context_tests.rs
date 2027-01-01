@@ -52,7 +52,7 @@ fn network_and_history_commands_have_specific_context() {
             hooks: GitHooks::Skip,
         })
         .as_deref(),
-        Some("feature/hooks → origin/main · skipping Git hooks")
+        Some("feature/hooks → origin/main · skipping pre-push")
     );
     assert_eq!(
         repo_command_context(&RepoCommandKind::SquashCommits {

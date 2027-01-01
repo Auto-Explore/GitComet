@@ -11,6 +11,7 @@ use gitcomet_core::domain::{
     FileConflictKind, FileStatus, FileStatusKind, RepoStatus, SubmoduleChanges, UpstreamDivergence,
 };
 use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::process::{GitVersion, current_git_runtime};
 use gitcomet_core::services::{CancellationToken, Result};
 use gix::error::ResultExt as _;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -23,6 +24,9 @@ mod worker_limit;
 #[cfg(test)]
 #[path = "status/cancellation_tests.rs"]
 mod cancellation_tests;
+
+#[cfg(all(test, unix))]
+mod filter_tests;
 
 #[cfg(test)]
 #[path = "status/refresh_tests.rs"]
@@ -161,6 +165,7 @@ impl GixRepo {
                 collect_index_worktree_status_direct(
                     &repo,
                     &snapshot,
+                    current_git_runtime().version(),
                     &self.stat_refreshed_index,
                     &mut unstaged,
                     cancellation,
@@ -204,6 +209,7 @@ impl GixRepo {
                 collect_index_worktree_status_direct(
                     &repo,
                     &snapshot,
+                    current_git_runtime().version(),
                     &self.stat_refreshed_index,
                     &mut unstaged,
                     cancellation,
@@ -871,6 +877,14 @@ pub(super) struct StatRefreshedIndex {
     /// of the file replaces the snapshot and drops the copy.
     base: gix::worktree::Index,
     index: gix::index::File,
+    // A cached size verified by a newer Git can hide a change after the
+    // user switches to an older executable without reopening the repository.
+    converts_resized: bool,
+}
+
+struct WorktreeIndex<'a> {
+    file: &'a gix::index::File,
+    converts_resized: bool,
 }
 
 /// Avoid a second large index for a few inexpensive content checks.
@@ -883,6 +897,7 @@ const STAT_REFRESH_SMALL_INDEX_ENTRIES: usize = 128;
 fn collect_index_worktree_status_direct(
     repo: &gix::Repository,
     snapshot: &StatusIndex,
+    git_version: Option<GitVersion>,
     stat_refresh: &std::sync::Mutex<Option<StatRefreshedIndex>>,
     unstaged: &mut Vec<FileStatus>,
     cancellation: &CancellationToken,
@@ -890,16 +905,20 @@ fn collect_index_worktree_status_direct(
     #[cfg(feature = "benchmarks")]
     let timing = crate::status_trace::StageTimer::new("index-snapshot");
     let index = &snapshot.index;
+    // Until the selected Git is known, keep changes visible that could block a rebase.
+    let converts_resized =
+        git_version.is_some_and(|version| version >= GitVersion::STATUS_CONVERTS_RESIZED);
     let refreshed = stat_refresh
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .take()
-        .filter(|refreshed| std::sync::Arc::ptr_eq(&refreshed.base, index));
-    // Every stat the walk records is read after this instant. gix compares
-    // the stamp with mtimes in whole seconds, and a write landing just after
-    // it can carry a coarser mtime from the second before (the file clock
-    // lags the wall clock), so the stamp stays one second back: such a write
-    // still compares racy, as it would against git's own index mtime.
+        .filter(|refreshed| {
+            refreshed.converts_resized == converts_resized
+                && std::sync::Arc::ptr_eq(&refreshed.base, index)
+        });
+    // Every stat the walk records is read after this instant. A write just
+    // after it can carry a coarser mtime from the second before (the file
+    // clock lags the wall clock). Keep that second within the racy window.
     let walk_started = filetime::FileTime::now();
     #[cfg(test)]
     let walk_started = tests::STAT_REFRESH_CLOCK.with(|clock| clock.get().unwrap_or(walk_started));
@@ -908,9 +927,12 @@ fn collect_index_worktree_status_direct(
     drop(timing);
     let result = collect_index_worktree_status_direct_from_index(
         repo,
-        refreshed
-            .as_ref()
-            .map_or(index, |refreshed| &refreshed.index),
+        WorktreeIndex {
+            file: refreshed
+                .as_ref()
+                .map_or(index, |refreshed| &refreshed.index),
+            converts_resized,
+        },
         unstaged,
         cancellation,
     )
@@ -936,7 +958,7 @@ fn collect_index_worktree_status_direct(
         // A fresh read cannot reuse stats by Arc identity on the next scan.
         return Ok(status);
     }
-    let refreshed = apply_stat_refresh(refreshed, index, changes, stamp);
+    let refreshed = apply_stat_refresh(refreshed, index, converts_resized, changes, stamp);
     *stat_refresh
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = refreshed;
@@ -949,6 +971,7 @@ fn collect_index_worktree_status_direct(
 fn apply_stat_refresh(
     refreshed: Option<StatRefreshedIndex>,
     base: &gix::worktree::Index,
+    converts_resized: bool,
     changes: Vec<IndexWorktreeApplyChange>,
     stamp: filetime::FileTime,
 ) -> Option<StatRefreshedIndex> {
@@ -974,13 +997,23 @@ fn apply_stat_refresh(
             StatRefreshedIndex {
                 base: base.clone(),
                 index: (***base).clone(),
+                converts_resized,
             }
         }
     };
+    // Moving the timestamp back would make previously resolved files racy
+    // again, forcing a fresh filter run or comparing annex content to its
+    // pointer. If the index is newer than our safety margin, retain the old
+    // entry for any newly checked file still inside that margin. It already
+    // caused a content check and must do so again on the next walk.
+    let previous = refreshed.index.timestamp();
     let entries = refreshed.index.entries_mut();
     for change in changes {
         match change {
             IndexWorktreeApplyChange::NewStat { entry_index, stat } => {
+                if previous > stamp && i64::from(stat.mtime.secs) >= stamp.unix_seconds() {
+                    continue;
+                }
                 if let Some(entry) = entries.get_mut(entry_index) {
                     entry.stat = stat;
                 }
@@ -992,13 +1025,13 @@ fn apply_stat_refresh(
             }
         }
     }
-    refreshed.index.set_timestamp(stamp);
+    refreshed.index.set_timestamp(previous.max(stamp));
     Some(refreshed)
 }
 
 fn collect_index_worktree_status_direct_from_index(
     repo: &gix::Repository,
-    index: &gix::index::File,
+    index: WorktreeIndex<'_>,
     unstaged: &mut Vec<FileStatus>,
     cancellation: &CancellationToken,
 ) -> Result<(DirectIndexWorktreeStatus, Vec<IndexWorktreeApplyChange>)> {
@@ -1059,7 +1092,7 @@ fn filesystem_cache_enabled(repo: &gix::Repository) -> bool {
 
 fn collect_index_worktree_status_direct_with_submodule<S>(
     repo: &gix::Repository,
-    index: &gix::index::File,
+    worktree_index: WorktreeIndex<'_>,
     dirwalk_options: gix::dirwalk::Options,
     unstaged: &mut Vec<FileStatus>,
     submodule: S,
@@ -1073,6 +1106,7 @@ where
 {
     #[cfg(feature = "benchmarks")]
     let timing = crate::status_trace::StageTimer::new("attributes-and-excludes");
+    let index = worktree_index.file;
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::new(ErrorKind::Backend("gix status missing workdir".into())))?;
@@ -1138,20 +1172,22 @@ where
     drop(timing);
     #[cfg(feature = "benchmarks")]
     let timing = crate::status_trace::StageTimer::new("worker-policy");
-    let thread_limit = worker_limit::for_index(repo, index, cancellation)?;
+    let thread_limit = worker_limit::for_index(
+        repo,
+        index,
+        &mut resource_cache.filter.worktree_filter,
+        cancellation,
+    )?;
     #[cfg(feature = "benchmarks")]
     drop(timing);
     #[cfg(feature = "benchmarks")]
     let timing = crate::status_trace::StageTimer::new("native-walk");
     let outcome = scan::index_as_worktree_with_untracked(
-        index,
+        repo,
+        worktree_index,
         workdir,
         &mut collector,
         submodule,
-        repo.objects
-            .clone()
-            .into_arc()
-            .expect("arc conversion always works"),
         &mut progress,
         gix::status::plumbing::index_as_worktree_with_renames::Context {
             pathspec,
@@ -1167,7 +1203,7 @@ where
             fs: fs_caps,
             thread_limit,
             fscache,
-            stat: repo.stat_options().map_err(|e| {
+            stat: super::large_files::worktree_stat_options(repo).map_err(|e| {
                 Error::new(ErrorKind::Backend(format!("gix status stat options: {e}")))
             })?,
         },
@@ -1606,28 +1642,28 @@ enum GitlinkAsk<'a> {
 
 const GITLINK_STATUS: &str = "git status --porcelain=v2";
 
-/// What one `git status` printed. `None` when Git could not say: the
-/// supplement is best-effort parity glue on top of the primary gix status,
-/// which then stands as it is.
+/// The gix walk deliberately skips submodule contents. A failed Git query
+/// leaves their status unknown, so it must fail the refresh too.
 fn gitlink_status_output(
     workdir: &Path,
     ask: GitlinkAsk<'_>,
     cancellation: &CancellationToken,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Vec<u8>> {
     cancellation.check_cancelled()?;
     let command = gitlink_status_command(workdir, ask);
-    match run_git_background_output(command, GITLINK_STATUS, cancellation) {
-        Ok(output) => Ok(output.status.success().then_some(output.stdout)),
-        // Also when the subprocess itself times out.
-        Err(err) if matches!(err.kind(), ErrorKind::Git(_)) => Ok(None),
-        Err(err) => Err(err),
+    let output = run_git_background_output(command, GITLINK_STATUS, cancellation)?;
+    if !output.status.success() {
+        return Err(crate::util::git_command_failed_error(
+            GITLINK_STATUS,
+            output,
+        ));
     }
+    Ok(output.stdout)
 }
 
 /// What changed in the submodule checked out at `path`, `None` when its
 /// gitlink is unmodified, from its status read as Git prints it: a checkout
 /// can hold any number of changed files, and none of them is kept.
-/// Unanswered counts as unchanged, as with [`gitlink_status_output`].
 fn checkout_changes(
     workdir: &Path,
     path: &Path,
@@ -1640,7 +1676,9 @@ fn checkout_changes(
         read_checkout_changes(std::io::BufReader::new(stdout), &recorded).map_err(Error::from)
     };
     match run_git_parsed_stdout_cancellable(command, GITLINK_STATUS, false, cancellation, read) {
-        Err(err) if matches!(err.kind(), ErrorKind::Git(_)) => Ok(None),
+        Err(error) if matches!(error.kind(), ErrorKind::Git(_)) => {
+            Err(error.with_context("read submodule status", Some(path)))
+        }
         result => result,
     }
 }
@@ -1846,7 +1884,7 @@ fn gitlink_query(
 
 struct GitlinkOutputs {
     /// What each query of this repository printed.
-    records: Vec<Result<Option<Vec<u8>>>>,
+    records: Vec<Result<Vec<u8>>>,
     /// The checkouts asked directly whose gitlink is modified.
     modified: Result<Vec<(PathBuf, SubmoduleChanges)>>,
 }
@@ -1884,7 +1922,7 @@ fn run_repository_query(
     workdir: &Path,
     query: RepositoryQuery,
     cancellation: &CancellationToken,
-) -> Vec<Result<Option<Vec<u8>>>> {
+) -> Vec<Result<Vec<u8>>> {
     let ask = |paths| gitlink_status_output(workdir, GitlinkAsk::Repository(paths), cancellation);
     match query {
         RepositoryQuery::Nothing => Vec::new(),
@@ -1954,9 +1992,7 @@ fn apply_gitlink_outputs(
         });
     }
     for output in outputs.records {
-        let Some(output) = output? else {
-            continue;
-        };
+        let output = output?;
         let mut records = output.split(|b| *b == 0).peekable();
         while let Some(record) = records.next() {
             if record.is_empty() {

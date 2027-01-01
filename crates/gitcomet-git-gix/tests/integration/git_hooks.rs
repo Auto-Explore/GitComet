@@ -214,6 +214,27 @@ fn push_after_commit_skips_the_pre_push_hook_only_when_asked() {
 }
 
 #[test]
+fn push_after_commit_uses_the_captured_commit_even_with_a_branch_named_after_it() {
+    let fixture = fixture();
+    let repo = GixBackend.open(&fixture.work).unwrap();
+    let base = head(&fixture.work);
+    stage_change(&fixture.work, "file.txt", "change\n");
+    repo.commit_with_hooks("change", None, GitHooks::Skip)
+        .unwrap();
+    let committed = head(&fixture.work);
+    let (target, set_upstream) = push_target(&repo, "main", Some(&base), &committed, GitHooks::Run);
+    git(
+        &fixture.work,
+        &["update-ref", &format!("refs/heads/{committed}"), &base],
+    );
+    fs::remove_file(fixture.work.parent().unwrap().join("hooks/pre-push")).unwrap();
+
+    repo.push_after_commit_with_hooks(&target, set_upstream, GitHooks::Run)
+        .unwrap();
+    assert_eq!(remote_branch(&fixture.remote, "main"), Some(committed));
+}
+
+#[test]
 fn push_after_commit_sets_upstream_without_running_the_pre_push_hook() {
     let fixture = fixture();
     git(&fixture.work, &["checkout", "-q", "-b", "topic"]);
@@ -420,7 +441,21 @@ done
 exec git "$@"
 "#,
         || {
-            for case in ["no hook", "hook not executable", "configured hook"] {
+            let pre_push = ("hook.refuse.event", "pre-push");
+            let disabled = ("hook.refuse.enabled", "off");
+            let enabled = ("hook.refuse.enabled", "true");
+            let clear = ("hook.refuse.event", "");
+            let other = ("hook.refuse.event", "commit-msg");
+            for (case, settings, uploads) in [
+                ("no hook", &[][..], false),
+                ("hook not executable", &[], false),
+                ("others only", &[], false),
+                ("configured hook", &[pre_push], true),
+                ("disabled", &[pre_push, disabled], false),
+                ("cleared", &[pre_push, clear, other], false),
+                ("restored", &[pre_push, clear, other, pre_push], true),
+                ("re-enabled", &[pre_push, disabled, enabled], true),
+            ] {
                 let fixture = fixture();
                 let hook = PathBuf::from(git(&fixture.work, &["config", "core.hooksPath"]))
                     .join("pre-push");
@@ -428,11 +463,20 @@ exec git "$@"
                     "hook not executable" => {
                         fs::set_permissions(&hook, fs::Permissions::from_mode(0o644)).unwrap()
                     }
+                    "others only" => {
+                        fs::set_permissions(&hook, fs::Permissions::from_mode(0o645)).unwrap();
+                        // Root can run it despite the missing owner execute bit.
+                        if rustix::fs::access(&hook, rustix::fs::Access::EXEC_OK).is_ok() {
+                            continue;
+                        }
+                    }
                     _ => fs::remove_file(&hook).unwrap(),
                 }
-                if case == "configured hook" {
-                    git(&fixture.work, &["config", "hook.refuse.event", "pre-push"]);
+                if !settings.is_empty() {
                     git(&fixture.work, &["config", "hook.refuse.command", "false"]);
+                    for &(key, value) in settings {
+                        git(&fixture.work, &["config", "--add", key, value]);
+                    }
                 }
                 let repo = GixBackend.open(&fixture.work).unwrap();
                 let base = head(&fixture.work);
@@ -452,7 +496,7 @@ exec git "$@"
                 let result =
                     repo.push_after_commit_with_hooks(&target, set_upstream, GitHooks::Skip);
 
-                if case == "configured hook" {
+                if uploads {
                     result.expect_err("the skipped hook could have uploaded the pointer");
                     assert_eq!(
                         remote_branch(&fixture.remote, "main").as_deref(),
@@ -754,6 +798,14 @@ fn push_after_commit_without_hooks_still_uploads_lfs_objects() {
             None
         };
         let (committed, remote_object) = commit_lfs_asset(&fixture, &repo);
+        if branch == "topic" {
+            // Both the LFS upload and the Git push must use the captured
+            // object even when a ref has the same spelling.
+            git(
+                &fixture.work,
+                &["update-ref", &format!("refs/tags/{committed}"), &base],
+            );
+        }
 
         let (target, set_upstream) =
             push_target(&repo, branch, pre_head, &committed, GitHooks::Skip);

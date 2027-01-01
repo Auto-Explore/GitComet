@@ -2,7 +2,9 @@
 //! use the real `git-lfs` filter (installed on every CI lane); annex fixtures
 //! are built by hand so they need no git-annex binary.
 
-use crate::git_cli::{git_cmd, git_command, git_stdout, git_stdout_raw, run_git};
+use crate::git_cli::{
+    git_cmd, git_command, git_stdout, git_stdout_raw, installed_git_version, run_git,
+};
 #[cfg(unix)]
 use crate::test_git_env;
 
@@ -11,6 +13,7 @@ use gitcomet_core::large_files::{
     LargeFileContent, LargeFilePointer, LargeFileSide, LargeFileWorktree,
 };
 use gitcomet_core::path_utils::canonicalize_or_original;
+use gitcomet_core::process::GitVersion;
 use gitcomet_core::services::{CancellationToken, ComparisonOptions, GitBackend};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
@@ -353,6 +356,65 @@ fn lfs_rows_report_pointer_worktree_and_presence() {
     );
     assert!(!unstaged.lockable);
     assert!(!files.unstaged.contains_key(Path::new("notes.txt")));
+}
+
+#[test]
+fn lfs_status_follows_pointer_and_content_swaps_without_an_index_refresh() {
+    if !git_lfs_available() {
+        return;
+    }
+    let version = installed_git_version().expect("probe Git before the first status scan");
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    init_repo(repo);
+    configure_lfs_filters(repo);
+    fs::write(repo.join(".gitattributes"), "*.bin filter=lfs -text\n").unwrap();
+    let path = repo.join("a.bin");
+    let content = [23u8; 4096];
+    fs::write(&path, content).unwrap();
+    run_git(repo, &["add", "."]);
+    run_git(repo, &["commit", "-qm", "LFS payload"]);
+    let opened = GixBackend.open(repo).unwrap();
+    let token = CancellationToken::new();
+    let pointer = git_stdout_raw(repo, &["cat-file", "blob", "HEAD:a.bin"]);
+    assert_ne!(pointer.len(), content.len());
+
+    // Both representations clean to the indexed pointer. Leave the old
+    // size in the index, as an external tool replacing just the file does.
+    // Before 2.98 Git reports these swaps as modified based on size alone.
+    let (porcelain, expected) = if version >= GitVersion::STATUS_CONVERTS_RESIZED {
+        ("", vec![])
+    } else {
+        (" M a.bin\0", vec![row("a.bin", FileStatusKind::Modified)])
+    };
+    for bytes in [pointer.as_bytes(), &content] {
+        let index = fs::read(repo.join(".git/index")).unwrap();
+        fs::write(&path, bytes).unwrap();
+        assert_eq!(
+            git_stdout_raw(
+                repo,
+                &["--no-optional-locks", "status", "--porcelain", "-z"]
+            ),
+            porcelain
+        );
+        let status = opened.status(&token).unwrap();
+        assert!(status.staged.is_empty());
+        assert_eq!(*status.unstaged, expected);
+        assert_eq!(opened.worktree_status(&token).unwrap(), expected);
+        assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index);
+        run_git(repo, &["add", "a.bin"]);
+    }
+    // A new payload too large to be a pointer and the wrong size for the
+    // indexed content cannot be clean. Do not copy it into the LFS store.
+    let objects = repo.join(".git/lfs/objects");
+    fs::rename(&objects, repo.join(".git/lfs/old-objects")).unwrap();
+    fs::create_dir(&objects).unwrap();
+    fs::write(&path, [42u8; 8192]).unwrap();
+    assert_eq!(
+        opened.worktree_status(&token).unwrap(),
+        vec![row("a.bin", FileStatusKind::Modified)]
+    );
+    assert_eq!(fs::read_dir(objects).unwrap().count(), 0);
 }
 
 /// A skip-smudge checkout leaves pointer text in the worktree and nothing in
@@ -880,7 +942,25 @@ fn external_diff_uses_local_lfs_content_above_the_text_preview_limit() {
     fs::write(root.join("a.bin"), &payload).unwrap();
     run_git(root, &["add", "a.bin"]);
     let pointer = git_stdout_raw(root, &["cat-file", "blob", ":a.bin"]);
-    assert!(pointer.starts_with("version https://git-lfs"));
+    let staged = gitcomet_core::lfs::parse_pointer(pointer.as_bytes()).expect("staged LFS pointer");
+    assert_eq!(staged.size, payload.len() as u64, "staged payload size");
+    let assert_content = |path: &Path| {
+        let actual = fs::read(path).unwrap();
+        if actual != payload {
+            // Distinguish an incorrect fixture object from a pointer left in
+            // the snapshot, without printing a 17 MiB assertion diff.
+            let object = root
+                .join(".git/lfs")
+                .join(gitcomet_core::lfs::object_relative_path(&staged.oid));
+            let stored = fs::read(object).map(|data| data == payload);
+            panic!(
+                "wrong content in {path:?}, expected {} bytes, got {}, raw pointer = {}, local object matches payload = {stored:?}",
+                payload.len(),
+                actual.len(),
+                actual == pointer.as_bytes(),
+            );
+        }
+    };
     fs::write(root.join("a.bin"), b"new payload").unwrap();
     let opened = GixBackend.open(root).unwrap();
     let compare = |directory: &Path| {
@@ -893,13 +973,14 @@ fn external_diff_uses_local_lfs_content_above_the_text_preview_limit() {
     };
     let snapshots = tempfile::tempdir().unwrap();
     let files = compare(snapshots.path()).unwrap();
-    assert!(fs::read(files.old).unwrap() == payload);
+    assert_content(&files.old);
     assert_eq!(fs::read(files.new).unwrap(), b"new payload");
 
-    fs::write(root.join("a.bin"), pointer).unwrap();
+    fs::write(root.join("a.bin"), &pointer).unwrap();
     let snapshots = tempfile::tempdir().unwrap();
     let files = compare(snapshots.path()).unwrap();
-    assert!(fs::read(files.new).unwrap() == payload);
+    assert_content(&files.old);
+    assert_content(&files.new);
 
     fs::remove_dir_all(root.join(".git/lfs/objects")).unwrap();
     let snapshots = tempfile::tempdir().unwrap();

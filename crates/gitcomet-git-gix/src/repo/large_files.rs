@@ -63,9 +63,8 @@ fn classify_git_form(bytes: &[u8]) -> Option<Classified> {
 }
 
 /// Drop the git-annex filter driver from this handle's in-memory config (never
-/// the file on disk). Background reads use it: git-annex's clean filter hashes
-/// whole files and writes its keys database, and `git status` does not run it
-/// for status either, reporting stale annexed files as modified instead.
+/// the file on disk). Git can run the filter even for status. Background reads
+/// must not let it hash whole files and write to the annex keys database.
 pub(crate) fn strip_annex_filter(repo: &mut gix::Repository) {
     let has_annex_filter = repo
         .config_snapshot()
@@ -89,6 +88,27 @@ pub(crate) const LFS_FILTER_DRIVER: &str = "lfs";
 
 /// The `filter` attribute value git-annex assigns, and its driver's name.
 pub(crate) const ANNEX_FILTER_DRIVER: &str = "annex";
+
+/// An unlock may finish in the same second as its index write. With the
+/// annex filter stripped, a content check compares the payload to its
+/// pointer and always finds a change. Use the full Unix stat timestamps
+/// to tell a completed unlock from a later edit. Leave coarse stat policies
+/// and explicit gitoxide settings alone.
+pub(super) fn worktree_stat_options(
+    repo: &gix::Repository,
+) -> gix::Result<gix::index::entry::stat::Options> {
+    let mut options = repo.stat_options()?;
+    let config = repo.config_snapshot();
+    if cfg!(unix)
+        && options.check_stat
+        && options.trust_ctime
+        && config.string("annex.uuid").is_some()
+        && config.boolean("gitoxide.core.useNsec").is_none()
+    {
+        options.use_nsec = true;
+    }
+    Ok(options)
+}
 
 pub(crate) fn lfs_filter_configured(config: &gix::config::File) -> bool {
     ["process", "clean"].iter().any(|key| {
@@ -278,6 +298,15 @@ fn index_classified(
     let entry = index.entry_by_path(key.as_ref())?;
     let is_symlink = entry.mode == gix::index::entry::Mode::SYMLINK;
     classify_blob(repo, entry.id, is_symlink)
+}
+
+pub(super) fn is_unlocked_annex_blob(repo: &gix::Repository, id: gix::ObjectId) -> bool {
+    matches!(
+        classify_blob(repo, id, false),
+        Some(Classified {
+            pointer: LargeFilePointer::Annex(_)
+        })
+    )
 }
 
 /// Where content lives locally: the LFS store, and git-annex's objects
@@ -616,16 +645,19 @@ impl super::GixRepo {
         let key = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path).ok()?);
         let entry = index.entry_by_path(key.as_ref())?;
         // A locked (symlink) entry replaced by a file is ordinary content.
-        if entry.mode == gix::index::entry::Mode::SYMLINK
-            || !matches!(
-                classify_blob(repo, entry.id, false)?.pointer,
-                LargeFilePointer::Annex(_)
-            )
-        {
+        if entry.mode == gix::index::entry::Mode::SYMLINK {
+            return None;
+        }
+        let LargeFilePointer::Annex(key) = classify_blob(repo, entry.id, false)?.pointer else {
+            return None;
+        };
+        // Git can zero the cached size of a racily modified file. Only the
+        // key itself can confirm that empty worktree content is correct.
+        if metadata.len() == 0 && key.size != Some(0) {
             return None;
         }
         // The key describes the file only while it is as `git annex add` left it.
-        let options = repo.stat_options().ok()?;
+        let options = worktree_stat_options(repo).ok()?;
         let unchanged = gix::index::fs::Metadata::from_path_no_follow(&full)
             .ok()
             .and_then(|metadata| gix::index::entry::Stat::from_fs(&metadata).ok())

@@ -243,6 +243,44 @@ fn remove_submodule_git_dir_removes_nested_module_and_prunes_empty_parents() {
 }
 
 #[test]
+fn remove_submodule_git_dir_keeps_shared_and_unreadable_repositories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let git = tmp.path().join(".git");
+    let module = git.join("modules/retained");
+    std::fs::create_dir_all(module.join("objects")).unwrap();
+    let config = module.join("config");
+    let check = || {
+        remove_submodule_git_dir(&git, Path::new("retained")).unwrap();
+        assert!(module.join("objects").is_dir());
+    };
+    check();
+    std::fs::write(&config, b"[invalid\n").unwrap();
+    check();
+    std::fs::write(&config, b"[core]\n\tbare = false\n").unwrap();
+    std::fs::create_dir_all(module.join("worktrees/another")).unwrap();
+    check();
+}
+
+#[test]
+fn submodule_cleanup_distinguishes_git_objects_from_inactive_lfs_stores() {
+    for (store, keep) in [
+        ("objects/0a", false),
+        ("objects/0a/ff", true),
+        ("former/nested/objects/12/ab", true),
+    ] {
+        let git = tempfile::tempdir().unwrap();
+        let module = git.path().join("modules/sub");
+        let payload = module.join(store).join("1234567890");
+        std::fs::create_dir_all(payload.parent().unwrap()).unwrap();
+        std::fs::write(&payload, b"content").unwrap();
+        std::fs::create_dir_all(module.join("objects/info/commit-graphs")).unwrap();
+        std::fs::write(module.join("config"), b"[lfs]\n\tstorage =\n").unwrap();
+        remove_submodule_git_dir(git.path(), Path::new("sub")).unwrap();
+        assert_eq!(payload.is_file(), keep, "{store}");
+    }
+}
+
+#[test]
 fn resolve_submodule_logical_name_rejects_names_that_escape_modules_dir() {
     for name in ["../../escape", "/tmp/gitcomet-victim"] {
         let tmp = tempfile::tempdir().expect("tempdir");

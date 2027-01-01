@@ -147,11 +147,20 @@ pub(in crate::view) fn merge_in_progress(repo: &RepoState) -> bool {
 }
 
 pub(in crate::view) fn amend_disabled_reason(repo: &RepoState) -> Option<&'static str> {
+    use gitcomet_core::services::SequencerState;
+
     if merge_in_progress(repo) {
         return Some("Finish the merge before amending a commit.");
     }
-    if matches!(repo.rebase_in_progress, Loadable::Ready(true)) {
-        return Some("Finish the rebase before amending a commit.");
+    match active_sequencer_state(repo) {
+        SequencerState::None => {}
+        SequencerState::CherryPick => {
+            return Some("Finish the cherry-pick before amending a commit.");
+        }
+        SequencerState::Revert => return Some("Finish the revert before amending a commit."),
+        SequencerState::RebaseOrApply => {
+            return Some("Finish the rebase or apply operation before amending a commit.");
+        }
     }
     if repo.detached_head_commit.is_some() {
         return None;

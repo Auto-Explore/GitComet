@@ -177,6 +177,90 @@ fn a_commit_that_fails_gives_the_shelved_changes_back() {
     assert_eq!(git_out(&child, &["stash", "list"]), "");
 }
 
+#[cfg(unix)]
+fn cancel_shelving_commit_in_hook(parent: &Path, hook: &str) -> Error {
+    use crate::msg::InternalMsg;
+    use gitcomet_core::git_operation::{self, GitOperationEvent};
+    gitcomet_core::test_support::script::install_hook(parent, hook, "#!/bin/sh\nsleep 5\n");
+    let (backend, mut repos, state) = open_parent(parent, |repo| repo);
+    let executor = super::super::executor::TaskExecutor::new(1);
+    let (tx, rx) = std::sync::mpsc::channel();
+    schedule_effect_with_state_for_test(
+        &executor,
+        &executor,
+        &backend,
+        &mut repos,
+        state,
+        tx,
+        shelving_commit(vec!["mods/child".into()]),
+    );
+    let mut cancelled = false;
+    for msg in rx {
+        match msg {
+            Msg::Internal(InternalMsg::GitOperationEvent {
+                operation_id,
+                event: GitOperationEvent::HookStarted { name, .. },
+                ..
+            }) if name == hook => {
+                assert!(git_operation::cancel(operation_id));
+                cancelled = true;
+            }
+            Msg::Internal(InternalMsg::GitOperationFinished {
+                message,
+                outer_outcome,
+                ..
+            }) => {
+                executor.join();
+                assert!(cancelled, "{hook} did not run");
+                assert_eq!(
+                    outer_outcome,
+                    crate::model::GitOperationOuterOutcome::Cancelled
+                );
+                let InternalMsg::CommitFinished { result, .. } = *message else {
+                    panic!("expected the commit result");
+                };
+                return result.unwrap_err();
+            }
+            _ => {}
+        }
+    }
+    panic!("expected a commit interrupted during a hook");
+}
+
+#[cfg(unix)]
+#[test]
+fn cancelling_a_pre_commit_hook_restores_the_shelved_changes() {
+    let (_dir, parent) = fixture();
+    let child = parent.join("mods/child");
+    let error = cancel_shelving_commit_in_hook(&parent, "pre-commit");
+    assert!(matches!(error.kind(), ErrorKind::Cancelled));
+    assert_eq!(git_out(&parent, &["log", "-1", "--format=%s"]), "add child");
+    assert_eq!(
+        fs::read_to_string(child.join("child.txt")).unwrap(),
+        "edited\n"
+    );
+    assert_eq!(git_out(&child, &["stash", "list"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn cancelling_a_post_commit_hook_reports_the_new_head_and_keeps_the_shelf() {
+    let (_dir, parent) = fixture();
+    let child = parent.join("mods/child");
+    let error = cancel_shelving_commit_in_hook(&parent, "post-commit");
+    let head = git_out(&parent, &["rev-parse", "HEAD"]);
+    assert_eq!(git_out(&parent, &["log", "-1", "--format=%s"]), "ship");
+    assert!(
+        matches!(error.kind(), ErrorKind::CommitHeadChanged { head: actual, .. } if actual.as_ref() == head)
+    );
+    assert!(error.to_string().contains(&head[..7]), "{error}");
+    assert_eq!(
+        fs::read_to_string(child.join("child.txt")).unwrap(),
+        "seed\n"
+    );
+    assert!(git_out(&child, &["stash", "list"]).contains("Shelved while committing"));
+}
+
 #[test]
 fn a_later_failed_shelve_gives_the_earlier_ones_back() {
     let (_dir, parent) = fixture();

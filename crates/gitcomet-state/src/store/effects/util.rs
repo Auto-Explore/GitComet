@@ -58,10 +58,6 @@ pub(super) fn single_line_context(value: impl AsRef<str>) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-/// Appended to a commit's or push's activity context when it runs with
-/// `--no-verify`.
-pub(super) const SKIPPING_HOOKS_CONTEXT: &str = "skipping Git hooks";
-
 pub(super) fn message_subject(message: &str) -> Option<String> {
     message
         .lines()
@@ -177,15 +173,19 @@ impl GitOperationTask {
 }
 
 fn outer_outcome<T>(result: &Result<T, Error>) -> GitOperationOuterOutcome {
-    match result {
-        Ok(_) => GitOperationOuterOutcome::Succeeded,
-        Err(error) => match error.kind() {
-            ErrorKind::Cancelled => GitOperationOuterOutcome::Cancelled,
-            ErrorKind::Git(failure) if failure.id() == GitFailureId::Timeout => {
-                GitOperationOuterOutcome::TimedOut
-            }
-            _ => GitOperationOuterOutcome::Failed,
-        },
+    let Err(error) = result else {
+        return GitOperationOuterOutcome::Succeeded;
+    };
+    let kind = match error.kind() {
+        ErrorKind::CommitHeadChanged { reason, .. } => reason.kind(),
+        kind => kind,
+    };
+    match kind {
+        ErrorKind::Cancelled => GitOperationOuterOutcome::Cancelled,
+        ErrorKind::Git(failure) if failure.id() == GitFailureId::Timeout => {
+            GitOperationOuterOutcome::TimedOut
+        }
+        _ => GitOperationOuterOutcome::Failed,
     }
 }
 

@@ -629,16 +629,73 @@ fn submit_palette_commit(
     message: &str,
 ) {
     cx.update(|window, app| {
+        crate::app::bind_text_input_keys_for_test(app);
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
                 host.open_popover_centered(PopoverKind::CommitPrompt { repo_id }, window, cx);
                 host.commit_prompt_message_input
                     .update(cx, |input, cx| input.set_text(message.to_string(), cx));
                 assert!(host.commit_prompt_disabled_reason(cx).is_none());
-                host.submit_commit_prompt(window, cx);
             });
         });
     });
+    crate::view::test_support::redraw(cx);
+    cx.simulate_keystrokes("secondary-enter");
+    cx.update(|_, app| {
+        assert!(!matches!(
+            view.read(app).popover_host.read(app).popover,
+            Some(PopoverKind::CommitPrompt { .. })
+        ));
+    });
+}
+
+#[gpui::test]
+fn palette_commit_uses_the_windows_hook_choice_but_never_amends(cx: &mut gpui::TestAppContext) {
+    use crate::test_support::git;
+    use gitcomet_core::services::GitBackend;
+    use gitcomet_core::test_support::{git_fixture::append_config, script::write_executable};
+    use gitcomet_git_gix::GixBackend;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    append_config(
+        root,
+        &[
+            ("user.name", "Test"),
+            ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
+            ("core.hooksPath", ".git/hooks"),
+        ],
+    );
+    git(root, &["commit", "-qm", "base", "--allow-empty"]);
+    std::fs::write(root.join("staged.txt"), "staged").unwrap();
+    git(root, &["add", "staged.txt"]);
+    std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+    write_executable(&root.join(".git/hooks/pre-commit"), "#!/bin/sh\nexit 1\n");
+    let repo_id = RepoId(34);
+    let (store, events) = AppStore::new_test(Arc::new(GixBackend));
+    store.disable_repo_monitors_for_test();
+    store.replace_snapshot_for_test(Arc::new(AppState {
+        repos: vec![committable_repo(repo_id, root.to_str().unwrap())],
+        active_repo: Some(repo_id),
+        ..AppState::test_default()
+    }));
+    store.insert_repo_for_test(repo_id, GixBackend.open(root).unwrap());
+    let (view, cx) = GitCometView::open_test_window(cx, store.clone(), events);
+    cx.update(|_, app| {
+        view.read(app).details_pane.clone().update(app, |pane, cx| {
+            pane.commit_amend_enabled = true;
+            pane.toggle_commit_skip_hooks(cx);
+        });
+    });
+
+    submit_palette_commit(&view, cx, repo_id, "palette");
+    super::branch::wait_until("the palette commit", || {
+        store.snapshot().repos[0].feedback.command_log_seq > 0
+    });
+    let history = git(root, &["log", "--format=%s"]);
+    assert_eq!(String::from_utf8(history).unwrap(), "palette\nbase\n");
 }
 
 #[gpui::test]
