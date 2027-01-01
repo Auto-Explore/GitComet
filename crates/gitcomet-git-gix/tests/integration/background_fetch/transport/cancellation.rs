@@ -210,6 +210,12 @@ impl Drop for PausedFetch {
 
 #[test]
 fn background_fetch_cancellation_reaps_the_process_tree_before_returning() {
+    if !crate::in_isolated_auth_test(
+        module_path!(),
+        "background_fetch_cancellation_reaps_the_process_tree_before_returning",
+    ) {
+        return;
+    }
     let root = tempfile::tempdir().expect("fixture directory");
     let remote = repository(root.path(), "remote");
     let first = commit(&remote, "first");

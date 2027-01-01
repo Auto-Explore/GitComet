@@ -347,9 +347,10 @@ mod transport {
         format!("'{}'", value.replace('\'', "'\\''"))
     }
 
+    /// Sets `key` for `local` in the user's own configuration, as only such a
+    /// setting may start a program in the background. Every test in the process
+    /// reads that configuration, so call this only from an isolated one.
     fn set_trusted_config(local: &Path, file: &Path, key: &str, value: &str) {
-        static GLOBAL_CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = GLOBAL_CONFIG_LOCK.lock().unwrap();
         git_stdout(
             local,
             &["config", "--file", file.to_str().unwrap(), key, value],
