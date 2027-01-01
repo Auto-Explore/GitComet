@@ -966,6 +966,84 @@ fn modified_rows(repo: &Path) -> usize {
 
 #[cfg(unix)]
 #[test]
+fn unlocked_add_refreshes_only_the_selected_literal_paths() {
+    require_annex!();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_annex_repo(dir.path());
+    run_git(&repo, &["config", "annex.addunlocked", "true"]);
+    let name = "[a].dat";
+    fs::write(repo.join("a.dat"), [1u8; 4096]).unwrap();
+    run_git(&repo, &["annex", "add", "-q", "--", "a.dat"]);
+    let sibling = || git_stdout_raw(&repo, &["ls-files", "--debug", "--", "a.dat"]);
+    let before = sibling();
+    fs::write(repo.join(name), [2u8; 4096]).unwrap();
+    fs::create_dir(repo.join("nested")).unwrap();
+    let child = "nested/with spaces.dat";
+    fs::write(repo.join(child), [3u8; 4096]).unwrap();
+    let opened = open(&repo);
+    let token = CancellationToken::new();
+    opened
+        .run_large_file_command(&LargeFileCommand::AnnexAdd {
+            paths: vec![name.into(), "./nested".into()],
+        })
+        .unwrap();
+    assert_eq!(sibling(), before);
+    let status = opened.status(&token).unwrap();
+    for path in [Path::new(name), Path::new(child)] {
+        assert!(!repo.join(path).is_symlink());
+        assert!(
+            status.staged.iter().any(|entry| entry.path == path),
+            "{status:?}"
+        );
+        assert!(
+            !status.unstaged.iter().any(|entry| entry.path == path),
+            "{status:?}"
+        );
+    }
+
+    fs::write(repo.join(name), [4u8; 4096]).unwrap();
+    assert!(
+        opened
+            .worktree_status(&token)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.path == Path::new(name))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn refresh_handles_external_unlocked_adds_without_staging_later_edits() {
+    require_annex!();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_annex_repo(dir.path());
+    run_git(&repo, &["config", "annex.addunlocked", "true"]);
+    for name in ["unchanged.dat", "edited.dat"] {
+        fs::write(repo.join(name), [1u8; 4096]).unwrap();
+        run_git(&repo, &["annex", "add", "-q", "--", name]);
+    }
+    // Reproduce an index written with no stat data, even on an annex
+    // version that refreshes it automatically.
+    for name in ["unchanged.dat", "edited.dat"] {
+        let id = git_stdout(&repo, &["rev-parse", &format!(":{name}")]);
+        run_git(&repo, &["update-index", "--cacheinfo", "100644", &id, name]);
+    }
+    fs::write(repo.join("edited.dat"), [2u8; 4096]).unwrap();
+    let before = git_stdout_raw(&repo, &["ls-files", "--stage"]);
+    let opened = open(&repo);
+    let token = CancellationToken::new();
+    opened
+        .run_large_file_command(&LargeFileCommand::AnnexRestage)
+        .unwrap();
+    let unstaged = opened.worktree_status(&token).unwrap();
+    assert_eq!(unstaged.len(), 1, "{unstaged:?}");
+    assert_eq!(unstaged[0].path, Path::new("edited.dat"));
+    assert_eq!(git_stdout_raw(&repo, &["ls-files", "--stage"]), before);
+    assert_eq!(fs::read(repo.join("edited.dat")).unwrap(), [2u8; 4096]);
+}
+
+#[cfg(unix)]
+#[test]
 fn refresh_restages_files_left_stale_by_an_interrupted_command() {
     require_annex!();
     let dir = tempfile::tempdir().unwrap();

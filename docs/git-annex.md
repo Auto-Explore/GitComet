@@ -34,7 +34,7 @@ The **Blame** toggle is disabled over annexed content, because blame describes w
 | Sync, get everything, switch to or leave an adjusted branch, add or enable a special remote, set numcopies, describe this repository, check content | Right-click the **git-annex** sidebar header |
 | Get from, copy to, move to or drop from one repository; mark as trusted, semitrusted or untrusted; describe; enable a special remote | Right-click a repository in the **git-annex** section |
 | Initialize git-annex in this clone | **git-annex** section, until the clone is initialized |
-| Refresh annexed files left stale | **git-annex** section when a cancelled or failed command left files reading as modified; also the header menu |
+| Refresh annexed files left stale | Command palette, under **git-annex**. When git-annex reports a pending refresh, the sidebar and header menu also offer it. |
 | Find unused content, then Drop or Drop without verified copies | Right-click the **git-annex** sidebar header |
 | Open git-annex webapp, Stop git-annex assistant | Right-click the **git-annex** sidebar header; Stop appears while the assistant runs |
 | Sync, pull, push, get all, check, adjust, leave adjusted, initialize, refresh, find unused content, open the webapp | Command palette, under **git-annex** |
@@ -74,5 +74,5 @@ backup directory=/media/usb/annex
 ## Troubleshooting
 
 - **A drop was refused.** Copy the file to another repository first, raise trust in a repository that has it, or lower numcopies with **Set number of copies**.
-- **Files read as modified after a cancelled download.** git-annex updates Git's index at the end of a command, which a cancel skips. GitComet refreshes it after every git-annex command it runs; for files left by other tools, use **Refresh** in the git-annex section.
+- **Files appear modified after a cancelled download or an unlocked add.** Git's index may lack the timestamps for the downloaded or added files. GitComet asks git-annex to restage after interrupted transfers and refreshes the metadata of unlocked files it adds. If another tool left files in this state, choose **Refresh Annexed Files Left Stale** in the command palette. This preserves staged content and leaves later edits unstaged.
 - **The git-annex section lists no repositories, or misses one.** The list comes from this clone's `git-annex` branch, so it is empty until the clone is initialized. Repositories another clone added appear once a git-annex pull or sync merges its `git-annex` branch; a plain fetch does not.

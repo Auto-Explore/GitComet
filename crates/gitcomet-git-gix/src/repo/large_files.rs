@@ -300,6 +300,15 @@ fn index_classified(
     classify_blob(repo, entry.id, is_symlink)
 }
 
+pub(super) fn is_unlocked_annex_blob(repo: &gix::Repository, id: gix::ObjectId) -> bool {
+    matches!(
+        classify_blob(repo, id, false),
+        Some(Classified {
+            pointer: LargeFilePointer::Annex(_)
+        })
+    )
+}
+
 /// Where content lives locally: the LFS store, and git-annex's objects
 /// directory, whose layout is hashed from each key.
 struct LocalStores {

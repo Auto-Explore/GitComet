@@ -707,6 +707,73 @@ impl super::GixRepo {
         result
     }
 
+    /// Adding unlocked content can write a pointer with no stat data and no
+    /// restage.log entry. Let Git verify those files once during the explicit
+    /// command. `add --refresh` updates only stats, even for later edits.
+    fn refresh_unlocked_adds(&self, selection: Option<&[PathBuf]>) -> Result<()> {
+        use gix::index::entry::{Flags, Mode};
+        let repo = self.repo();
+        let Some(workdir) = repo.workdir() else {
+            return Ok(());
+        };
+        // A normal locked add produces symlinks. No index scan is needed.
+        if selection.is_some_and(|paths| paths.iter().all(|path| workdir.join(path).is_symlink()))
+            || !repo.index_path().try_exists()?
+        {
+            return Ok(());
+        }
+        let operation = gitcomet_core::git_operation::current();
+        if let Some(operation) = &operation {
+            operation.cancellation().check_cancelled()?;
+        }
+        let index = repo
+            .open_index()
+            .map_err(|error| backend(format!("read annex index: {error}")))?;
+        let selected = selection.map(|paths| {
+            paths
+                .iter()
+                .map(|path| {
+                    let path = path.strip_prefix(workdir).unwrap_or(path);
+                    path.strip_prefix(".").unwrap_or(path)
+                })
+                .collect::<rustc_hash::FxHashSet<_>>()
+        });
+        let mut paths = Vec::new();
+        for entry in index.entries() {
+            if entry.stat != Default::default()
+                || entry.stage_raw() != 0
+                || !matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE)
+                || entry
+                    .flags
+                    .intersects(Flags::SKIP_WORKTREE | Flags::ASSUME_VALID | Flags::INTENT_TO_ADD)
+            {
+                continue;
+            }
+            let key = entry.path(&index);
+            if let Some(selected) = &selected {
+                let path = gix::path::from_bstr(key)
+                    .map_err(|err| backend(format!("read annex path: {err}")))?;
+                if !path.ancestors().any(|part| selected.contains(part)) {
+                    continue;
+                }
+            }
+            if let Some(operation) = &operation {
+                operation.cancellation().check_cancelled()?;
+            }
+            if super::large_files::is_unlocked_annex_blob(&repo, entry.id) {
+                paths.push(key.as_ref());
+            }
+        }
+        if !paths.is_empty() {
+            let pathspec = super::patch::write_pathspec_file(paths)?;
+            let mut cmd = self.git_index_write_cmd();
+            cmd.args(["add", "--refresh"]);
+            crate::util::push_literal_pathspec_file(&mut cmd, pathspec.path());
+            run_git_with_output_until_done(cmd, "git add --refresh")?;
+        }
+        Ok(())
+    }
+
     fn run_annex_command_inner(&self, command: &LargeFileCommand) -> Result<CommandOutput> {
         use LargeFileCommand as C;
         let os = |values: &[&str]| values.iter().map(OsString::from).collect::<Vec<_>>();
@@ -817,7 +884,11 @@ impl super::GixRepo {
                 self.run_annex_json(&os(&["unlock"]), paths, "git annex unlock")
             }
             C::AnnexLock { paths } => self.run_annex_json(&os(&["lock"]), paths, "git annex lock"),
-            C::AnnexAdd { paths } => self.run_annex_json(&os(&["add"]), paths, "git annex add"),
+            C::AnnexAdd { paths } => {
+                let result = self.run_annex_json(&os(&["add"]), paths, "git annex add")?;
+                self.refresh_unlocked_adds(Some(paths))?;
+                Ok(result)
+            }
             C::AnnexPull { content } => self.run_annex_one_way(true, *content),
             C::AnnexPush { content } => self.run_annex_one_way(false, *content),
             C::AnnexSync { content: c } => {
@@ -916,7 +987,11 @@ impl super::GixRepo {
                 self.run_annex_plain(&["numcopies"], &[copies.as_str()], "git annex numcopies")
             }
             C::AnnexFsck => self.run_annex_plain(&["fsck", "--fast"], &[], "git annex fsck"),
-            C::AnnexRestage => self.run_annex_plain(&["restage"], &[], "git annex restage"),
+            C::AnnexRestage => {
+                let result = self.run_annex_plain(&["restage"], &[], "git annex restage")?;
+                self.refresh_unlocked_adds(None)?;
+                Ok(result)
+            }
             C::AnnexDropUnused { unused, force } => {
                 if unused.entries.is_empty() {
                     return Err(backend("No unused content was selected"));
