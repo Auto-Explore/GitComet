@@ -346,6 +346,19 @@ fn macos_app_menus_use_gitcomet_terminology_and_actions() {
 }
 
 #[test]
+fn macos_finds_its_system_menus_by_role() {
+    let menus = macos_app_menus_with_external_editor(false);
+    let window = menus
+        .iter()
+        .find(|menu| menu.role == Some(MenuRole::Window));
+    assert_eq!(window.expect("Window menu").name, "Window");
+    #[cfg(target_os = "macos")]
+    assert!(menus[0].items.iter().any(
+        |item| matches!(item, MenuItem::Submenu(menu) if menu.role == Some(MenuRole::Services))
+    ));
+}
+
+#[test]
 fn macos_file_menu_hides_unconfigured_external_editor_action() {
     let menus = macos_app_menus_with_external_editor(false);
     let file_menu = menus

@@ -4,9 +4,9 @@ use gpui::{
     AnyWindowHandle, App, AppContext, AvailableSpace, BackgroundExecutor, Bounds, Capslock,
     ClipboardItem, ClipboardKind, Context, Element, Entity, InputEvent, Keystroke, Modifiers,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Render, Size, TestAppContext, TestPlatform, TestWindow, Window, WindowContext, WindowId,
+    PlatformWindow as _, Point, Render, Size, TestAppContext, TestPlatform, TestWindow, Window,
+    WindowContext,
 };
-use rustc_hash::FxHashMap;
 use std::ops::Deref;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -31,28 +31,7 @@ pub fn draw_changed_windows(cx: &mut TestAppContext) {
                 // the picture, so the error it returns says nothing.
                 let _ = window.capture_screenshot(cx);
             });
-            keep_size(window, cx);
         }
-    }
-}
-
-/// The size a test gave each window with [`VisualTestContext::simulate_resize`].
-#[derive(Default)]
-struct KeptSizes(FxHashMap<WindowId, Size<Pixels>>);
-crate::global_state!(KeptSizes);
-
-/// Turns down what `window` asked for in place of the size it has to keep,
-/// before GPUI delivers it.
-fn keep_size(window: AnyWindowHandle, cx: &mut TestAppContext) {
-    let kept = cx.read_app(|app| {
-        let sizes = app.try_global::<KeptSizes>()?;
-        sizes.0.get(&window.window_id()).copied()
-    });
-    if let Some(kept) = kept
-        && let Ok(size) = cx.update_window(window, |_, window, _| window.bounds().size)
-        && size != kept
-    {
-        gpui::VisualTestContext::from_window(window, cx).simulate_resize(kept);
     }
 }
 
@@ -381,25 +360,35 @@ impl VisualTestContext {
     /// tiling window manager.
     #[track_caller]
     pub fn simulate_resize(&mut self, size: Size<Pixels>) {
-        self.step(|cx| {
-            let window = cx.window_handle().window_id();
-            cx.update_app(|app| {
-                crate::globals::update_default(app, |sizes: &mut KeptSizes| {
-                    sizes.0.insert(window, size)
-                })
-            });
-            cx.simulate_resize(size);
-        });
+        self.resize(size, Some(size));
     }
 
     /// Gives the window `size`, which it may still change.
     #[track_caller]
     pub fn simulate_floating_resize(&mut self, size: Size<Pixels>) {
+        self.resize(size, None);
+    }
+
+    /// Gives the window `size`. If it has to keep one, whatever it asks for is
+    /// turned down before GPUI hears of it.
+    #[track_caller]
+    fn resize(&mut self, size: Size<Pixels>, kept: Option<Size<Pixels>>) {
+        let context = self.context.clone();
         self.step(|cx| {
-            let window = cx.window_handle().window_id();
-            cx.update_app(|app| {
-                crate::globals::update(app, |sizes: &mut KeptSizes| sizes.0.remove(&window))
-            });
+            let window = cx.window_handle();
+            let mut app = cx.update(|_, app| app.to_async());
+            cx.platform_window().on_resize(Box::new(move |size, _| {
+                if let Some(kept) = kept
+                    && kept != size
+                {
+                    // This callback does not hear of the change that it makes.
+                    if let Some(cx) = context.upgrade() {
+                        cx.simulate_resize(kept);
+                    }
+                    return;
+                }
+                let _ = window.update(&mut app, |_, window, app| window.bounds_changed(app));
+            }));
             cx.simulate_resize(size);
         });
     }

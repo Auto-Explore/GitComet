@@ -830,7 +830,7 @@ fn split_test_shell(
             root.set_diff_placement(DiffPlacement::SplitBelow, cx)
         })
     });
-    cx.simulate_resize(gpui::size(px(1400.0), px(900.0)));
+    cx.simulate_floating_resize(gpui::size(px(1400.0), px(900.0)));
     test_support::redraw(cx);
     test_support::redraw(cx);
     let divider = cx
@@ -888,12 +888,11 @@ fn the_split_repaints_history_and_the_diff_separately(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn the_split_uses_its_new_height_on_the_first_frame(cx: &mut gpui::TestAppContext) {
     let (_view, cx, divider, _cache_guard) = split_test_shell(cx);
+    let growth = px(300.0);
+    let mut size = cx.update(|window, _| window.viewport_size());
+    size.height += growth;
+    cx.platform_window().simulate_resize(size);
     cx.update(|window, app| {
-        let growth = px(300.0);
-        let mut size = window.viewport_size();
-        size.height += growth;
-        window.resize(size);
-        window.bounds_changed(app);
         let _ = window.draw(app);
 
         // Look at this frame before GPUI flushes any notifications from its paint.

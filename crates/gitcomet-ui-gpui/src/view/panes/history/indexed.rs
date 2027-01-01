@@ -1753,11 +1753,11 @@ mod cancellation_tests {
 
     fn finish_background_before_publication(cx: &VisualTestContext) {
         let app = cx.app_context();
-        let scheduler = app.scheduler();
-        while scheduler.pending_task_counts().1 == 0 {
-            assert!(scheduler.tick(), "history computation must be queued");
+        let driver = app.driver();
+        while driver.pending_task_counts().1 == 0 {
+            assert!(driver.tick(), "history computation must be queued");
         }
-        while scheduler.tick_background_only() {}
+        while driver.tick_background_only() {}
     }
 
     #[gpui::test]

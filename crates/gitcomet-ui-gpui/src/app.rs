@@ -28,7 +28,7 @@ use gpui::{
     actions, point, px, size,
 };
 #[cfg(any(test, target_os = "macos"))]
-use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
+use gpui::{Menu, MenuItem, MenuRole, OsAction};
 use rustc_hash::{FxHashMap, FxHashSet};
 #[cfg(target_os = "macos")]
 use schemars::JsonSchema;

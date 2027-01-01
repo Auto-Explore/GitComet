@@ -164,6 +164,7 @@ pub(super) fn macos_app_menus_with_options(
             name: "Recent Repositories".into(),
             items: recent_repo_items,
             disabled: false,
+            role: None,
         }));
     }
     file_items.push(MenuItem::separator());
@@ -208,7 +209,9 @@ pub(super) fn macos_app_menus_with_options(
                 )
                 .disabled(!repository.can_open_settings),
                 MenuItem::separator(),
-                MenuItem::os_submenu("Services", SystemMenuType::Services),
+                #[cfg(target_os = "macos")]
+                MenuItem::submenu(Menu::new("Services").role(MenuRole::Services)),
+                #[cfg(target_os = "macos")]
                 MenuItem::separator(),
                 MenuItem::action(format!("Hide {name}"), Hide),
                 MenuItem::action("Hide Others", HideOthers),
@@ -217,11 +220,13 @@ pub(super) fn macos_app_menus_with_options(
                 MenuItem::action(format!("Quit {name}"), Quit),
             ],
             disabled: false,
+            role: None,
         },
         Menu {
             name: "File".into(),
             items: file_items,
             disabled: false,
+            role: None,
         },
         Menu {
             name: "Edit".into(),
@@ -236,11 +241,13 @@ pub(super) fn macos_app_menus_with_options(
                 MenuItem::os_action("Select All", crate::kit::SelectAll, OsAction::SelectAll),
             ],
             disabled: false,
+            role: None,
         },
         Menu {
             name: "View".into(),
             items: vec![MenuItem::action("Reflog", ShowReflog)],
             disabled: false,
+            role: None,
         },
         Menu {
             name: "Window".into(),
@@ -258,6 +265,7 @@ pub(super) fn macos_app_menus_with_options(
                 MenuItem::action("Toggle Full Screen", ToggleFullScreen),
             ],
             disabled: false,
+            role: Some(MenuRole::Window),
         },
     ]
 }

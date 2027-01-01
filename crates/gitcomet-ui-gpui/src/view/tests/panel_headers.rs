@@ -137,6 +137,7 @@ fn a_wide_details_header_widens_the_window_with_the_sidebar_collapsed(
     for _ in 0..3 {
         test_support::redraw(cx);
     }
+    cx.run_until_parked();
     cx.update(|window, app| {
         let view = view.read(app);
         let needed = view.pane_collapsed_width()
