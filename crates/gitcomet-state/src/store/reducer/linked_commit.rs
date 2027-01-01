@@ -178,6 +178,15 @@ pub(super) fn child_commit_finished(
             state.linked_commit = Some(plan.clone());
             record(state, &plan, SubmoduleRecord::New { message })
         }
+        Err(error) if matches!(error.kind(), ErrorKind::CommitHeadChanged { .. }) => {
+            let notice = format!(
+                "Check the history of {}. Nothing was recorded in {}.",
+                repo_name(state, plan.child),
+                repo_name(state, plan.parent)
+            );
+            end(inputs, state, Some(notice));
+            Vec::new()
+        }
         // A signing passphrase or sign-in retries the commit from its prompt.
         Err(_) if retried_by_auth_prompt(state, &plan) => Vec::new(),
         Err(_) => {
@@ -224,13 +233,22 @@ pub(super) fn recorded(
         return effects;
     };
     let (child, parent) = (repo_name(state, plan.child), repo_name(state, plan.parent));
-    let Ok(commit) = result else {
-        let notice = format!(
-            "{child} is committed, but recording it in {parent} failed. Stage {} in {parent} and commit to record it.",
-            plan.path.display()
-        );
-        end(inputs, state, Some(notice));
-        return effects;
+    let commit = match result {
+        Ok(commit) => commit,
+        Err(error) => {
+            let notice = if matches!(error.kind(), ErrorKind::CommitHeadChanged { .. }) {
+                format!(
+                    "{child} is committed. Check the history of {parent} to see if it was recorded."
+                )
+            } else {
+                format!(
+                    "{child} is committed, but recording it in {parent} failed. Stage {} in {parent} and commit to record it.",
+                    plan.path.display()
+                )
+            };
+            end(inputs, state, Some(notice));
+            return effects;
+        }
     };
     if !plan.push {
         let notice = match commit.post_head.as_ref() {

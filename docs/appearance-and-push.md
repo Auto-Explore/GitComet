@@ -875,9 +875,12 @@ with them:
 - **Leave and commit** commits and leaves the changes as they are.
 
 The stash runs as part of the commit, so if it fails nothing is committed.
-If the commit fails, the shelved changes go back into the submodules,
-unstaged. Retrying after a sign-in shelves them again. If they cannot go
-back, an error names the submodules whose stash still holds them.
+If the commit fails or you stop it before `HEAD` changes, the shelved
+changes go back into the submodules, unstaged. Retrying after a sign-in
+shelves them again. If they cannot go back, an error names the submodules
+whose stash still holds them. If a hook stops after `HEAD` changes,
+GitComet reports the new tip, leaves the changes stashed and stops any
+follow-up push. Check the history before trying to commit again.
 Untracked files stay where they are. An amend does not ask. The answer applies to the tab that asked; if another
 tab is active by then, nothing is committed.
 

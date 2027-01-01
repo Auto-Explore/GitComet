@@ -1076,6 +1076,55 @@ fn commit_finished_push_after_commit_enqueues_safe_push_only_on_success() {
     assert_eq!(state.repos[0].push_in_flight, 0);
 }
 
+#[test]
+fn commit_finished_after_head_moved_never_retries_or_pushes() {
+    let mut repos = RepositoryRuntimes::default();
+    let mut state = AppState::test_default();
+    let repo_id = RepoId(1);
+    repos.attach_repository_for_test(repo_id, Arc::new(DummyRepo::new("/tmp/repo")));
+    let mut repo = RepoState::new_opening(
+        repo_id,
+        RepoSpec {
+            workdir: PathBuf::from("/tmp/repo"),
+        },
+    );
+    let request = crate::model::CommitRequest {
+        message: "ship".into(),
+        amend: true,
+        push_after_commit: true,
+        hooks: gitcomet_core::services::GitHooks::Skip,
+    };
+    repo.pending.commit_retry = Some(request.clone());
+    state.repos.push(repo);
+    let effects = reduce(
+        &mut repos,
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            repo_id,
+            request,
+            shelve: None,
+            result: Err(Error::new(ErrorKind::CommitHeadChanged {
+                head: CommitId("ab12cd34".into()),
+                reason: Error::new(ErrorKind::Backend("fatal: Authentication failed".into())),
+            })),
+        }),
+    );
+    assert!(state.auth_prompt.is_none());
+    assert!(state.repos[0].pending.commit_retry.is_none());
+    assert!(
+        state.repos[0]
+            .feedback
+            .last_error
+            .as_deref()
+            .is_some_and(|s| s.contains("HEAD changed to ab12cd34"))
+    );
+    assert!(!effects.iter().any(|e| matches!(
+        e,
+        Effect::Commit { .. } | Effect::RepoCommand(RepoCommandEffect::SafePushAfterCommit { .. })
+    )));
+}
+
 /// The push after a commit follows the request that commit was made with,
 /// even when another commit was started before it finished.
 #[test]

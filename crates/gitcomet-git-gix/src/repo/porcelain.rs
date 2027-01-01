@@ -1361,7 +1361,20 @@ impl GixRepo {
     ) -> Result<CommitOperationOutcome> {
         let local_branch = self.current_branch_name()?;
         let pre_head = self.head_commit_id_impl()?;
-        commit()?;
+        if let Err(error) = commit() {
+            // A post-commit or post-rewrite hook can be interrupted after
+            // Git has written the commit. Never retry that as a rejection.
+            if let Ok(Some(head)) = self.head_commit_id_impl()
+                && pre_head.as_ref() != Some(&head)
+            {
+                return Err(Error::new(ErrorKind::CommitHeadChanged {
+                    head,
+                    reason: error.clone(),
+                })
+                .with_source(error));
+            }
+            return Err(error);
+        }
         Ok(CommitOperationOutcome {
             local_branch,
             pre_head,

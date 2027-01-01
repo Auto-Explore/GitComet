@@ -177,15 +177,19 @@ impl GitOperationTask {
 }
 
 fn outer_outcome<T>(result: &Result<T, Error>) -> GitOperationOuterOutcome {
-    match result {
-        Ok(_) => GitOperationOuterOutcome::Succeeded,
-        Err(error) => match error.kind() {
-            ErrorKind::Cancelled => GitOperationOuterOutcome::Cancelled,
-            ErrorKind::Git(failure) if failure.id() == GitFailureId::Timeout => {
-                GitOperationOuterOutcome::TimedOut
-            }
-            _ => GitOperationOuterOutcome::Failed,
-        },
+    let Err(error) = result else {
+        return GitOperationOuterOutcome::Succeeded;
+    };
+    let kind = match error.kind() {
+        ErrorKind::CommitHeadChanged { reason, .. } => reason.kind(),
+        kind => kind,
+    };
+    match kind {
+        ErrorKind::Cancelled => GitOperationOuterOutcome::Cancelled,
+        ErrorKind::Git(failure) if failure.id() == GitFailureId::Timeout => {
+            GitOperationOuterOutcome::TimedOut
+        }
+        _ => GitOperationOuterOutcome::Failed,
     }
 }
 

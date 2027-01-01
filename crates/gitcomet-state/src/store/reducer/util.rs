@@ -1873,6 +1873,9 @@ pub(super) fn format_error_for_user(error: &Error) -> String {
 }
 
 pub(super) fn format_failure_summary(label: &str, error: &Error) -> String {
+    if matches!(error.kind(), ErrorKind::CommitHeadChanged { .. }) {
+        return format!("{label} interrupted. {error}");
+    }
     if let Some((_git_command, details)) = try_format_git_backend_error(error) {
         return format!("{label} failed:\n\n{details}");
     }

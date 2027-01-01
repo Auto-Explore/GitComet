@@ -653,6 +653,7 @@ fn nested_failure_prunes_subtree(kind: &ErrorKind) -> bool {
         | ErrorKind::UnpushedSubmodulePointers(_)
         | ErrorKind::SubmoduleCheckoutBlocked(_) => true,
         ErrorKind::Cancelled
+        | ErrorKind::CommitHeadChanged { .. }
         | ErrorKind::RepositoryChanged
         | ErrorKind::BareConversionRecovery { .. } => false,
     }

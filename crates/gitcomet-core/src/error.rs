@@ -326,6 +326,15 @@ pub enum ErrorKind {
     NotARepository,
     #[error("Cancelled")]
     Cancelled,
+    /// A commit command failed after HEAD moved. A concurrent writer could
+    /// also have moved it, so neither retry nor publish automatically.
+    #[error(
+        "HEAD changed to {head} during the commit. Check the local history before retrying. {reason}"
+    )]
+    CommitHeadChanged {
+        head: crate::domain::CommitId,
+        reason: Error,
+    },
     #[error("Unsupported: {0}")]
     Unsupported(&'static str),
     #[error("Requires a working tree; this repository is bare.")]

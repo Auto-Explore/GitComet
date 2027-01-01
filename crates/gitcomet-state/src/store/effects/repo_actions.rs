@@ -1218,10 +1218,22 @@ pub(super) fn schedule_commit(
                     repo.commit_with_hooks(&message, identity.as_ref(), hooks)
                 }
             });
-            // Any failure gives the changes back; a sign-in retry shelves
-            // them again.
-            if result.is_err() {
-                give_back_shelved(&shelved, &report_stranded);
+            if let Err(error) = &result
+                && !shelved.is_empty()
+            {
+                if matches!(error.kind(), ErrorKind::CommitHeadChanged { .. }) {
+                    let paths = shelved
+                        .iter()
+                        .map(|entry| entry.path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    report_stranded(format!(
+                        "HEAD changed. The changes in {paths} remain stashed."
+                    ));
+                } else {
+                    // A sign-in retry shelves the changes again.
+                    give_back_shelved(&shelved, &report_stranded);
+                }
             }
             result
         },
@@ -1308,7 +1320,7 @@ fn shelve_submodule_changes(
             Err(error) => {
                 give_back_shelved(&shelved, report_stranded);
                 return Err(Error::new(ErrorKind::Backend(format!(
-                    "Stashing the changes in {} failed, so nothing was committed: {error}",
+                    "Stashing the changes in {} failed. Check its stash before retrying. Nothing was committed. {error}",
                     path.display()
                 ))));
             }
@@ -1330,23 +1342,25 @@ fn newest_stash(
 /// After the commit failed: applies and drops each shelved stash, and reports
 /// through `report_stranded` the submodules whose changes stay stashed.
 fn give_back_shelved(shelved: &[Shelved], report_stranded: &dyn Fn(String)) {
-    let stranded: Vec<String> = shelved
-        .iter()
-        .filter_map(|entry| {
-            let gate = super::super::mutation_gate::for_repo(entry.submodule.as_ref());
-            let _write = gate.write().unwrap_or_else(|error| error.into_inner());
-            let given_back = entry.submodule.stash_apply(&entry.stash).and_then(|()| {
-                let index = entry
-                    .submodule
-                    .stash_list(&CancellationToken::new())?
-                    .into_iter()
-                    .find(|stashed| stashed.id == entry.stash)
-                    .map(|stashed| stashed.index);
-                index.map_or(Ok(()), |index| entry.submodule.stash_drop(index))
-            });
-            given_back.err().map(|_| entry.path.display().to_string())
-        })
-        .collect();
+    let stranded: Vec<String> = gitcomet_core::git_operation::with_rollback(|| {
+        shelved
+            .iter()
+            .filter_map(|entry| {
+                let gate = super::super::mutation_gate::for_repo(entry.submodule.as_ref());
+                let _write = gate.write().unwrap_or_else(|error| error.into_inner());
+                let given_back = entry.submodule.stash_apply(&entry.stash).and_then(|()| {
+                    let index = entry
+                        .submodule
+                        .stash_list(&CancellationToken::new())?
+                        .into_iter()
+                        .find(|stashed| stashed.id == entry.stash)
+                        .map(|stashed| stashed.index);
+                    index.map_or(Ok(()), |index| entry.submodule.stash_drop(index))
+                });
+                given_back.err().map(|_| entry.path.display().to_string())
+            })
+            .collect()
+    });
     if !stranded.is_empty() {
         report_stranded(format!(
             "Nothing was committed, and the changes shelved in {} could not be put back. \
