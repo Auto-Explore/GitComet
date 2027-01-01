@@ -1,7 +1,7 @@
 //! Generic building blocks for clients preparing several related revisions.
 use super::GixRepo;
 use crate::util::{
-    git_workdir_cmd_for, push_read_only_diff_flags, run_git_capture, run_git_capture_cancellable,
+    git_index_write_cmd_for, git_workdir_cmd_for, run_git_capture, run_git_capture_cancellable,
     run_git_with_output, validate_hex_commit_id, validate_ref_like_arg,
 };
 use gitcomet_core::{
@@ -246,7 +246,7 @@ impl GixRepo {
                 "The replay boundary is not an ancestor of the prepared head",
             ));
         }
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.args([
             "-c",
             "rebase.updateRefs=false",
@@ -361,7 +361,7 @@ impl GixRepo {
                     .as_ref()
                     .ok_or_else(|| failed("A checked-out branch has no old tip"))?;
                 let from = if recover {
-                    let mut index_cmd = git_workdir_cmd_for(path);
+                    let mut index_cmd = git_index_write_cmd_for(path);
                     index_cmd.arg("write-tree");
                     let index_tree = run_git_capture(index_cmd, "git recovery index tree")?;
                     let tree = |revision: &CommitId| -> Result<String> {
@@ -378,7 +378,7 @@ impl GixRepo {
                             "Recovery found unexpected staged edits; files were preserved",
                         ));
                     };
-                    let mut tracked = git_workdir_cmd_for(path);
+                    let mut tracked = git_index_write_cmd_for(path);
                     // Compare contents against the recorded index, not HEAD:
                     // interrupted recovery may have already prepared the index.
                     // Porcelain diff also refreshes stale stat data for restored
@@ -543,7 +543,6 @@ pub(super) fn require_idle_checkout(
 
 pub(super) fn require_clean_checkout(path: &Path, cancellation: &CancellationToken) -> Result<()> {
     let mut status = git_workdir_cmd_for(path);
-    push_read_only_diff_flags(&mut status);
     status.args(["status", "--porcelain", "--untracked-files=all"]);
     if !run_git_capture_cancellable(status, "git status", cancellation)?.is_empty() {
         return Err(failed(format!(
@@ -555,7 +554,11 @@ pub(super) fn require_clean_checkout(path: &Path, cancellation: &CancellationTok
 }
 
 fn sync_tree(path: &Path, old: &CommitId, new: &CommitId, dry: bool) -> Result<CommandOutput> {
-    let mut cmd = git_workdir_cmd_for(path);
+    let mut cmd = if dry {
+        git_workdir_cmd_for(path)
+    } else {
+        git_index_write_cmd_for(path)
+    };
     cmd.args(["read-tree", "-u", "-m"]);
     if dry {
         cmd.arg("--dry-run");

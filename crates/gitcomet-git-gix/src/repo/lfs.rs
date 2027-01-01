@@ -42,6 +42,13 @@ impl super::GixRepo {
         cmd
     }
 
+    /// For `pull` and `checkout`, which write files and restage them.
+    fn git_lfs_checkout(&self, args: &[&str]) -> std::process::Command {
+        let mut cmd = self.git_index_write_cmd();
+        cmd.arg("lfs").args(args);
+        cmd
+    }
+
     pub(super) fn run_large_file_command_impl(
         &self,
         command: &LargeFileCommand,
@@ -109,7 +116,7 @@ impl super::GixRepo {
     /// check out just these paths.
     fn lfs_pull(&self, paths: &[PathBuf]) -> Result<CommandOutput> {
         if paths.is_empty() {
-            return run_git_with_output(self.git_lfs(&["pull"]), "git lfs pull");
+            return run_git_with_output(self.git_lfs_checkout(&["pull"]), "git lfs pull");
         }
         let patterns = paths
             .iter()
@@ -128,7 +135,7 @@ impl super::GixRepo {
             revisions.push(head.to_string());
         }
         let fetched = self.lfs_fetch_revisions(&patterns, revisions)?;
-        let mut checkout = self.git_lfs(&["checkout", "--"]);
+        let mut checkout = self.git_lfs_checkout(&["checkout", "--"]);
         // Checkout also accepts gitignore globs, not literal pathspecs.
         checkout.args(&patterns);
         let checked_out = run_git_with_output(checkout, "git lfs checkout")?;
@@ -335,7 +342,7 @@ impl super::GixRepo {
         if !renormalize.is_empty() {
             // The new attributes must be staged with the files they convert.
             // --renormalize implies -u and cannot add a new .gitattributes.
-            let mut attributes = self.git_workdir_cmd();
+            let mut attributes = self.git_index_write_cmd();
             attributes.args(["add", "--", ".gitattributes"]);
             // Updating the index can refresh other tracked files too, invoking
             // their clean filters before the explicit renormalization below.
@@ -343,7 +350,7 @@ impl super::GixRepo {
                 attributes,
                 "git add .gitattributes",
             )?);
-            let mut add = self.git_workdir_cmd();
+            let mut add = self.git_index_write_cmd();
             add.args(["add", "--renormalize"]);
             push_literal_paths(&mut add, renormalize);
             outputs.push(run_git_with_output_until_done(

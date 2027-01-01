@@ -621,9 +621,14 @@ impl GixRepo {
         })
     }
 
-    /// Returns a `Command` pre-configured with `git -C <workdir>`.
+    /// [`crate::util::git_workdir_cmd_for`] this repository's checkout.
     pub(super) fn git_workdir_cmd(&self) -> Command {
         util_git_workdir_cmd_for(&self.spec.workdir)
+    }
+
+    /// [`crate::util::git_index_write_cmd_for`] this repository's checkout.
+    pub(super) fn git_index_write_cmd(&self) -> Command {
+        crate::util::git_index_write_cmd_for(&self.spec.workdir)
     }
 
     /// A thread-local handle for one operation.
@@ -1234,7 +1239,7 @@ impl GitRepository for GixRepo {
     fn git_flow_abort_squash(&self) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        let mut command = self.git_workdir_cmd();
+        let mut command = self.git_index_write_cmd();
         command.args(["reset", "--merge", "HEAD"]);
         crate::util::run_git_with_output(command, "git reset --merge HEAD")
     }

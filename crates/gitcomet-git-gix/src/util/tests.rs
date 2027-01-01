@@ -1387,6 +1387,105 @@ fn repository_config_cannot_reenable_the_ext_protocol() {
     );
 }
 
+/// A committed `f` with an unstaged edit, in a repository whose config names
+/// a file monitor program that leaves `marker` behind when Git starts it.
+fn repo_with_file_monitor_marker() -> (tempfile::TempDir, PathBuf) {
+    let repo = tempfile::tempdir().expect("tempdir");
+    crate::test_support::init_test_repo(repo.path());
+    crate::test_support::write_file(repo.path(), "f", "one\n");
+    git_success(repo.path(), &["add", "f"]);
+    git_success(repo.path(), &["commit", "--quiet", "-m", "f"]);
+    crate::test_support::write_file(repo.path(), "f", "one\ntwo\n");
+
+    let shell_path = |path: &Path| path.to_string_lossy().replace('\\', "/");
+    let marker = repo.path().join(".git/file-monitor-ran");
+    let program = repo.path().join(".git/file-monitor");
+    gitcomet_core::test_support::script::write_executable(
+        &program,
+        &format!("#!/bin/sh\n: > '{}'\n", shell_path(&marker)),
+    );
+    let setting = format!("'{}'", shell_path(&program));
+    git_success(repo.path(), &["config", "core.fsmonitor", &setting]);
+    (repo, marker)
+}
+
+#[test]
+fn workdir_commands_do_not_start_a_file_monitor_the_repository_configures() {
+    let (repo, marker) = repo_with_file_monitor_marker();
+    for args in [
+        &["status", "--porcelain"][..],
+        &["diff", "--quiet"],
+        &["diff-tree", "-r", "HEAD"],
+        &["ls-files", "--modified"],
+        &["check-attr", "--all", "--", "f"],
+        &["blame", "--porcelain", "--", "f"],
+    ] {
+        let output = git_workdir_cmd_for(repo.path())
+            .args(args)
+            .output()
+            .expect("run git");
+        // `diff --quiet` exits 1 for the edit; anything else did not run.
+        assert!(
+            matches!(output.status.code(), Some(0 | 1)),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!marker.exists(), "git {args:?} started the file monitor");
+    }
+
+    // The marker is able to appear: the same command starts the monitor when
+    // it is built to keep it.
+    let output = git_index_write_cmd_for(repo.path())
+        .args(["status", "--porcelain"])
+        .output()
+        .expect("run git");
+    assert!(output.status.success());
+    assert!(marker.exists());
+}
+
+#[test]
+fn workdir_commands_answer_as_git_does_and_leave_the_index_file_alone() {
+    let repo = tempfile::tempdir().expect("tempdir");
+    crate::test_support::init_test_repo(repo.path());
+    crate::test_support::write_file(repo.path(), "f", "one\n");
+    git_success(repo.path(), &["add", "f"]);
+    git_success(repo.path(), &["commit", "--quiet", "-m", "f"]);
+    // Same content at another time: Git has to read the file to see that it
+    // is unchanged, and would record the new time in the index.
+    crate::test_support::set_file_mtime(
+        repo.path().join("f"),
+        filetime::FileTime::from_unix_time(1_000_000_000, 0),
+    )
+    .expect("set the file time");
+    let index = repo.path().join(".git/index");
+    let recorded = std::fs::read(&index).expect("read the index");
+
+    let status = git_workdir_cmd_for(repo.path())
+        .args(["status", "--porcelain"])
+        .output()
+        .expect("run git status");
+    assert!(status.status.success());
+    assert_eq!(String::from_utf8_lossy(&status.stdout), "");
+    assert_eq!(std::fs::read(&index).expect("read the index"), recorded);
+
+    let diff = git_workdir_cmd_for(repo.path())
+        .args(["diff", "--name-only"])
+        .output()
+        .expect("run git diff");
+    assert!(diff.status.success());
+    assert_eq!(String::from_utf8_lossy(&diff.stdout), "");
+
+    // The index is able to change: the same status rewrites it when it is
+    // built to.
+    std::fs::write(&index, &recorded).expect("restore the index");
+    let status = git_index_write_cmd_for(repo.path())
+        .args(["status", "--porcelain"])
+        .status()
+        .expect("run git status");
+    assert!(status.success());
+    assert_ne!(std::fs::read(&index).expect("read the index"), recorded);
+}
+
 #[test]
 fn configure_git_auth_prompt_sets_username_password_env() {
     let askpass = create_askpass_script().expect("askpass script creation");

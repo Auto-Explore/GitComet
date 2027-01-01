@@ -1640,13 +1640,11 @@ fn gitlink_status_command(workdir: &Path, ask: GitlinkAsk<'_>) -> std::process::
     match ask {
         GitlinkAsk::Repository(paths) => {
             let mut command = git_workdir_cmd_for(workdir);
-            crate::util::disable_fsmonitor(&mut command);
             // Untracked files here are gix's to find, and preparing to look
             // for them costs Git as much as the rest of a query for a few
             // paths. Told not to ignore anything in submodules, Git still
             // counts the untracked files inside them.
             command
-                .arg("--no-optional-locks")
                 .arg("status")
                 .arg("--porcelain=v2")
                 .arg("-z")
@@ -1660,7 +1658,6 @@ fn gitlink_status_command(workdir: &Path, ask: GitlinkAsk<'_>) -> std::process::
         GitlinkAsk::Checkout(path) => {
             let checkout = workdir.join(path);
             let mut command = git_workdir_cmd_for(&checkout);
-            crate::util::disable_fsmonitor(&mut command);
             // Git answers for this checkout or not at all, never for a
             // repository above it.
             if let Some(above) = checkout.parent() {
@@ -1672,7 +1669,6 @@ fn gitlink_status_command(workdir: &Path, ask: GitlinkAsk<'_>) -> std::process::
             // What Git runs in a submodule to tell whether it is dirty, and
             // the commit it has checked out.
             command
-                .arg("--no-optional-locks")
                 .arg("status")
                 .arg("--porcelain=2")
                 .arg("--branch")

@@ -21,13 +21,9 @@ impl<'a> TemporaryIndex<'a> {
 
     fn command(&self, name: &str) -> Command {
         let mut command = self.repo.git_workdir_cmd();
-        command.env("GIT_INDEX_FILE", &self.path).args([
-            "-c",
-            "core.splitIndex=false",
-            "-c",
-            "core.fsmonitor=false",
-            name,
-        ]);
+        command
+            .env("GIT_INDEX_FILE", &self.path)
+            .args(["-c", "core.splitIndex=false", name]);
         command
     }
 

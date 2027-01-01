@@ -1467,7 +1467,7 @@ impl GixRepo {
 
         let ff_flag = options.fast_forward.git_flag();
         let mut command_str = format!("git merge {ff_flag} --no-edit");
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.args(NO_COLOR_CONFIG)
             .arg("--no-pager")
             .arg("merge")
@@ -1597,7 +1597,7 @@ impl GixRepo {
         let reference_arg = crate::refs::local_branch_rev_arg(&self.repo(), reference)?;
 
         let command_str = format!("git merge --squash --no-commit {reference}");
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.args(NO_COLOR_CONFIG)
             .arg("--no-pager")
             .arg("merge")
