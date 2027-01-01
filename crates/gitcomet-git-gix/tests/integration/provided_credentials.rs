@@ -131,10 +131,7 @@ fn served_repository() -> Served {
 }
 
 fn login_challenge(server: &HttpRemote) -> AuthChallenge {
-    AuthChallenge::from_prompt(
-        GitAuthKind::UsernamePassword,
-        format!("Username for '{}': ", server.url()),
-    )
+    AuthChallenge::for_refused_credential(&server.url())
 }
 
 fn auth_outcome(error: &gitcomet_core::error::Error) -> Option<AuthOutcome> {

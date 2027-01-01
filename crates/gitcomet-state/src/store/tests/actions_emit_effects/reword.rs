@@ -21,6 +21,7 @@ fn signing_error(rejected: bool) -> Error {
         prompt: "Signing passphrase:".into(),
         key_path: None,
         key_fingerprint: None,
+        refused_credential_at: None,
     };
     Error::new(ErrorKind::Git(
         GitFailure::new(

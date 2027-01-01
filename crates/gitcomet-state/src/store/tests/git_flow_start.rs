@@ -531,6 +531,7 @@ fn needs_sign_in(command: &str) -> Error {
             prompt: "Username for 'https://example.com':".into(),
             key_path: None,
             key_fingerprint: None,
+            refused_credential_at: None,
         })),
     ))
 }

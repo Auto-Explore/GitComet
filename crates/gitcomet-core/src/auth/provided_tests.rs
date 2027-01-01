@@ -159,13 +159,14 @@ fn each_credential_becomes_three_settings_for_its_own_address_in_this_command_on
             .map(|(key, _)| key.as_str())
             .collect::<Vec<_>>(),
         [
-            "credential.https://forge.test/team/api.git.helper",
-            "credential.https://forge.test/team/api.git.helper",
-            "credential.https://forge.test/team/api.git.useHttpPath",
             "credential.https://other.test/team/web.helper",
             "credential.https://other.test/team/web.helper",
             "credential.https://other.test/team/web.useHttpPath",
-        ]
+            "credential.https://forge.test/team/api.git.helper",
+            "credential.https://forge.test/team/api.git.helper",
+            "credential.https://forge.test/team/api.git.useHttpPath",
+        ],
+        "the shorter address first, so that an address follows every one above it"
     );
     assert_eq!(settings[0].1, "", "the user's own helpers are reset first");
     assert!(settings[1].1.starts_with('!'), "{}", settings[1].1);
@@ -178,19 +179,19 @@ fn each_credential_becomes_three_settings_for_its_own_address_in_this_command_on
     );
     assert_eq!(
         set(&command, "GITCOMET_PROVIDED_USERNAME_0").as_deref(),
-        Some("x-access-token")
-    );
-    assert_eq!(
-        set(&command, "GITCOMET_PROVIDED_SECRET_0").as_deref(),
-        Some("first-test-token")
-    );
-    assert_eq!(
-        set(&command, "GITCOMET_PROVIDED_USERNAME_1").as_deref(),
         Some("oauth2")
     );
     assert_eq!(
-        set(&command, "GITCOMET_PROVIDED_SECRET_1").as_deref(),
+        set(&command, "GITCOMET_PROVIDED_SECRET_0").as_deref(),
         Some("second-test-token")
+    );
+    assert_eq!(
+        set(&command, "GITCOMET_PROVIDED_USERNAME_1").as_deref(),
+        Some("x-access-token")
+    );
+    assert_eq!(
+        set(&command, "GITCOMET_PROVIDED_SECRET_1").as_deref(),
+        Some("first-test-token")
     );
     assert_eq!(
         set(&command, "GITCOMET_PROVIDED_CREDENTIAL_LOG"),
@@ -250,6 +251,16 @@ fn nothing_to_provide_and_nothing_to_report_leaves_the_command_alone() {
     assert_eq!(command.get_envs().count(), 0);
 }
 
+/// The login typed once the server has refused the credential at `address`.
+fn typed_in_place_of(address: &str) -> PromptAuth {
+    PromptAuth::Explicit(StagedGitAuth {
+        kind: GitAuthKind::UsernamePassword,
+        username: Some("alice".into()),
+        secret: "typed-test-secret".into(),
+        challenge: Some(AuthChallenge::for_refused_credential(address)),
+    })
+}
+
 fn settings(command: &Command) -> Vec<(String, String)> {
     let count: usize = set(command, "GIT_CONFIG_COUNT")
         .expect("a setting count")
@@ -265,84 +276,180 @@ fn settings(command: &Command) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Each address the command has a helper for, with the login it prints.
+fn logins(command: &Command) -> Vec<(String, String, String)> {
+    settings(command)
+        .chunks(3)
+        .enumerate()
+        .map(|(index, of_one_address)| {
+            let address = of_one_address[2]
+                .0
+                .strip_prefix("credential.")
+                .and_then(|key| key.strip_suffix(".useHttpPath"))
+                .expect("the third setting of an address")
+                .to_owned();
+            let printed =
+                |prefix: &str| set(command, &format!("{prefix}{index}")).expect("a login");
+            (
+                address,
+                printed("GITCOMET_PROVIDED_USERNAME_"),
+                printed("GITCOMET_PROVIDED_SECRET_"),
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn a_typed_login_answers_for_the_credential_at_the_address_it_was_asked_for_only() {
-    const SECRETS: [&str; 4] = [
-        "api-test-token",
-        "lib-test-token",
-        "port-test-token",
-        "other-test-token",
+    const PROVIDED: [(&str, &str); 4] = [
+        ("https://forge.test/team/api.git", "api-test-token"),
+        ("https://forge.test/team/lib.git", "lib-test-token"),
+        ("https://forge.test:8443/team/api.git", "port-test-token"),
+        ("https://other.test/team/web", "other-test-token"),
     ];
     let credentials = || {
-        answering(vec![
-            credential_as(
-                "https://forge.test/team/api.git",
-                "x-access-token",
-                SECRETS[0],
-            ),
-            credential_as(
-                "https://forge.test/team/lib.git",
-                "x-access-token",
-                SECRETS[1],
-            ),
-            credential_as(
-                "https://forge.test:8443/team/api.git",
-                "x-access-token",
-                SECRETS[2],
-            ),
-            credential_as("https://other.test/team/web", "oauth2", SECRETS[3]),
-        ])
+        answering(
+            PROVIDED
+                .into_iter()
+                .map(|(address, secret)| credential_as(address, "x-access-token", secret))
+                .collect(),
+        )
     };
-    for (prompt, typed_over) in [
+    for (typed, typed_at, alone) in [
         (
-            "Username for 'https://forge.test/team/api.git': ",
-            [true, false, false, false],
+            typed_login("Username for 'https://forge.test/team/api.git': "),
+            Some("https://forge.test/team/api.git"),
+            false,
         ),
         (
-            "Username for 'https://forge.test:8443/team/api.git/': ",
-            [false, false, true, false],
+            typed_login("Username for 'https://forge.test:8443/team/api.git/': "),
+            Some("https://forge.test:8443/team/api.git"),
+            false,
         ),
-        ("Username for 'https://forge.test': ", [false; 4]),
-        ("Password for 'https://alice@forge.test': ", [false; 4]),
-        ("Username for 'https://forge.test/team': ", [false; 4]),
-        ("Username for 'https://forge.test/team/api': ", [false; 4]),
+        (
+            typed_in_place_of("https://forge.test/team/lib.git"),
+            Some("https://forge.test/team/lib.git"),
+            false,
+        ),
+        (
+            typed_login("Username for 'https://forge.test': "),
+            None,
+            false,
+        ),
+        (
+            typed_login("Password for 'https://alice@forge.test': "),
+            None,
+            false,
+        ),
+        (
+            typed_login("Username for 'https://forge.test/team/api': "),
+            None,
+            false,
+        ),
+        (
+            typed_in_place_of("https://forge.test/team/api"),
+            Some("https://forge.test/team/api"),
+            true,
+        ),
+        (
+            typed_in_place_of("https://forge.test"),
+            Some("https://forge.test"),
+            true,
+        ),
     ] {
         let mut command = fetch();
 
-        ProvidedGitCredentials::configure(&mut command, credentials(), Some(&typed_login(prompt)))
+        let PromptAuth::Explicit(StagedGitAuth { challenge, .. }) = &typed else {
+            panic!("a typed login");
+        };
+        let prompt = format!("{challenge:?}");
+        ProvidedGitCredentials::configure(&mut command, credentials(), Some(&typed))
             .expect("the log file is created")
             .expect("every credential stays configured");
 
-        assert_eq!(
-            set(&command, "GIT_CONFIG_COUNT").as_deref(),
-            Some("12"),
-            "{prompt}"
-        );
-        for (index, typed) in typed_over.into_iter().enumerate() {
-            let (username, secret) = if typed {
-                ("alice", "typed-test-secret")
-            } else if index == 3 {
-                ("oauth2", SECRETS[index])
-            } else {
-                ("x-access-token", SECRETS[index])
-            };
-            assert_eq!(
-                set(&command, &format!("GITCOMET_PROVIDED_USERNAME_{index}")).as_deref(),
-                Some(username),
-                "{prompt} {index}"
-            );
-            assert_eq!(
-                set(&command, &format!("GITCOMET_PROVIDED_SECRET_{index}")).as_deref(),
-                Some(secret),
-                "{prompt} {index}"
-            );
+        let mut expected: Vec<(String, String, String)> = PROVIDED
+            .into_iter()
+            .map(|(address, secret)| {
+                if typed_at == Some(address) {
+                    (
+                        address.to_owned(),
+                        "alice".to_owned(),
+                        "typed-test-secret".to_owned(),
+                    )
+                } else {
+                    (
+                        address.to_owned(),
+                        "x-access-token".to_owned(),
+                        secret.to_owned(),
+                    )
+                }
+            })
+            .collect();
+        if alone {
+            let address = typed_at.expect("the typed login's own address");
+            expected.push((
+                address.to_owned(),
+                "alice".to_owned(),
+                "typed-test-secret".to_owned(),
+            ));
+        }
+        let mut configured = logins(&command);
+        configured.sort();
+        expected.sort();
+        assert_eq!(configured, expected, "{prompt}");
+        for (address, secret) in PROVIDED {
             assert_eq!(
                 command.get_envs().any(|(_, value)| value
-                    .is_some_and(|value| value.to_string_lossy().contains(SECRETS[index]))),
-                !typed,
-                "{prompt} {index}: a replaced credential's secret stays out of the command"
+                    .is_some_and(|value| value.to_string_lossy().contains(secret))),
+                typed_at != Some(address),
+                "{prompt} {address}: a replaced credential's secret stays out of the command"
             );
         }
+    }
+}
+
+#[test]
+fn where_two_addresses_overlap_the_one_further_down_answers_for_its_own() {
+    const HOST: &str = "https://forge.test";
+    let whole_host = || credential_as(HOST, "host-user", "host-test-token");
+    let one_repository = || credential_as(TEAM_API, "x-access-token", "test-token");
+    for answer in [
+        answering(vec![whole_host(), one_repository()]),
+        answering(vec![one_repository(), whole_host()]),
+    ] {
+        let helper = Helper::answering(answer);
+
+        let (filled, api) = helper.fill("forge.test", Some(Path::new("team/api.git")));
+        assert!(filled, "{api}");
+        assert!(answered_with(&api, "x-access-token", "test-token"), "{api}");
+        let (filled, other) = helper.fill("forge.test", Some(Path::new("team/other.git")));
+        assert!(filled, "{other}");
+        assert!(
+            answered_with(&other, "host-user", "host-test-token"),
+            "{other}"
+        );
+    }
+}
+
+#[test]
+fn a_login_typed_in_place_of_a_credential_gone_since_leaves_the_credentials_around_it() {
+    let typed = typed_in_place_of("https://forge.test/team");
+    let retry = Helper::retrying(
+        answering(vec![
+            credential_as(TEAM_API, "x-access-token", "api-test-token"),
+            credential_as("https://forge.test", "host-user", "host-test-token"),
+        ]),
+        &typed,
+    );
+
+    for (path, username, secret) in [
+        ("team/api.git", "x-access-token", "api-test-token"),
+        ("team/other.git", "alice", "typed-test-secret"),
+        ("elsewhere/web.git", "host-user", "host-test-token"),
+    ] {
+        let (filled, output) = retry.fill("forge.test", Some(Path::new(path)));
+        assert!(filled, "{path}: {output}");
+        assert!(answered_with(&output, username, secret), "{path}: {output}");
     }
 }
 
@@ -509,6 +616,14 @@ impl Helper {
         )
     }
 
+    fn with_the_users_own_helper_holding_nothing(self) -> Self {
+        let called = shell_path(&self.users_helper_log());
+        self.with_the_users_setting(
+            "credential.helper",
+            &format!("!f() {{ echo \"$1\" >> '{called}'; }}; f"),
+        )
+    }
+
     fn users_helper_log(&self) -> std::path::PathBuf {
         self.home.path().join("own-helper-calls")
     }
@@ -664,9 +779,8 @@ fn a_credential_the_forge_rejected_asks_for_a_login_at_its_own_address() {
 
     assert_eq!(
         outcome,
-        AuthOutcome::Rejected(AuthChallenge::from_prompt(
-            GitAuthKind::UsernamePassword,
-            "Username for 'https://forge.test:8443/team/api.git': ",
+        AuthOutcome::Rejected(AuthChallenge::for_refused_credential(
+            "https://forge.test:8443/team/api.git"
         ))
     );
     assert_eq!(stderr, FAILED, "a rejected credential adds no note");
@@ -794,6 +908,113 @@ fn a_login_typed_for_a_whole_host_answers_where_no_credential_is_provided_only()
         answered_with(&asked, "alice", "typed-test-secret"),
         "{asked}"
     );
+}
+
+#[test]
+fn a_typed_login_still_answers_where_its_credential_is_no_longer_provided() {
+    let typed = typed_after_the_forge_refused(team_api(), "team/api.git");
+    for (answer, its_own_helper) in [
+        (GitCredentialAnswer::default(), false),
+        (
+            GitCredentialAnswer {
+                credentials: Vec::new(),
+                unavailable: vec!["The connection needs reconnecting.".into()],
+            },
+            false,
+        ),
+        (GitCredentialAnswer::default(), true),
+    ] {
+        let mut retry = Helper::retrying(answer.clone(), &typed);
+        if its_own_helper {
+            retry = retry.with_the_users_own_helper();
+        }
+
+        let (filled, output) = retry.fill("forge.test", Some(Path::new("team/api.git")));
+
+        assert!(filled, "{answer:?} {its_own_helper}: {output}");
+        assert!(
+            answered_with(&output, "alice", "typed-test-secret"),
+            "{answer:?} {its_own_helper}: {output}"
+        );
+        assert_eq!(retry.users_helper_calls(), "", "{answer:?}");
+    }
+}
+
+#[test]
+fn a_typed_login_the_forge_refuses_alone_asks_again_at_the_same_address() {
+    let typed = typed_after_the_forge_refused(team_api(), "team/api.git");
+    let PromptAuth::Explicit(StagedGitAuth { challenge, .. }) = &typed else {
+        panic!("a typed login");
+    };
+    let retry = Helper::retrying(GitCredentialAnswer::default(), &typed);
+    rejected(&retry, "forge.test", "team/api.git");
+    let mut stderr = FAILED.to_vec();
+
+    let outcome = retry
+        .provided()
+        .finish(AuthOutcome::NotRequested, b"", &mut stderr, false);
+
+    assert_eq!(Some(outcome), challenge.clone().map(AuthOutcome::Rejected));
+    assert_eq!(stderr, FAILED);
+}
+
+#[test]
+fn a_login_typed_in_place_of_a_whole_hosts_credential_answers_however_git_would_ask() {
+    const HOST: &str = "https://forge.test";
+    let whole_host = || answering(vec![credential_as(HOST, "host-user", "host-test-token")]);
+    let typed = typed_after_the_forge_refused(whole_host(), "team/api.git");
+    let retry = Helper::retrying(GitCredentialAnswer::default(), &typed)
+        .with_the_users_setting("credential.useHttpPath", "true");
+
+    let (filled, output) = retry.fill("forge.test", Some(Path::new("team/api.git")));
+
+    assert!(filled, "{output}");
+    assert!(
+        answered_with(&output, "alice", "typed-test-secret"),
+        "{output}"
+    );
+}
+
+#[test]
+fn a_login_typed_for_gits_own_prompt_is_still_kept_by_the_users_own_helper() {
+    let typed = typed_login("Username for 'https://forge.test/team/api.git': ");
+    let retry = Helper::retrying(GitCredentialAnswer::default(), &typed)
+        .with_the_users_setting("credential.useHttpPath", "true")
+        .with_the_users_own_helper_holding_nothing();
+    let path = Path::new("team/api.git");
+
+    let (filled, output) = retry.fill("forge.test", Some(path));
+    assert!(filled, "{output}");
+    assert!(
+        answered_with(&output, "alice", "typed-test-secret"),
+        "{output}"
+    );
+    retry.git_credential(
+        "approve",
+        &request(
+            "forge.test",
+            Some(path),
+            Some(("alice", "typed-test-secret")),
+        ),
+    );
+
+    assert_eq!(retry.users_helper_calls(), "get\nstore\n");
+}
+
+#[test]
+fn a_login_typed_for_a_whole_host_is_left_to_the_prompt_where_nothing_is_provided() {
+    let typed = typed_login("Username for 'https://forge.test': ");
+    let mut command = fetch();
+
+    let provided = ProvidedGitCredentials::configure(
+        &mut command,
+        GitCredentialAnswer::default(),
+        Some(&typed),
+    )
+    .expect("nothing is written");
+
+    assert!(provided.is_none());
+    assert_eq!(command.get_envs().count(), 0);
 }
 
 const TEAM_LIB: &str = "https://forge.test/team/lib.git";
@@ -925,10 +1146,7 @@ fn a_prompt_already_open_stays_and_a_connection_that_could_not_answer_is_named()
         unavailable: vec!["The other connection needs reconnecting.".into()],
     });
     rejected(&helper, "forge.test", "team/api.git");
-    let asked = AuthChallenge::from_prompt(
-        GitAuthKind::UsernamePassword,
-        "Username for 'https://forge.test/team/api.git': ",
-    );
+    let asked = AuthChallenge::for_refused_credential(TEAM_API);
     let mut stderr = Vec::new();
 
     let outcome = helper.provided().finish(
@@ -989,9 +1207,8 @@ fn of_two_rejected_credentials_the_last_asks_for_a_login_and_the_other_is_named(
 
     assert_eq!(
         outcome,
-        AuthOutcome::Rejected(AuthChallenge::from_prompt(
-            GitAuthKind::UsernamePassword,
-            "Username for 'https://other.test/team/web.git': ",
+        AuthOutcome::Rejected(AuthChallenge::for_refused_credential(
+            "https://other.test/team/web.git"
         ))
     );
     assert_eq!(

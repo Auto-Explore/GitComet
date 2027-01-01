@@ -131,11 +131,12 @@ pub struct ProvidedGitCredentials {
     unavailable: Vec<String>,
 }
 
-/// A provided credential Git may ask for in this command.
+/// An address whose login a helper of this command prints.
 struct Offered {
-    credential: ProvidedGitCredential,
-    /// The login the user typed answers in its place.
-    typed_over: bool,
+    address: String,
+    /// The sentence of the provided credential that answers there. `None`
+    /// where the login the user typed answers.
+    provided_by: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,43 +148,58 @@ enum HelperCall {
 impl ProvidedGitCredentials {
     /// Each credential answers through a helper of its own address. A login
     /// typed for that address answers there instead, so neither Git's
-    /// wording of a prompt nor a stored login decides.
+    /// wording of a prompt nor a stored login decides. Where the credential
+    /// it was asked in place of is no longer provided, it gets a helper of
+    /// its own, since Git never worded a prompt it could answer.
     fn configure(
         cmd: &mut Command,
         answer: GitCredentialAnswer,
         auth: Option<&PromptAuth>,
     ) -> std::io::Result<Option<Self>> {
-        if answer.credentials.is_empty() && answer.unavailable.is_empty() {
-            return Ok(None);
-        }
         let typed = auth.and_then(TypedLogin::of).transpose()?;
+        let mut logins: Vec<Login<'_>> = answer
+            .credentials
+            .into_iter()
+            .map(|credential| {
+                match typed
+                    .as_ref()
+                    .filter(|typed| same_address(&credential.url, &typed.address))
+                {
+                    Some(typed) => typed.at(credential.url),
+                    None => Login {
+                        offered: Offered {
+                            address: credential.url,
+                            provided_by: Some(credential.description),
+                        },
+                        username: credential.username.into(),
+                        secret: credential.secret.into(),
+                    },
+                }
+            })
+            .collect();
+        if let Some(typed) = typed.as_ref().filter(|typed| {
+            typed.replaces_a_credential
+                && names_a_git_credential_context(&typed.address)
+                && !logins
+                    .iter()
+                    .any(|login| same_address(&login.offered.address, &typed.address))
+        }) {
+            logins.push(typed.at(typed.address.clone()));
+        }
+        // Where two addresses overlap the helper set last answers, so an
+        // address goes after every one above it.
+        logins.sort_by_key(|login| login.offered.address.trim_end_matches('/').len());
         let first = existing_setting_count(cmd);
-        let mut offered = Vec::with_capacity(answer.credentials.len());
-        for (index, credential) in answer.credentials.into_iter().enumerate() {
-            let context = format!("credential.{}", credential.url);
-            let settings: [(String, String); SETTINGS_PER_CREDENTIAL] = [
-                (format!("{context}.helper"), String::new()),
-                (format!("{context}.helper"), helper(index)),
-                (format!("{context}.useHttpPath"), "true".to_owned()),
-            ];
-            for (offset, (key, value)) in settings.into_iter().enumerate() {
-                let place = first + index * SETTINGS_PER_CREDENTIAL + offset;
-                cmd.env(format!("GIT_CONFIG_KEY_{place}"), key);
-                cmd.env(format!("GIT_CONFIG_VALUE_{place}"), value);
-            }
-            let typed = typed
-                .as_ref()
-                .filter(|typed| credential.is_at(&typed.address));
-            let (username, secret) = match typed {
-                Some(typed) => (typed.username, typed.secret),
-                None => (credential.username.as_str(), credential.secret.as_str()),
-            };
-            cmd.env(format!("{USERNAME_ENV_PREFIX}{index}"), username);
-            cmd.env(format!("{SECRET_ENV_PREFIX}{index}"), secret);
-            offered.push(Offered {
-                credential,
-                typed_over: typed.is_some(),
-            });
+        let offered: Vec<Offered> = logins
+            .into_iter()
+            .enumerate()
+            .map(|(index, login)| {
+                offer(cmd, first, index, &login);
+                login.offered
+            })
+            .collect();
+        if offered.is_empty() && answer.unavailable.is_empty() {
+            return Ok(None);
         }
         let log = if offered.is_empty() {
             None
@@ -221,7 +237,7 @@ impl ProvidedGitCredentials {
                 .find(|(call, _)| *call == HelperCall::Erase)
                 .and_then(|(_, index)| self.offered.get(*index))
                 .map_or(other, |offered| {
-                    AuthOutcome::Rejected(offered.credential.login_challenge())
+                    AuthOutcome::Rejected(AuthChallenge::for_refused_credential(&offered.address))
                 }),
         };
         let asked_at = match &outcome {
@@ -230,11 +246,11 @@ impl ProvidedGitCredentials {
             }
             _ => None,
         };
-        self.append_notes(stderr, &calls, |index, credential| {
+        self.append_notes(stderr, &calls, |index, offered| {
             !(erased(index)
                 && asked_at
                     .as_deref()
-                    .is_some_and(|address| credential.is_at(address)))
+                    .is_some_and(|address| same_address(&offered.address, address)))
         });
         outcome
     }
@@ -249,18 +265,16 @@ impl ProvidedGitCredentials {
         &self,
         stderr: &mut Vec<u8>,
         calls: &[(HelperCall, usize)],
-        mentioned: impl Fn(usize, &ProvidedGitCredential) -> bool,
+        mentioned: impl Fn(usize, &Offered) -> bool,
     ) {
         let used = self
             .offered
             .iter()
             .enumerate()
             .filter(|(index, offered)| {
-                !offered.typed_over
-                    && calls.contains(&(HelperCall::Get, *index))
-                    && mentioned(*index, &offered.credential)
+                calls.contains(&(HelperCall::Get, *index)) && mentioned(*index, offered)
             })
-            .map(|(_, offered)| offered.credential.description.as_str());
+            .filter_map(|(_, offered)| offered.provided_by.as_deref());
         for note in used.chain(self.unavailable.iter().map(String::as_str)) {
             append_line(stderr, note);
         }
@@ -304,6 +318,24 @@ fn append_line(stderr: &mut Vec<u8>, line: &str) {
     stderr.push(b'\n');
 }
 
+/// Sets the three settings that make the helper at `index` answer for the
+/// login's address alone, and hands that helper the login.
+fn offer(cmd: &mut Command, first_setting: usize, index: usize, login: &Login<'_>) {
+    let context = format!("credential.{}", login.offered.address);
+    let settings: [(String, String); SETTINGS_PER_CREDENTIAL] = [
+        (format!("{context}.helper"), String::new()),
+        (format!("{context}.helper"), helper(index)),
+        (format!("{context}.useHttpPath"), "true".to_owned()),
+    ];
+    for (offset, (key, value)) in settings.into_iter().enumerate() {
+        let place = first_setting + index * SETTINGS_PER_CREDENTIAL + offset;
+        cmd.env(format!("GIT_CONFIG_KEY_{place}"), key);
+        cmd.env(format!("GIT_CONFIG_VALUE_{place}"), value);
+    }
+    cmd.env(format!("{USERNAME_ENV_PREFIX}{index}"), &*login.username);
+    cmd.env(format!("{SECRET_ENV_PREFIX}{index}"), &*login.secret);
+}
+
 fn helper(index: usize) -> String {
     format!(
         "!f() {{ echo \"$1 {index}\" >> \"${LOG_ENV}\"; if test \"$1\" = get; then printf 'username=%s\\npassword=%s\\n' \"${USERNAME_ENV_PREFIX}{index}\" \"${SECRET_ENV_PREFIX}{index}\"; fi; }}; f"
@@ -321,14 +353,36 @@ fn existing_setting_count(cmd: &Command) -> usize {
         .unwrap_or(0)
 }
 
+/// An address and the login its helper prints.
+struct Login<'a> {
+    offered: Offered,
+    username: std::borrow::Cow<'a, str>,
+    secret: std::borrow::Cow<'a, str>,
+}
+
 /// A user name and password the user typed, and the address asked for.
 struct TypedLogin<'a> {
     address: String,
+    /// Asked for in place of a provided credential the server refused, so
+    /// Git worded no prompt that the prompt's own answer would reach.
+    replaces_a_credential: bool,
     username: &'a str,
     secret: &'a str,
 }
 
 impl<'a> TypedLogin<'a> {
+    /// This login as the answer at `address`.
+    fn at(&self, address: String) -> Login<'a> {
+        Login {
+            offered: Offered {
+                address,
+                provided_by: None,
+            },
+            username: self.username.into(),
+            secret: self.secret.into(),
+        }
+    }
+
     /// `None` for any other answer. A login that a helper cannot print on
     /// two lines is refused, since Git would read the rest as its own.
     fn of(auth: &'a PromptAuth) -> Option<std::io::Result<Self>> {
@@ -338,11 +392,13 @@ impl<'a> TypedLogin<'a> {
         if typed.kind != GitAuthKind::UsernamePassword {
             return None;
         }
-        let address = asked_address(typed.challenge.as_ref()?)?;
+        let challenge = typed.challenge.as_ref()?;
+        let address = asked_address(challenge)?;
         let username = typed.username.as_deref().filter(|name| !name.is_empty())?;
         Some(if is_one_line(username) && is_one_line(&typed.secret) {
             Ok(Self {
                 address,
+                replaces_a_credential: challenge.refused_credential_at.is_some(),
                 username,
                 secret: &typed.secret,
             })
@@ -355,9 +411,12 @@ impl<'a> TypedLogin<'a> {
     }
 }
 
-/// The address a user name or password prompt asks a login for, without
-/// the user it may name.
+/// The address a login is asked for: the refused credential's own, or the
+/// one Git's user name or password prompt names, without its user.
 fn asked_address(challenge: &AuthChallenge) -> Option<String> {
+    if let Some(address) = &challenge.refused_credential_at {
+        return Some(address.clone());
+    }
     let (scheme, host_and_path) = super::askpass::prompted_address_and_path(&challenge.prompt)?;
     Some(format!("{scheme}://{host_and_path}"))
 }
@@ -416,21 +475,6 @@ impl ProvidedGitCredential {
         &self.url
     }
 
-    /// Whether `address` is this credential's own. One above it, such as
-    /// its host, is asked about for a repository that has no credential.
-    fn is_at(&self, address: &str) -> bool {
-        self.url.trim_end_matches('/') == address.trim_end_matches('/')
-    }
-
-    /// Names this credential's own address, so the login typed for it
-    /// replaces no other credential of its host.
-    fn login_challenge(&self) -> AuthChallenge {
-        AuthChallenge::from_prompt(
-            GitAuthKind::UsernamePassword,
-            format!("Username for '{}': ", self.url),
-        )
-    }
-
     pub fn description(&self) -> &str {
         &self.description
     }
@@ -447,6 +491,12 @@ impl std::fmt::Debug for ProvidedGitCredential {
             .field("description", &self.description)
             .finish()
     }
+}
+
+/// Whether two addresses are one. An address above another, such as its
+/// host, is asked about for a repository that has no credential.
+fn same_address(one: &str, other: &str) -> bool {
+    one.trim_end_matches('/') == other.trim_end_matches('/')
 }
 
 fn is_one_line(value: &str) -> bool {

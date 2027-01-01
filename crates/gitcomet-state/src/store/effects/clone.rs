@@ -1100,8 +1100,8 @@ mod tests {
     #[cfg(unix)]
     mod provided_credentials {
         use super::*;
+        use gitcomet_core::auth::AuthChallenge;
         use gitcomet_core::auth::provided::{GitCredentialAnswer, ProvidedGitCredential};
-        use gitcomet_core::auth::{AuthChallenge, GitAuthKind};
         use gitcomet_core::remote_url::RemoteProtocol;
         use gitcomet_core::test_support::git_credentials;
         use gitcomet_core::test_support::git_tool::{commit_all, init_repo, write_file};
@@ -1189,10 +1189,9 @@ mod tests {
             };
             assert_eq!(
                 failure.auth_outcome(),
-                Some(&AuthOutcome::Rejected(AuthChallenge::from_prompt(
-                    GitAuthKind::UsernamePassword,
-                    format!("Username for '{}': ", server.url()),
-                )))
+                Some(&AuthOutcome::Rejected(
+                    AuthChallenge::for_refused_credential(&server.url())
+                ))
             );
         }
 

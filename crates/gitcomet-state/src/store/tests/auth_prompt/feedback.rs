@@ -27,6 +27,7 @@ fn windows_ssh_error(command: &str) -> Error {
                 prompt: "Enter passphrase for key 'C:\\Users\\sampo/.ssh/id_ed25519':".into(),
                 key_path: None,
                 key_fingerprint: None,
+                refused_credential_at: None,
             },
         )),
     ))

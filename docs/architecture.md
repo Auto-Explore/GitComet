@@ -119,11 +119,12 @@ An extension that holds credentials for a Git host registers `Registrar::git_cre
 - **What it is told:** the repository's working directory, or the address a clone is about to read, and whether the operation was cancelled.
 - **Cancelled:** Git does not start for an operation cancelled by the time the provider answers.
 - **What it answers:** a `GitCredentialAnswer`. Each `ProvidedGitCredential` names the `http` or `https` address it is for, a user name, a secret and one sentence saying whose it is. An `unavailable` entry is one sentence about a credential the extension should have had and why it has none.
+- **Overlapping addresses:** the one further down answers for its own, whatever order the extension lists them in.
 
 A credential is passed in the environment of one Git command, so every program that command starts inherits it, hooks and filters included. Git offers it only for its own address and what lies under it, such as the repository's LFS endpoint. It is never written to a file, a remote URL or Git's configuration. For that address Git asks none of the user's own credential helpers, and they are not told to store it.
 
 - **Rejected:** when the server refuses a provided credential in a command the user started, such as a fetch or a push, the command fails and the host opens its user name and password prompt for that credential's address.
-- **Retry:** the typed login replaces only the provided credential whose address the prompt names. Other provided credentials still answer, and the user's own credential helpers are not asked.
+- **Retry:** the typed login replaces only the provided credential whose address the prompt names, also where the extension no longer provides that credential. Other provided credentials still answer, and the user's own credential helpers are not asked.
 - **Background fetch:** it opens no prompt, and its error does not include the refused credential's sentence. **Fetch all** asks for the login, as [Automatic fetch](automatic-fetch.md) describes.
 - **Commands that cannot prompt:** a command that only writes the working tree, such as `checkout`, has no prompt and takes no typed login. When its credential is refused it fails with that credential's sentence.
 - **A clone's checkout:** when a clone fetches its repository and cannot check it out, as where a large file is refused, it opens no prompt. Git keeps the repository, and a retry would clone into it again. The host shows the failure and opens that repository, where the checkout can be finished.
