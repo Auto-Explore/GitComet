@@ -317,6 +317,41 @@ fn shell_path(path: &Path) -> String {
 }
 
 #[test]
+fn size_changes_respect_the_effective_clean_filter_and_nested_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    init_test_repo(root);
+    git_success(root, &["config", "filter.trim.clean", "tr -d ' '"]);
+    write_file(
+        root,
+        ".gitattributes",
+        "[attr]trim filter=trim\n*.txt trim\n",
+    );
+    write_file(root, "sub/.gitattributes", "plain.txt -filter\n");
+    let paths = ["sub/filtered.txt", "sub/plain.txt", "top.txt"];
+    for path in paths {
+        write_file(root, path, "ab\n");
+    }
+    git_success(root, &["add", "."]);
+    git_success(root, &["commit", "-qm", "seed"]);
+    let repo = open_repo(root);
+    for path in paths {
+        write_file(root, path, "a b\n");
+    }
+    assert_eq!(
+        crate::test_support::git_stdout(root, &["--no-optional-locks", "status", "--porcelain"]),
+        "M sub/plain.txt"
+    );
+    let status = repo.status_impl().unwrap();
+    assert_eq!(status.unstaged.len(), 1, "{status:?}");
+    assert_eq!(status.unstaged[0].path, Path::new("sub/plain.txt"));
+    write_file(root, "sub/filtered.txt", "a bc\n");
+    let status = repo.status_impl().unwrap();
+    assert_eq!(status.unstaged.len(), 2, "{status:?}");
+    assert_eq!(status.unstaged[0].path, Path::new("sub/filtered.txt"));
+}
+
+#[test]
 fn small_clean_filtered_files_keep_refreshed_stats_without_restarting_filters() {
     let dir = tempfile::tempdir().unwrap();
     let workdir = dir.path();

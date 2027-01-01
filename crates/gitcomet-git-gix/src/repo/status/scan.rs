@@ -9,6 +9,7 @@
 
 use gix::bstr::{BStr, BString, ByteSlice as _, ByteVec as _};
 use gix::dir::{EntryRef, entry, walk};
+use gix::status::plumbing::index_as_worktree::traits::{CompareBlobs, FastEq, HashEq, ReadData};
 use gix::status::plumbing::{index_as_worktree, index_as_worktree_with_renames as combined};
 use gix::worktree::stack::State;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,94 @@ const SHARED_DIRECTORY_FILES: usize = 1024;
 const SCANNERS_MAX: usize = 8;
 
 type Found = Vec<(gix::dir::Entry, Option<entry::Status>)>;
+
+/// A pointer and its checked-out payload differ in length but can clean
+/// to the same blob. Only bypass the size shortcut for an effective clean
+/// driver. Ordinary size changes should never read the whole file.
+#[derive(Clone)]
+struct WorktreeEq<'a, Find> {
+    index: &'a gix::index::State,
+    drivers: &'a [BString],
+    lookup: Option<(gix::worktree::Stack, gix::attrs::search::Outcome, Find)>,
+}
+
+impl<Find: gix::objs::Find + gix::objs::FindHeader> WorktreeEq<'_, Find> {
+    fn needs_conversion(&mut self, entry: &gix::index::Entry, size: u64) -> bool {
+        let Some((stack, selected, objects)) = &mut self.lookup else {
+            return false;
+        };
+        let Ok(platform) = stack.at_entry(entry.path(self.index), Some(entry.mode), objects) else {
+            // Let the worktree reader report an attribute lookup failure.
+            return true;
+        };
+        platform.matching_attributes(selected);
+        let Some(name) = selected.iter_selected().find_map(|matched| {
+            let gix::attrs::StateRef::Value(value) = matched.assignment.state else {
+                return None;
+            };
+            Some(value.as_bstr())
+        }) else {
+            return false;
+        };
+        self.drivers.iter().any(|driver| driver == name)
+            && (name != super::super::large_files::LFS_FILTER_DRIVER
+                || lfs_may_match(objects, &entry.id, size))
+    }
+}
+
+/// Cleaning an edit can write another copy to the local LFS store. Check
+/// the small indexed pointer first. The worktree can contain the pointer
+/// itself or its payload. Extensions can transform the size of the latter.
+fn lfs_may_match(
+    objects: &(impl gix::objs::Find + gix::objs::FindHeader),
+    id: &gix::hash::oid,
+    size: u64,
+) -> bool {
+    use gitcomet_core::lfs::{POINTER_MAX_BYTES, parse_pointer_like_git_lfs};
+    let Ok(Some(header)) = objects.try_header(id) else {
+        return true;
+    };
+    if header.size >= POINTER_MAX_BYTES as u64 {
+        return false;
+    }
+    if size == header.size {
+        return true;
+    }
+    let mut buf = Vec::new();
+    let Ok(Some(blob)) = objects.try_find(id, &mut buf) else {
+        return true;
+    };
+    let Some(pointer) = parse_pointer_like_git_lfs(blob.data) else {
+        return false;
+    };
+    if pointer.size == size || blob.data.contains_str(b"ext-") {
+        return true;
+    }
+    // A text attribute can normalize CRLF after the clean filter.
+    size > header.size && size <= header.size + blob.data.find_iter(b"\n").count() as u64
+}
+
+impl<Find: gix::objs::Find + gix::objs::FindHeader> CompareBlobs for WorktreeEq<'_, Find> {
+    type Output = ();
+
+    fn compare_blobs<'a, 'b>(
+        &mut self,
+        entry: &gix::index::Entry,
+        size: u64,
+        data: impl ReadData<'a>,
+        buf: &mut Vec<u8>,
+    ) -> gix::Result<Option<()>> {
+        if size != u64::from(entry.stat.size)
+            && (entry.stat.size != 0 || entry.id.is_empty_blob())
+            && self.needs_conversion(entry, size)
+        {
+            return HashEq
+                .compare_blobs(entry, size, data, buf)
+                .map(|changed| changed.map(|_| ()));
+        }
+        FastEq.compare_blobs(entry, size, data, buf)
+    }
+}
 
 /// What gix's `index_as_worktree_with_renames` reports without rename
 /// tracking or sorting, in no particular order.
@@ -57,6 +146,27 @@ where
         *state = State::AttributesStack(std::mem::take(attributes));
     }
     let attributes = ctx.resource_cache.attr_stack;
+    let drivers: Vec<_> = ctx
+        .resource_cache
+        .filter
+        .worktree_filter
+        .options_mut()
+        .drivers
+        .iter()
+        .filter(|driver| driver.required || driver.process.is_some() || driver.clean.is_some())
+        .map(|driver| driver.name.clone())
+        .collect();
+    let compare = WorktreeEq {
+        index,
+        drivers: &drivers,
+        lookup: (!drivers.is_empty()).then(|| {
+            (
+                attributes.clone(),
+                attributes.selected_attribute_matches(["filter"]),
+                objects.clone(),
+            )
+        }),
+    };
     let pathspec_attributes = ctx
         .pathspec
         .patterns()
@@ -99,7 +209,7 @@ where
             index,
             worktree,
             &mut Tracked { collector, entries },
-            index_as_worktree::traits::FastEq,
+            compare,
             submodule,
             objects.clone(),
             progress,

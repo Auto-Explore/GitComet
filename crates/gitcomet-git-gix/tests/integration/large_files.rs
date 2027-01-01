@@ -355,6 +355,50 @@ fn lfs_rows_report_pointer_worktree_and_presence() {
     assert!(!files.unstaged.contains_key(Path::new("notes.txt")));
 }
 
+#[test]
+fn lfs_status_follows_pointer_and_content_swaps_without_an_index_refresh() {
+    if !git_lfs_available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    init_repo(repo);
+    configure_lfs_filters(repo);
+    fs::write(repo.join(".gitattributes"), "*.bin filter=lfs -text\n").unwrap();
+    let path = repo.join("a.bin");
+    let content = [23u8; 4096];
+    fs::write(&path, content).unwrap();
+    run_git(repo, &["add", "."]);
+    run_git(repo, &["commit", "-qm", "LFS payload"]);
+    let opened = GixBackend.open(repo).unwrap();
+    let token = CancellationToken::new();
+    let pointer = git_stdout_raw(repo, &["cat-file", "blob", "HEAD:a.bin"]);
+    assert_ne!(pointer.len(), content.len());
+
+    // Both representations clean to the indexed pointer. Leave the old
+    // size in the index, as an external tool replacing just the file does.
+    for bytes in [pointer.as_bytes(), &content] {
+        let index = fs::read(repo.join(".git/index")).unwrap();
+        fs::write(&path, bytes).unwrap();
+        assert!(git_stdout_raw(repo, &["--no-optional-locks", "status", "--porcelain"]).is_empty());
+        assert_eq!(opened.status(&token).unwrap(), RepoStatus::default());
+        assert!(opened.worktree_status(&token).unwrap().is_empty());
+        assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index);
+        run_git(repo, &["add", "a.bin"]);
+    }
+    // A new payload too large to be a pointer and the wrong size for the
+    // indexed content cannot be clean. Do not copy it into the LFS store.
+    let objects = repo.join(".git/lfs/objects");
+    fs::rename(&objects, repo.join(".git/lfs/old-objects")).unwrap();
+    fs::create_dir(&objects).unwrap();
+    fs::write(&path, [42u8; 8192]).unwrap();
+    assert_eq!(
+        opened.worktree_status(&token).unwrap(),
+        vec![row("a.bin", FileStatusKind::Modified)]
+    );
+    assert_eq!(fs::read_dir(objects).unwrap().count(), 0);
+}
+
 /// A skip-smudge checkout leaves pointer text in the worktree and nothing in
 /// the store: the row must say the content is missing here.
 #[test]
