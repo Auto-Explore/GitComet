@@ -1496,6 +1496,73 @@ fn repeated_status_does_not_run_clean_filters_again_after_the_first_scan() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn annex_stat_precision_respects_explicit_and_coarse_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_test_repo(root);
+    let use_nsec = || {
+        let repo = crate::test_support::open_gix(root);
+        super::super::large_files::worktree_stat_options(&repo)
+            .unwrap()
+            .use_nsec
+    };
+    assert!(!use_nsec());
+    git_success(root, &["config", "annex.uuid", "test"]);
+    assert!(use_nsec());
+    for (key, value) in [
+        ("core.checkStat", "minimal"),
+        ("core.trustCtime", "false"),
+        ("gitoxide.core.useNsec", "false"),
+    ] {
+        git_success(root, &["config", key, value]);
+        assert!(!use_nsec(), "{key}");
+        git_success(root, &["config", "--unset", key]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn stat_refresh_does_not_restart_the_filter_for_an_unchanged_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_test_repo(root);
+    git_success(root, &["config", "core.trustctime", "false"]);
+    git_success(
+        root,
+        &["config", "filter.count.clean", "echo ran >> .git/ran; cat"],
+    );
+    write_file(root, ".gitattributes", "asset filter=count\n");
+    write_file(root, "asset", "binary\n");
+    write_file(root, "plain", "foo\n");
+    let stamp = |seconds: i64| filetime::FileTime::from_unix_time(1_700_000_000 + seconds, 0);
+    let set = |path: &str, seconds| {
+        crate::test_support::set_file_mtime(root.join(path), stamp(seconds)).unwrap();
+    };
+    set("asset", 9);
+    set("plain", 1);
+    git_success(root, &["add", "."]);
+    set(".git/index", 10);
+    fs::remove_file(root.join(".git/ran")).unwrap();
+
+    // The disk index already resolved the asset. A touched file is still
+    // within the walk's safety margin and needs to be checked again.
+    let _clock = StatRefreshClock::set(stamp(10));
+    set("plain", 9);
+    let repo = open_repo(root);
+    for _ in 0..2 {
+        assert!(repo.status_impl().unwrap().unstaged.is_empty());
+        assert!(!root.join(".git/ran").exists());
+    }
+    write_file(root, "plain", "bar\n");
+    set("plain", 9);
+    assert_eq!(
+        *repo.status_impl().unwrap().unstaged,
+        vec![file_status("plain", FileStatusKind::Modified)]
+    );
+}
+
 /// The in-memory stat refresh moves the index timestamp past every entry it
 /// verified. A racily clean entry whose content did change must then keep
 /// comparing as changed, so the refresh zeroes its size as git's index
@@ -1584,6 +1651,12 @@ fn stat_refresh_catches_a_write_stamped_just_before_the_walk() {
     // second or turn this regression into a scheduler timing assertion.
     let now = filetime::FileTime::from_unix_time(1_700_000_100, 100_000_000);
     let _clock = StatRefreshClock::set(now);
+    // Exercise a refresh that advances an older index timestamp.
+    crate::test_support::set_file_mtime(
+        workdir.join(".git/index"),
+        filetime::FileTime::from_unix_time(now.unix_seconds() - 10, 0),
+    )
+    .expect("index mtime");
     // The stamp a write a few milliseconds after the walk starts can get
     // from the file clock: the last instant of the previous second.
     let just_before = filetime::FileTime::from_unix_time(now.unix_seconds() - 1, 999_000_000);

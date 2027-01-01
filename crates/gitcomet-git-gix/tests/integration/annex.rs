@@ -875,7 +875,7 @@ fn status_and_line_stats_never_start_the_annex_filter() {
     assert_eq!(
         status.unstaged.len(),
         2,
-        "like `git status`, the stale file reads as modified until restaged"
+        "the stale file reads as modified until restaged"
     );
     let stats = opened
         .uncommitted_line_stats_for_status(&status, &CancellationToken::new())
@@ -883,6 +883,55 @@ fn status_and_line_stats_never_start_the_annex_filter() {
     assert!(!log.exists(), "line stats started git-annex");
     let notes = stats.unstaged[Path::new("notes.txt")];
     assert_eq!((notes.additions, notes.deletions), (Some(2), Some(1)));
+}
+
+/// An unlock can write the content and the index within the same second.
+/// Use fixed times so the test is independent of the speed of git-annex.
+#[cfg(unix)]
+#[test]
+fn recently_unlocked_content_is_clean_but_same_size_edits_are_visible() {
+    require_annex!();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_annex_repo(dir.path());
+    let file = repo.join("recent.dat");
+    let index = repo.join(".git/index");
+    let set_time = |path: &Path, nanos| {
+        let time = filetime::FileTime::from_unix_time(1_700_000_000, nanos);
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(time.into())
+            .unwrap();
+    };
+    fs::write(&file, [1u8; 8192]).unwrap();
+    set_time(&file, 100_000_000);
+    run_git(&repo, &["annex", "add", "-q", "recent.dat"]);
+    run_git(&repo, &["annex", "unlock", "-q", "recent.dat"]);
+    set_time(&index, 500_000_000);
+    run_git(
+        &repo,
+        &[
+            "config",
+            "filter.annex.process",
+            "echo ran > .git/filter-ran; exit 1",
+        ],
+    );
+    let original = fs::read(&index).unwrap();
+    let opened = open(&repo);
+    let token = CancellationToken::new();
+    let status = opened.status(&token).unwrap();
+    assert_eq!(status.staged[0].path, Path::new("recent.dat"));
+    assert!(status.unstaged.is_empty(), "{status:?}");
+    assert!(opened.worktree_status(&token).unwrap().is_empty());
+
+    fs::write(&file, [2u8; 8192]).unwrap();
+    set_time(&file, 800_000_000);
+    let changes = opened.worktree_status(&token).unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].path, Path::new("recent.dat"));
+    assert_eq!(changes[0].kind, FileStatusKind::Modified);
+    assert_eq!(opened.status(&token).unwrap().unstaged.as_ref(), &changes);
+    assert_eq!(fs::read(&index).unwrap(), original);
+    assert!(!repo.join(".git/filter-ran").exists());
 }
 
 /// What an interrupted `get` leaves: content in place, Git's index stat data
@@ -904,22 +953,6 @@ fn make_stale_unlocked_file(repo: &Path) {
     run_git(repo, &["annex", "get", "-q", "big.bin"]);
     fs::remove_file(repo.join(".git/index.lock")).unwrap();
     assert_eq!(fs::metadata(repo.join("big.bin")).unwrap().len(), 4096);
-    wait_out_racy_second(&repo.join("big.bin"));
-}
-
-/// Returns once an index written from now on is newer than `path` in whole
-/// seconds. gix compares an entry sharing the index's second by content, and
-/// status strips the annex filter, so a restaged unlocked file would still
-/// read as modified. `get` keeps the content's first mtime, so fast runners
-/// restage within that second.
-#[cfg(unix)]
-fn wait_out_racy_second(path: &Path) {
-    let mtime = filetime::FileTime::from(fs::metadata(path).unwrap().modified().unwrap());
-    // The margin covers the file clock lagging the wall clock.
-    let past = filetime::FileTime::from_unix_time(mtime.unix_seconds() + 1, 50_000_000);
-    while filetime::FileTime::now() < past {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
 }
 
 #[cfg(unix)]

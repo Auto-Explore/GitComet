@@ -898,11 +898,9 @@ fn collect_index_worktree_status_direct(
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .take()
         .filter(|refreshed| std::sync::Arc::ptr_eq(&refreshed.base, index));
-    // Every stat the walk records is read after this instant. gix compares
-    // the stamp with mtimes in whole seconds, and a write landing just after
-    // it can carry a coarser mtime from the second before (the file clock
-    // lags the wall clock), so the stamp stays one second back: such a write
-    // still compares racy, as it would against git's own index mtime.
+    // Every stat the walk records is read after this instant. A write just
+    // after it can carry a coarser mtime from the second before (the file
+    // clock lags the wall clock). Keep that second within the racy window.
     let walk_started = filetime::FileTime::now();
     #[cfg(test)]
     let walk_started = tests::STAT_REFRESH_CLOCK.with(|clock| clock.get().unwrap_or(walk_started));
@@ -980,10 +978,19 @@ fn apply_stat_refresh(
             }
         }
     };
+    // Moving the timestamp back would make previously resolved files racy
+    // again, forcing a fresh filter run or comparing annex content to its
+    // pointer. If the index is newer than our safety margin, retain the old
+    // entry for any newly checked file still inside that margin. It already
+    // caused a content check and must do so again on the next walk.
+    let previous = refreshed.index.timestamp();
     let entries = refreshed.index.entries_mut();
     for change in changes {
         match change {
             IndexWorktreeApplyChange::NewStat { entry_index, stat } => {
+                if previous > stamp && i64::from(stat.mtime.secs) >= stamp.unix_seconds() {
+                    continue;
+                }
                 if let Some(entry) = entries.get_mut(entry_index) {
                     entry.stat = stat;
                 }
@@ -995,7 +1002,7 @@ fn apply_stat_refresh(
             }
         }
     }
-    refreshed.index.set_timestamp(stamp);
+    refreshed.index.set_timestamp(previous.max(stamp));
     Some(refreshed)
 }
 
@@ -1175,7 +1182,7 @@ where
             fs: fs_caps,
             thread_limit,
             fscache,
-            stat: repo.stat_options().map_err(|e| {
+            stat: super::large_files::worktree_stat_options(repo).map_err(|e| {
                 Error::new(ErrorKind::Backend(format!("gix status stat options: {e}")))
             })?,
         },
