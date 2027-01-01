@@ -370,6 +370,47 @@ impl CloneCredentials {
     }
 }
 
+/// Reads the clone's stderr to its end, sending each progress line as it
+/// comes and noting when the clone was last heard from. Returns all of it.
+fn forward_clone_progress(
+    stderr: Option<ChildStderr>,
+    start: Instant,
+    last_activity: &AtomicU64,
+    msg_tx: &StoreWorkerSender,
+    dest: Arc<PathBuf>,
+) -> Vec<u8> {
+    let progress = |line| {
+        Msg::Internal(crate::msg::InternalMsg::CloneRepoProgress {
+            dest: Arc::clone(&dest),
+            line,
+        })
+    };
+    let mut stderr_bytes = Vec::new();
+    let mut pending = Vec::new();
+    if let Some(mut stderr) = stderr {
+        let mut buf = [0u8; 4096];
+        loop {
+            match stderr.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    last_activity.fetch_max(millis, Ordering::Relaxed);
+                    let chunk = &buf[..n];
+                    stderr_bytes.extend_from_slice(chunk);
+                    pending.extend_from_slice(chunk);
+                    for line in take_clone_progress_fragments(&mut pending, false) {
+                        send_or_log(msg_tx, progress(line));
+                    }
+                }
+            }
+        }
+    }
+    for line in take_clone_progress_fragments(&mut pending, true) {
+        send_or_log(msg_tx, progress(line));
+    }
+    stderr_bytes
+}
+
 pub(super) fn schedule_clone_repo(
     executor: &TaskExecutor,
     msg_tx: StoreWorkerSender,
@@ -454,44 +495,7 @@ pub(super) fn schedule_clone_repo(
         let progress_tx = msg_tx.clone();
         let stderr_activity = Arc::clone(&last_activity);
         let stderr_handle = std::thread::spawn(move || {
-            let mut stderr_bytes = Vec::new();
-            let mut pending = Vec::new();
-            if let Some(mut stderr) = stderr {
-                let mut buf = [0u8; 4096];
-                loop {
-                    match stderr.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(n) => {
-                            let millis =
-                                u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-                            stderr_activity.fetch_max(millis, Ordering::Relaxed);
-                            let chunk = &buf[..n];
-                            stderr_bytes.extend_from_slice(chunk);
-                            pending.extend_from_slice(chunk);
-                            for line in take_clone_progress_fragments(&mut pending, false) {
-                                send_or_log(
-                                    &progress_tx,
-                                    Msg::Internal(crate::msg::InternalMsg::CloneRepoProgress {
-                                        dest: Arc::clone(&progress_dest),
-                                        line,
-                                    }),
-                                );
-                            }
-                        }
-                        Err(_) => break,
-                    }
-                }
-            }
-            for line in take_clone_progress_fragments(&mut pending, true) {
-                send_or_log(
-                    &progress_tx,
-                    Msg::Internal(crate::msg::InternalMsg::CloneRepoProgress {
-                        dest: Arc::clone(&progress_dest),
-                        line,
-                    }),
-                );
-            }
-            stderr_bytes
+            forward_clone_progress(stderr, start, &stderr_activity, &progress_tx, progress_dest)
         });
 
         let timeout = git_command_timeout();
