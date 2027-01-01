@@ -57,6 +57,13 @@ fn create_fixture() -> Fixture {
     let repo = dir.path().join("repo");
     fs::create_dir_all(&remote).unwrap();
     run_git(&remote, &["init", "-q", "--bare", "-b", "main"]);
+    // A push does not pass `maintenance.auto=false` on to the other repository.
+    // Maintenance would still run there in the background after the push, and
+    // delete its lock while `template` reads the files.
+    gitcomet_core::test_support::git_fixture::append_config_file(
+        &remote.join("config"),
+        &[("receive.autogc", "false")],
+    );
     fs::create_dir_all(&repo).unwrap();
     run_git(&repo, &["init", "-q", "-b", "main"]);
     gitcomet_core::test_support::git_fixture::append_config(

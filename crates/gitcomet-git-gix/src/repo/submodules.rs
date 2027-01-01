@@ -3,8 +3,9 @@ mod diff_summary;
 use super::history::gix_head_id_or_none;
 use super::{GixRepo, object_id_from_commit_id, oid_to_arc_str};
 use crate::util::{
-    bytes_to_text_preserving_utf8, fnv1a_64, git_workdir_cmd_for, push_literal_paths,
-    run_git_simple, run_git_with_output, stable_path_bytes, submodule_script_path,
+    bytes_to_text_preserving_utf8, fnv1a_64, git_index_write_cmd_for, git_workdir_cmd_for,
+    push_literal_paths, run_git_simple, run_git_with_output, stable_path_bytes,
+    submodule_script_path,
 };
 use diff_summary::{submodule_commit_diff_summary, submodule_worktree_diff_summary};
 use gitcomet_core::domain::{
@@ -241,7 +242,7 @@ impl GixRepo {
         let git_dir = repo.git_dir().to_path_buf();
         persist_submodule_trust_approvals(trust_root, approved_sources)?;
 
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         if let Some(target) = trust_target_from_raw_source(trust_root, path, url)? {
             if !submodule_source_trusted(trust_root, &target)? {
                 return Err(untrusted_local_submodule_error(&target, "add"));
@@ -358,7 +359,7 @@ impl GixRepo {
         let target_commit = resolve_submodule_target_commit_id(&nested_repo, reference)?;
         let target_commit_hex = target_commit.to_string();
 
-        let mut checkout_cmd = git_workdir_cmd_for(&nested_workdir);
+        let mut checkout_cmd = git_index_write_cmd_for(&nested_workdir);
         checkout_cmd
             .arg("checkout")
             .arg("--detach")
@@ -368,7 +369,7 @@ impl GixRepo {
             &format!("git checkout --detach {}", target_commit_hex),
         )?;
 
-        let mut stage_cmd = self.git_workdir_cmd();
+        let mut stage_cmd = self.git_index_write_cmd();
         stage_cmd.arg("add");
         push_literal_paths(&mut stage_cmd, [path]);
         let stage_output =
@@ -393,7 +394,7 @@ impl GixRepo {
         let out1 =
             run_git_with_output(cmd1, &format!("git submodule deinit -f {}", path.display()))?;
 
-        let mut cmd2 = self.git_workdir_cmd();
+        let mut cmd2 = self.git_index_write_cmd();
         cmd2.arg("rm").arg("-f");
         push_literal_paths(&mut cmd2, [path]);
         let out2 = run_git_with_output(cmd2, &format!("git rm -f {}", path.display()))?;
@@ -788,7 +789,7 @@ fn update_submodule_recursive(
     let current_workdir = submodule_repo_workdir(repo);
     let local_target =
         trust_target_from_submodule(current_workdir, full_path, submodule, remote_url_policy)?;
-    let mut cmd = git_workdir_cmd_for(current_workdir);
+    let mut cmd = git_index_write_cmd_for(current_workdir);
     if let Some(target) = local_target.as_ref() {
         if !submodule_source_trusted(trust_root, target)? {
             return Err(untrusted_local_submodule_error(target, "update"));

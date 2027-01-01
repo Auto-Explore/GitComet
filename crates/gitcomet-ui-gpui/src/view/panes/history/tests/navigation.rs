@@ -1241,6 +1241,7 @@ fn a_new_paged_selection_cancels_the_old_reveal_before_a_row_arrives(
                 commit_id: fixture.commits[4].id.clone(),
                 fallback_scope: None,
                 target: HistoryRevealTarget::Commit,
+                store_request: None,
             });
             history.history_select_adjacent_commit(1, cx);
             history.drive_pending_history_reveal(cx);

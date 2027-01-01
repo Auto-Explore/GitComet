@@ -194,7 +194,7 @@ impl GixRepo {
     }
 
     pub(super) fn apply_patch_with_output_impl(&self, patch: &Path) -> Result<CommandOutput> {
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("am").arg("--3way").arg("--").arg(patch);
         run_git_with_output(cmd, &format!("git am --3way {}", patch.display()))
     }
@@ -207,7 +207,7 @@ impl GixRepo {
         let tmp_file = write_patch_file(patch)?;
         let tmp_path = tmp_file.path();
 
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("apply")
             .arg("--cached")
             .arg("--recount")

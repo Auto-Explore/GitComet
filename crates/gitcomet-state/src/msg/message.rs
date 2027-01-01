@@ -825,9 +825,19 @@ pub enum Msg {
     /// `reference` may be abbreviated. It is resolved against the object
     /// database, so an ambiguous or unknown reference is reported instead of
     /// sending the log on a walk that can only end in silence.
+    ///
+    /// `request` grows with each reveal the UI starts. The store acknowledges
+    /// it in `HistoryState::reveal_ack`, so History can tell when `reference`
+    /// has resolved to the commit whose row it looks for.
     RevealCommit {
         repo_id: RepoId,
         reference: CommitId,
+        request: u64,
+    },
+    /// History has no row for the commit the pending reveal resolved to.
+    CommitOutsideLog {
+        repo_id: RepoId,
+        commit_id: CommitId,
     },
     /// The history view has finished (or given up on) the pending reveal.
     FinishCommitReveal {

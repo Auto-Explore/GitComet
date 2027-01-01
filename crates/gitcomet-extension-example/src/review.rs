@@ -54,6 +54,12 @@ pub const FLAG_ICON_PATH: &str = "extensions/com.example.review/icons/flag.svg";
 
 const FLAG_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 15V2h9l-2 3 2 3H3" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linejoin="round"/></svg>"#;
 
+/// The Changes view's button that clears a stacked file's flags, served at
+/// `extensions/com.example.review/icons/flag-off.svg`.
+pub const FLAG_OFF_ICON_PATH: &str = "extensions/com.example.review/icons/flag-off.svg";
+
+const FLAG_OFF_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 15V2h9l-2 3 2 3H3M1.5 1.5l13 13" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></svg>"#;
+
 /// The bottom panel listing this repository's reviews.
 pub const REVIEW_LOG_PANEL: &str = "review-log";
 
@@ -1063,6 +1069,7 @@ impl Extension for ReviewExtension {
             )
             .asset("icons/review.svg", ICON_SVG)
             .asset("icons/flag.svg", FLAG_SVG)
+            .asset("icons/flag-off.svg", FLAG_OFF_SVG)
             .repository_entry_gate("deny-marker", Rc::new(gate))
             .close_guard("unreviewed", Rc::new(close_guard))
             .window_gate(

@@ -5,6 +5,7 @@ use super::*;
 use crate::theme::composite_over;
 use crate::view::branch_sidebar::BranchMenuTarget;
 use crate::view::lane_colors::chip_surface;
+use crate::view::text_width::single_line_text_width;
 use gitcomet_core::domain::CommitDetails;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -172,23 +173,6 @@ fn commit_refs(repo: &RepoState, commit: &CommitId, limit: usize) -> (Vec<CardRe
         }
     }
     (shown, total)
-}
-
-fn card_text_width(
-    text: SharedString,
-    font: gpui::Font,
-    size: gpui::Rems,
-    window: &Window,
-) -> Pixels {
-    let run = gpui::TextRun {
-        len: text.len(),
-        font,
-        ..Default::default()
-    };
-    window
-        .text_system()
-        .shape_line(text, size.to_pixels(window.rem_size()), &[run], None)
-        .width
 }
 
 const PREVIOUS_COMMIT_REASON: &str =
@@ -446,7 +430,7 @@ impl DetailsPaneView {
         let name: SharedString = name.into();
         let font = crate::font_preferences::current_ui_font(cx);
         let text_size = theme.ui_text(REF_TEXT_PX);
-        let text_width = card_text_width(name.clone(), font.clone(), text_size, window);
+        let text_width = single_line_text_width(name.clone(), font.clone(), text_size, window);
         let label_width = REF_LABEL_PAD_X.to_pixels(window.rem_size()) * 2.0
             + ui_scale.px(REF_ICON_PX)
             + px(REF_LABEL_GAP_PX)
@@ -678,7 +662,7 @@ impl DetailsPaneView {
         let font = crate::font_preferences::current_ui_font(cx);
         let text_size = theme.ui_text(12.0);
         let icon_size = ui_scale.px(CHIP_CHEVRON_ICON_PX);
-        let width = card_text_width(label.clone(), font, text_size, window).ceil()
+        let width = single_line_text_width(label.clone(), font, text_size, window).ceil()
             + REF_TOGGLE_SPACING.to_pixels(window.rem_size()) * 3.0
             + icon_size;
         let toggle = div()

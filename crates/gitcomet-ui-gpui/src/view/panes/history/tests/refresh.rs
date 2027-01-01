@@ -1385,6 +1385,7 @@ fn opening_a_worktree_retires_the_previous_tabs_unfinished_reveal(cx: &mut gpui:
                 commit_id: old_target,
                 fallback_scope: None,
                 target: HistoryRevealTarget::Commit,
+                store_request: None,
             });
         })
     });
@@ -2571,6 +2572,7 @@ fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
                 commit_id: index.commit_id(0).unwrap(),
                 fallback_scope: None,
                 target: HistoryRevealTarget::Commit,
+                store_request: None,
             })
         });
     });

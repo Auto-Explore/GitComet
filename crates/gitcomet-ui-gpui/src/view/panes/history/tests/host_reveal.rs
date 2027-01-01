@@ -121,16 +121,228 @@ fn an_extension_reveals_a_commit_selected_and_in_view(cx: &mut gpui::TestAppCont
     );
 }
 
+/// The store's answer to a reveal: `reference` names the commit `id`.
+fn resolve(store: &AppStore, reference: &str, id: &CommitId) {
+    store.dispatch(Msg::Internal(
+        gitcomet_state::msg::InternalMsg::CommitRevealResolved {
+            repo_id: RepoId(1),
+            reference: CommitId(reference.into()),
+            result: Ok(gitcomet_core::domain::CommitDetails {
+                id: id.clone(),
+                message: "Review change".into(),
+                author_name: "Test".into(),
+                author_email: "test@example.invalid".into(),
+                authored_at_unix: 0,
+                committed_at: String::new(),
+                committed_at_unix: 0,
+                parent_ids: vec![],
+                files: vec![],
+            }),
+        },
+    ));
+}
+
+fn toasts(view: &Entity<GitCometView>, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_, app| {
+        view.read(app)
+            .toast_host
+            .read(app)
+            .toasts_for_tests(app)
+            .into_iter()
+            .map(|(_, message)| message)
+            .collect()
+    })
+}
+
+fn pending_reveal(view: &Entity<GitCometView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, app| {
+        view.read(app)
+            .main_pane
+            .read(app)
+            .history_view
+            .read(app)
+            .pending_history_reveal
+            .is_some()
+    })
+}
+
+/// Shows the indexed log of `refresh::indexed_fixture` in place of the pages.
+fn show_indexed(
+    view: &Entity<GitCometView>,
+    store: &AppStore,
+    cx: &mut VisualTestContext,
+) -> Vec<Commit> {
+    let (index, commits) = refresh::indexed_fixture(6);
+    let mut state = (*store.snapshot()).clone();
+    state.repos[0].history_state.log = Loadable::Ready(Arc::new(log_page(commits.clone(), None)));
+    state.repos[0].history_state.log_rev += 1;
+    install_index(&mut state, index);
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_with_store(cx, view);
+    let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+    wait_until(cx, "indexed history", |cx| {
+        cx.update(|_, app| history.read(app).indexed.presentation.is_some())
+    });
+    commits
+}
+
 /// A commit outside History's mode, with every page of it loaded, switches
-/// History to all branches, as a sidebar click on another branch does.
+/// History to all branches, as a sidebar click on another branch does. History
+/// widens only for the commit the reference names, so it waits for the answer.
 #[gpui::test]
 fn a_commit_history_leaves_out_shows_all_branches(cx: &mut gpui::TestAppContext) {
     let (view, store, cx) = history_of(cx, 6, LogScope::FullReachable);
 
     reveal(&view, "elsewhere", cx);
     drain_store_worker(&view, cx);
+    sync_view_with_store(cx, &view);
+    drain_store_worker(&view, cx);
+    assert_eq!(
+        store.snapshot().repos[0].history_state.history_scope,
+        LogScope::FullReachable
+    );
+    resolve(&store, "elsewhere", &CommitId("elsewhere".into()));
+    wait_for_store(cx, &view, "History to show all branches", || {
+        store.snapshot().repos[0].history_state.history_scope == LogScope::AllBranches
+    });
+}
+
+/// A reference Git resolves, such as a branch name, is not an id History can
+/// find among its rows. History looks for the commit the reference names.
+#[gpui::test]
+fn a_reference_by_name_scrolls_to_the_row_of_its_commit(cx: &mut gpui::TestAppContext) {
+    let (view, store, cx) = history_of(cx, 200, LogScope::FullReachable);
+    assert!(cx.debug_bounds("history_row_150").is_none());
+
+    reveal(&view, "feature", cx);
+    drain_store_worker(&view, cx);
+    resolve(&store, "feature", &CommitId("c150".into()));
+    wait_for_store(cx, &view, "the reveal to end at the row", || {
+        let state = store.snapshot();
+        let history = &state.repos[0].history_state;
+        history.selected_commit == Some(CommitId("c150".into())) && history.reveal_target.is_none()
+    });
+    wait_until(cx, "the row to be scrolled into view", |cx| {
+        cx.debug_bounds("history_row_150").is_some()
+    });
+    assert_eq!(
+        store.snapshot().repos[0].history_state.history_scope,
+        LogScope::FullReachable,
+        "a commit History shows leaves its mode alone"
+    );
+    assert_eq!(toasts(&view, cx), Vec::<String>::new());
+    assert!(!pending_reveal(&view, cx));
+}
+
+#[gpui::test]
+fn a_reference_by_name_finds_its_commit_in_the_indexed_log(cx: &mut gpui::TestAppContext) {
+    let (view, store, cx) = history_of(cx, 6, LogScope::AllBranches);
+    let commits = show_indexed(&view, &store, cx);
+    let id = commits[3].id.clone();
+
+    reveal(&view, "feature", cx);
+    drain_store_worker(&view, cx);
+    resolve(&store, "feature", &id);
+    wait_for_store(cx, &view, "the reveal to end at the row", || {
+        let state = store.snapshot();
+        let history = &state.repos[0].history_state;
+        history.selected_commit.as_ref() == Some(&id) && history.reveal_target.is_none()
+    });
+    assert_eq!(toasts(&view, cx), Vec::<String>::new());
+    assert!(!pending_reveal(&view, cx));
+}
+
+/// History stops looking once the store has given the reference up.
+#[gpui::test]
+fn a_reference_git_cannot_resolve_ends_the_reveal(cx: &mut gpui::TestAppContext) {
+    let (view, store, cx) = history_of(cx, 6, LogScope::AllBranches);
+
+    reveal(&view, "nowhere", cx);
+    drain_store_worker(&view, cx);
+    sync_view_with_store(cx, &view);
+    assert!(pending_reveal(&view, cx));
+    store.dispatch(Msg::Internal(
+        gitcomet_state::msg::InternalMsg::CommitRevealResolved {
+            repo_id: RepoId(1),
+            reference: CommitId("nowhere".into()),
+            result: Err(gitcomet_core::error::Error::new(
+                gitcomet_core::error::ErrorKind::Backend("unknown revision".into()),
+            )),
+        },
+    ));
+    wait_for_store(cx, &view, "the store to give the reference up", || {
+        store.snapshot().repos[0]
+            .history_state
+            .reveal_target
+            .is_none()
+    });
+    wait_until(cx, "History to stop looking", |cx| {
+        !pending_reveal(&view, cx)
+    });
     assert_eq!(
         store.snapshot().repos[0].history_state.history_scope,
         LogScope::AllBranches
     );
+    assert!(
+        toasts(&view, cx)
+            .iter()
+            .all(|message| !message.contains("no graph row"))
+    );
+}
+
+#[gpui::test]
+fn an_extension_can_show_details_without_a_graph_row(cx: &mut gpui::TestAppContext) {
+    unlisted_commit(cx, false);
+}
+
+#[gpui::test]
+fn an_extension_can_show_details_without_an_indexed_row(cx: &mut gpui::TestAppContext) {
+    unlisted_commit(cx, true);
+}
+
+fn unlisted_commit(cx: &mut gpui::TestAppContext, indexed: bool) {
+    let (view, store, cx) = history_of(cx, 6, LogScope::AllBranches);
+    if indexed {
+        show_indexed(&view, &store, cx);
+    }
+    let tab = cx.debug_bounds("repository_view_0").unwrap().center();
+    cx.simulate_click(tab, gpui::Modifiers::default());
+    drain_store_worker(&view, cx);
+    assert!(cx.debug_bounds("example_review_view").is_some());
+    cx.update(|_, app| view.update(app, |view, cx| view.set_details_collapsed(true, cx)));
+    let id = CommitId("abc1234567890123456789012345678901234567".into());
+    reveal(&view, id.as_ref(), cx);
+    drain_store_worker(&view, cx);
+    assert_eq!(
+        store.snapshot().repos[0]
+            .history_state
+            .reveal_target
+            .as_ref(),
+        Some(&id)
+    );
+    resolve(&store, id.as_ref(), &id);
+    wait_for_store(cx, &view, "the reveal to end without a row", || {
+        store.snapshot().repos[0]
+            .history_state
+            .reveal_target
+            .is_none()
+    });
+    let state = store.snapshot();
+    let history = &state.repos[0].history_state;
+    assert_eq!(history.selected_commit.as_ref(), Some(&id));
+    assert_eq!(history.commit_details.ready().unwrap().id, id);
+    assert_eq!(history.log.ready().unwrap().commits.len(), 6);
+    assert!(!cx.update(|_, app| view.read(app).details_collapsed));
+    wait_until(cx, "an explanation of the missing graph row", |cx| {
+        sync_view_with_store(cx, &view);
+        toasts(&view, cx)
+            .iter()
+            .any(|message| message.contains("no graph row"))
+    });
+    cx.update(|_, app| view.update(app, |view, cx| view.dispatch_global_nav(false, cx)));
+    drain_store_worker(&view, cx);
+    wait_until(cx, "one Back to return to Review", |cx| {
+        sync_view_with_store(cx, &view);
+        cx.debug_bounds("example_review_view").is_some()
+    });
 }

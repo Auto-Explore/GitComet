@@ -412,6 +412,8 @@ A decoration's hosted views are an extension's own views at a line. Each is iden
 
 The rows of a hosted file list scroll below the fixed header. Dragging their scrollbar leaves list observers idle. Owners can use `FileList::filter_chip_active` to check a chip by label when its set of paths changes.
 
+When switching between commits, the list keeps the previous rows, or the status shown in their place, for up to 100 ms before showing progress. During that interval the rows ignore input, and the list exposes no files to its owner or to a diff stream. The new commit's rows start at the top.
+
 Hosted file lists accept `FileListHeaderItem` controls beside the native grouping and sorting controls, and `FileList::set_filter` takes the query with a quick search bar's match case, whole word and regex options; a filter chip's query is matched with the default options. `ShellEvent::MainViewChanged` identifies main-view navigation independently of the generic `ViewChanged` events emitted by details and sidebar switches, so extensions can end view-scoped work without cancelling it when a panel tab changes.
 
 The sidebar holds an on-demand [file history tab](../crates/gitcomet-ui-gpui/src/view/panes/file_history.rs) bound to one file. Both the pane and the worker match history pages to the opening as well as the path. Closing and reopening the same file cannot select a commit from an older page. It drives the main diff through the existing `ShowFileChangesAtCommit` and `OpenFileAtCommit` messages and follows later diff target changes.
@@ -500,9 +502,15 @@ The viewed file is the pane's own state. A scroll or a step into another file se
 
 A hosted stream offers file actions through its path menus. Its panes keep their own selection and policy. Only History’s stream gives way to the built-in editor. Stage follows the pane's policy.
 
-A hosted stream can show one action per file through `DiffPaneOptions::stream_header_button`. It queries the owner as it draws each regular or pinned heading, including headings that are still loading. The action runs after the click and targets the file in that heading without moving the viewport.
+**Hosted headings.** A hosted pane's owner can list what each heading holds after its path through `DiffPaneOptions::stream_header`. The list is drawn in its order and mixes three kinds of `DiffHeaderItem`: the owner's buttons, the host's view controls and the host's Stage or Unstage. The stream asks for the list as it draws each regular or pinned heading, including headings that are still loading, and when it opens the file's menu. Without `stream_header` a heading holds the host's view controls, then Stage or Unstage.
 
-Each stacked file is decorated as a file of its own. When a section loads, the stream asks the pane owner's `file_decor` for its file in a deferred callback, and gives the answer to the section's renderer if the section still shows that file. A section that unloads, is retargeted or leaves the list lets go of its decoration with `FileReleased`, and so does every section when the stream closes. `refresh_file` asks again for a loaded section. While the stream stands in for the pane's body, the pane's own file holds no decoration.
+A host control or a button id shows once, at its first place in the list. A host control left out is hidden from the heading only. Stage or Unstage and the view choices join the file's menu under a heading that leaves them out, and `DiffPanePolicy` still decides what the user may do.
+
+A `DiffHeaderButton` is an icon, with its action's label as its tooltip and an id the owner chooses. Its action runs after the click and targets the file in that heading without moving the viewport. An owner can add a visible label with `DiffHeaderButton::with_label`, and the icon and label are then one click target. `DiffHeaderButton::with_style` picks one of four looks the host draws from its theme: plain, accent, selected or danger. `DiffHeaderButton::disabled_reason` disables the button and shows the reason as its tooltip.
+
+The list sets how wide a heading must be before it shortens. That width counts each button with its label, and each listed host control whether or not the file draws it. Labels therefore move the view controls into the View menu sooner, and a heading too narrow for its labels shows every button as its icon alone.
+
+**Hosted decorations.** Each stacked file is decorated as a file of its own. When a section loads, the stream asks the pane owner's `file_decor` for its file in a deferred callback, and gives the answer to the section's renderer if the section still shows that file. A section that unloads, is retargeted or leaves the list lets go of its decoration with `FileReleased`, and so does every section when the stream closes. `refresh_file` asks again for a loaded section. While the stream stands in for the pane's body, the pane's own file holds no decoration.
 
 A section measures its hosted views and places its inset and view rows at the stream's row pitch before its rows are counted. It sends its own `ChangeStops` once drawn. Over views are not drawn in a section, and its annotations get no scrollbar markers.
 

@@ -419,7 +419,7 @@ impl GixRepo {
             }
         }
         for chunk in paths.chunks(PATHS_PER_COMMAND) {
-            let mut cmd = self.git_workdir_cmd();
+            let mut cmd = self.git_index_write_cmd();
             cmd.args([
                 "diff",
                 "--no-ext-diff",
@@ -503,7 +503,7 @@ impl GixRepo {
         label: &str,
     ) -> Result<crate::util::GitOutput> {
         let patch_file = write_patch_file(&self.change_patch(source, groups)?)?;
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.args(["apply", "--3way", "--whitespace=nowarn"])
             .arg(patch_file.path());
         let applied = run_git_raw_output(cmd, label)?;
@@ -588,7 +588,7 @@ impl GixRepo {
             .map(|path| repo_path_bytes(path))
             .collect::<Result<Vec<_>>>()?;
         let pathspec = write_pathspec_file(path_bytes.iter().map(Vec::as_slice))?;
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.args(["commit", "--no-verify", "--only"]);
         let label = match &source.message {
             CommitMessage::Reuse(commit_id) => {

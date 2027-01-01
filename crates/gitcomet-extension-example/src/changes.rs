@@ -11,7 +11,10 @@
 //! with a reply box and a button closing it. A file's notes and discussions
 //! go once the pane lets go of the file. While "Scroll through all files"
 //! is on, the current pane stacks the list's files, each with its own
-//! decoration, and the file scrolled to is the current one. The
+//! decoration, and the file scrolled to is the current one. A stacked file
+//! with flagged lines offers to clear them in its heading, before the host's
+//! own controls, and every stacked file's heading ends with a toggle that
+//! marks the file viewed. The
 //! current pane can pop out into a window of its own and comes back when
 //! that window closes. Its action-bar context names the comparison and marks
 //! the repository reviewed. When the repository has linked worktrees, the
@@ -20,10 +23,11 @@
 use gitcomet_core::domain::{CommitId, DiffTarget};
 use gitcomet_extension_api::{
     ChangeSource, DiffAnnotation, DiffAnnotations, DiffBar, DiffBarItem, DiffFile, DiffFileDecor,
-    DiffFileNavigation, DiffHostedView, DiffInset, DiffLegendItem, DiffLineRange, DiffLineSide,
-    DiffPane, DiffPaneEvent, DiffPaneOptions, DiffPanePolicy, DiffScrollAnchor, FileList,
-    FileListFilterChip, FileListGroups, FileListMarks, FileListMode, FileListVisible, HostedAction,
-    PopOutWindow, RepositoryViewContext, RepositoryWatch, RowGlyph, RowMark,
+    DiffFileNavigation, DiffHeaderButton, DiffHeaderButtonStyle, DiffHeaderItem, DiffHostedView,
+    DiffInset, DiffLegendItem, DiffLineRange, DiffLineSide, DiffPane, DiffPaneEvent,
+    DiffPaneOptions, DiffPanePolicy, DiffScrollAnchor, FileList, FileListFilterChip,
+    FileListGroups, FileListMarks, FileListMode, FileListVisible, HostedAction, PopOutWindow,
+    RepositoryViewContext, RepositoryWatch, RowGlyph, RowMark,
 };
 use gitcomet_ui_kit::components::{Button, TextInput, TextInputOptions};
 use gitcomet_ui_kit::gpui::prelude::*;
@@ -74,6 +78,8 @@ pub struct ChangesView {
     flags: BTreeMap<PathBuf, Flags>,
     /// Bumped with every flag change.
     flags_revision: u64,
+    /// Files marked viewed from their headings.
+    viewed: BTreeSet<PathBuf>,
     /// Each file's notes by id, while the current pane holds the file.
     notes: BTreeMap<PathBuf, Vec<(u64, DiffInset)>>,
     /// The next note's or discussion's id.
@@ -125,6 +131,7 @@ impl ChangesView {
             current_path: None,
             flags: BTreeMap::new(),
             flags_revision: 0,
+            viewed: BTreeSet::new(),
             notes: BTreeMap::new(),
             next_id: 0,
             discussions: BTreeMap::new(),
@@ -157,8 +164,8 @@ impl ChangesView {
             .unwrap_or_default()
     }
 
-    /// Lists `worktree`'s changes (`None`: this worktree's), clearing flags,
-    /// which name files of the worktree they were set in.
+    /// Lists `worktree`'s changes (`None`: this worktree's), clearing flags
+    /// and viewed marks, which name files of the worktree they were set in.
     pub fn show_worktree(&mut self, worktree: Option<PathBuf>, cx: &mut Context<Self>) {
         let Ok(list) = &self.list else {
             return;
@@ -181,6 +188,7 @@ impl ChangesView {
             (path, watch)
         });
         self.flags.clear();
+        self.viewed.clear();
         self.flags_revision += 1;
         self.mark_flagged_files(cx);
         cx.notify();
@@ -224,6 +232,7 @@ impl ChangesView {
         let (back, ahead) = (view.clone(), view.clone());
         let owner = cx.weak_entity();
         let decorated = cx.weak_entity();
+        let headed = cx.weak_entity();
         DiffPaneOptions {
             on_event: Some(Rc::new(move |event, cx| {
                 let _ = owner.update(cx, |this, cx| match event {
@@ -248,6 +257,7 @@ impl ChangesView {
                     step(&ahead, 1, cx);
                 })),
             },
+            stream_header: Some(Rc::new(move |target, cx| heading(&headed, target, cx))),
             bar: self.current_bar(cx),
             ..DiffPaneOptions::default()
         }
@@ -392,6 +402,24 @@ impl ChangesView {
         if flags.is_empty() {
             self.flags.remove(path);
         }
+        self.show_flags_of(path, cx);
+    }
+
+    fn clear_flags(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if self.flags.remove(path).is_some() {
+            self.show_flags_of(path, cx);
+        }
+    }
+
+    fn toggle_viewed(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if !self.viewed.remove(path) {
+            self.viewed.insert(path.to_path_buf());
+        }
+        self.refresh(path, cx);
+    }
+
+    /// Shows `path`'s changed flags in its diff, its heading and the list.
+    fn show_flags_of(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.flags_revision += 1;
         self.refresh(path, cx);
         self.show_legend(cx);
@@ -533,6 +561,67 @@ impl ChangesView {
         current.set_bar(bar, cx);
         cx.notify();
     }
+}
+
+/// A stacked file's heading: a button that clears the file's flags, the
+/// host's own controls, then a toggle that marks the file viewed.
+fn heading(view: &WeakEntity<ChangesView>, target: &DiffTarget, cx: &App) -> Vec<DiffHeaderItem> {
+    let host_controls = [DiffHeaderItem::ViewControls, DiffHeaderItem::StageToggle];
+    let (Some(path), Some(changes)) = (target.file_path(), view.upgrade()) else {
+        return host_controls.into();
+    };
+    let changes = changes.read(cx);
+    let clear_flags = changes
+        .flags
+        .get(path)
+        .map(|flags| clear_flags_button(view, path, flags.len()));
+    let viewed = viewed_toggle(view, path, changes.viewed.contains(path));
+    clear_flags
+        .into_iter()
+        .chain(host_controls)
+        .chain([viewed])
+        .collect()
+}
+
+/// Says how many flags it clears, since clearing cannot be undone.
+fn clear_flags_button(view: &WeakEntity<ChangesView>, path: &Path, count: usize) -> DiffHeaderItem {
+    let (view, path) = (view.clone(), path.to_path_buf());
+    let clear = HostedAction::new("Clear this file's flags", move |cx| {
+        let _ = view.update(cx, |this, cx| this.clear_flags(&path, cx));
+    });
+    let label = match count {
+        1 => "Clear 1 flag".to_string(),
+        count => format!("Clear {count} flags"),
+    };
+    DiffHeaderItem::Button(
+        DiffHeaderButton::new("clear_flags", crate::review::FLAG_OFF_ICON_PATH, clear)
+            .with_label(label),
+    )
+}
+
+fn viewed_toggle(view: &WeakEntity<ChangesView>, path: &Path, viewed: bool) -> DiffHeaderItem {
+    let (view, path) = (view.clone(), path.to_path_buf());
+    let (tooltip, icon, style) = if viewed {
+        (
+            "Mark this file not viewed",
+            "icons/circle_check.svg",
+            DiffHeaderButtonStyle::Selected,
+        )
+    } else {
+        (
+            "Mark this file viewed",
+            "icons/eye.svg",
+            DiffHeaderButtonStyle::Plain,
+        )
+    };
+    let toggle = HostedAction::new(tooltip, move |cx| {
+        let _ = view.update(cx, |this, cx| this.toggle_viewed(&path, cx));
+    });
+    DiffHeaderItem::Button(
+        DiffHeaderButton::new("viewed", icon, toggle)
+            .with_label("Viewed")
+            .with_style(style),
+    )
 }
 
 /// Picks the file `direction` places from the current one, as a click on it

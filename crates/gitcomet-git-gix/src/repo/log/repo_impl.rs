@@ -330,7 +330,7 @@ impl GixRepo {
             return None;
         }
         let mut cmd = self.git_workdir_cmd();
-        crate::util::push_read_only_diff_flags(&mut cmd);
+        crate::util::push_display_diff_flags(&mut cmd);
         cmd.args([
             "diff",
             "--cached",
@@ -1323,7 +1323,8 @@ impl GixRepo {
         let files = commit_file_changes(self, &repo, &commit, &parent_oids)?;
 
         Ok(CommitDetails {
-            id: id.clone(),
+            // The commit's own id: `id` may be an abbreviation or a ref name.
+            id: CommitId(oid_to_arc_str(&commit.id)),
             message,
             author_name,
             author_email,
