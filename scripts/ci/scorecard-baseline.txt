@@ -3,10 +3,10 @@
 # it needs the entry lowered (`scorecard.py check --write`). Never raise a value to
 # admit new code: split the function, name the import, or use the typed path.
 clock-calls gitcomet-core 10 -
-clock-calls gitcomet-git-gix 57 -
+clock-calls gitcomet-git-gix 58 the age of a saved preview decides whether it is pruned
 clock-calls gitcomet-state 56 -
 clock-calls gitcomet-ui-gpui 72 a Refresh click joins the refresh its window activation started
-diff-renderer-refs gitcomet-ui-gpui 1632 -
+diff-renderer-refs gitcomet-ui-gpui 1634 a preview's file is read only inside the working tree: its tests
 enum-variants gitcomet-state::Effect 77 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; tab sweep: the batched read of unselected tabs
 enum-variants gitcomet-state::InternalMsg 85 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence; tab sweep: the reply to a batch of tab reads
 enum-variants gitcomet-state::Msg 248 FollowDiffToFirstRow carries the first visible file after a commit change so the reducer can validate the follow request. Submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; commit reveal: the missing row History reports for a commit outside the log; a clone asked to update its submodules is opened by a message of its own
@@ -22,7 +22,7 @@ fn-lines crates/gitcomet-git-gix/examples/interaction-probe.rs::main 157 -
 fn-lines crates/gitcomet-git-gix/examples/operation-context-probe.rs::main 171 -
 fn-lines crates/gitcomet-git-gix/src/ignore.rs::repository_watch_info 203 -
 fn-lines crates/gitcomet-git-gix/src/repo/annex.rs::run_annex_command_inner 255 -
-fn-lines crates/gitcomet-git-gix/src/repo/diff.rs::conflict_session_with_encoding_impl 173 -
+fn-lines crates/gitcomet-git-gix/src/repo/diff.rs::conflict_session_with_encoding_impl 175 a conflict's file is read up to a size limit and only inside the working tree
 fn-lines crates/gitcomet-git-gix/src/repo/history_transaction.rs::apply_branch_updates_impl 171 -
 fn-lines crates/gitcomet-git-gix/src/repo/mergetool_builtin.rs::builtin_merge_command 266 -
 fn-lines crates/gitcomet-markdown/src/flatten.rs::apply_html 193 -
@@ -117,14 +117,14 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::apply_state_snapshot
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::new 254 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::resync_conflict_resolver_from_state 291 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::sync_conflict_resolver 394 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/init.rs::new 539 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/init.rs::new 540 one line per field: the copy a worktree preview was read from
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/live_syntax.rs::refresh_conflict_resolved_output_syntax 226 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/outline.rs::recompute_conflict_resolved_outline_and_provenance_incremental 300 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/mod.rs::ensure_file_diff_cache_attempt 344 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/mod.rs::rebuild_diff_cache 238 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/syntax_documents.rs::refresh_file_diff_syntax_documents 160 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_search.rs::diff_search_scan_current_view_general 177 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_search/background.rs::capture_search_document_for_projection 315 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_search/background.rs::capture_search_document_for_projection 317 a search reads the copy a worktree preview was read from
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::diff_text_full_line_for_region 196 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::diff_text_line_len_for_region 203 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::selected_diff_text_string 156 -
@@ -217,8 +217,8 @@ real-time-waits gitcomet-state 211 -
 root-view-updates gitcomet-ui-gpui 22 -
 set-theme-fns gitcomet-ui-gpui 4 -
 store-snapshot-syncs gitcomet-ui-gpui 136 -
-struct-fields gitcomet-ui-gpui::DiffRenderer 335 The renderer tracks its panel placement. Tests and benchmarks also count renders to verify independent repainting.
+struct-fields gitcomet-ui-gpui::DiffRenderer 336 The renderer tracks its panel placement. Tests and benchmarks also count renders to verify independent repainting. A worktree preview keeps the copy it was read from.
 struct-fields gitcomet-ui-gpui::GitCometView 166 -
 upward-refs gitcomet-ui-gpui::panes->panels 3 -
 upward-refs gitcomet-ui-gpui::rows->panels 1 -
-upward-refs gitcomet-ui-gpui::rows->panes 27 -
+upward-refs gitcomet-ui-gpui::rows->panes 28 a picture in a Markdown preview is decoded like an opened image

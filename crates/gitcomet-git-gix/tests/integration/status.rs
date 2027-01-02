@@ -363,6 +363,7 @@ fn fixture_command(action: &str) -> &'static str {
             "paths-copy",
             "paths-fail",
             "base-size-copy",
+            "large",
         ]
         .into_iter()
         .map(|action| (action, format!("{quoted} {action}")))
@@ -398,6 +399,10 @@ fn cmd_write_unresolved_markers_and_exit_success() -> &'static str {
 #[allow(dead_code)]
 fn cmd_copy_remote_to_merged_and_exit_success() -> &'static str {
     fixture_command("copy")
+}
+
+fn cmd_write_large_output_and_exit_success() -> &'static str {
+    fixture_command("large")
 }
 
 #[allow(dead_code)]

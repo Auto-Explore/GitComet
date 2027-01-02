@@ -87,6 +87,8 @@ fn run() -> io::Result<u8> {
             )?;
         }
         "cli" | "gui" | "cmd" => fs::write(&merged, format!("{action}\n"))?,
+        // One byte more than a conflict preview reads.
+        "large" => fs::File::create(&merged)?.set_len(64 * 1024 * 1024 + 1)?,
         "copy" | "paths-copy" | "paths-fail" | "base-size-copy" => {
             if action.starts_with("paths-") {
                 let paths = ["BASE", "LOCAL", "REMOTE"].map(stage);
