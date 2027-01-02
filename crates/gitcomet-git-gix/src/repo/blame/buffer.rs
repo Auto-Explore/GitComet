@@ -8,6 +8,7 @@ use super::{
 use gitcomet_core::path_utils::{symlink_free_write_target, validated_repo_relative_path};
 use gitcomet_core::process::{GitVersion, current_git_runtime};
 use gix::ObjectId;
+use gix::diff::blob::Algorithm;
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
@@ -107,11 +108,16 @@ impl GixRepo {
                 .ok()?,
             None => repo.diff_algorithm().ok()?,
         };
-        // Git 2.53 can leave a repeated line in a shifted hunk as local
-        // where gix and newer Git recover its attribution. Until the selected
-        // Git's version is known, let it make the decision itself.
-        if algorithm == gix::diff::blob::Algorithm::Histogram
-            && current_git_runtime().version()? < GitVersion::HISTOGRAM_HUNK_REFINEMENT
+        // Before 2.53, Git blame ignored diff.algorithm. Git 2.53 can still
+        // attribute a repeated line differently in a shifted histogram hunk.
+        // Let the selected Git decide until its version is known.
+        let minimum = match algorithm {
+            Algorithm::Myers => None,
+            Algorithm::MyersMinimal => Some(GitVersion::BLAME_DIFF_ALGORITHM),
+            Algorithm::Histogram => Some(GitVersion::HISTOGRAM_HUNK_REFINEMENT),
+        };
+        if let Some(minimum) = minimum
+            && current_git_runtime().version()? < minimum
         {
             return None;
         }
@@ -209,11 +215,7 @@ fn unchanged_tail(old: &[u8], new: &[u8]) -> usize {
 }
 
 /// Map each supplied line to the exact line at HEAD, or None for a local edit.
-fn line_mapping(
-    old: &[u8],
-    new: &[u8],
-    algorithm: gix::diff::blob::Algorithm,
-) -> Option<Vec<Option<usize>>> {
+fn line_mapping(old: &[u8], new: &[u8], algorithm: Algorithm) -> Option<Vec<Option<usize>>> {
     use gix::diff::blob::{Diff, InternedInput};
 
     let shared = unchanged_tail(old, new);

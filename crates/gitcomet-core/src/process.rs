@@ -78,6 +78,12 @@ impl GitVersion {
         minor: 53,
     };
 
+    /// First Git whose blame honors `diff.algorithm` (ffffb987fc).
+    pub const BLAME_DIFF_ALGORITHM: Self = Self {
+        major: 2,
+        minor: 53,
+    };
+
     /// First Git that refines shifted histogram hunks (e417277ae9).
     pub const HISTOGRAM_HUNK_REFINEMENT: Self = Self {
         major: 2,

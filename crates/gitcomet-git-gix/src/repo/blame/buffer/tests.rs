@@ -9,38 +9,14 @@ fn initial(root: &Path, text: &str) {
     git_success(root, &["commit", "-m", "original"]);
 }
 
-#[test]
-fn patience_blame_preserves_the_unique_anchor_among_reordered_duplicates() {
+fn compare_edit_with_git(algorithm: &str, before: &str, after: &str) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    initial(root, "a\nb\n");
-    git_success(root, &["config", "diff.algorithm", "patience"]);
-    write_file(root, "file", "b\nb\na\n");
-    git_success(root, &["add", "file"]);
-    let repo = open_repo(root);
-    for area in [DiffArea::Unstaged, DiffArea::Staged] {
-        let lines = repo
-            .blame_worktree_file_impl(Path::new("file"), area)
-            .unwrap();
-        let local: Vec<_> = lines
-            .iter()
-            .map(|line| is_uncommitted_commit_id(&line.commit_id))
-            .collect();
-        assert_eq!(local, [true, true, false]);
-    }
-}
-
-#[test]
-fn histogram_blame_follows_the_selected_git_when_a_repeat_shifts_the_hunk() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    initial(root, "a\nb\n");
-    git_success(root, &["config", "diff.algorithm", "histogram"]);
-    write_file(root, "file", "b\na\nc\nb\n");
+    initial(root, before);
+    git_success(root, &["config", "diff.algorithm", algorithm]);
+    write_file(root, "file", after);
     git_success(root, &["add", "file"]);
     let path = Path::new("file");
-    // Git 2.53 treats the middle 'a' as local. Git 2.54 and later
-    // recover it when refining the shifted histogram hunk.
     let cli = crate::test_support::git_output(
         root,
         &["blame", "--no-textconv", "--line-porcelain", "--", "file"],
@@ -50,8 +26,33 @@ fn histogram_blame_follows_the_selected_git_when_a_repeat_shifts_the_hunk() {
     let backend = open_repo(root);
     for area in [DiffArea::Unstaged, DiffArea::Staged] {
         let actual = backend.blame_worktree_file_impl(path, area).unwrap();
-        assert_eq!(actual, expected, "{area:?}");
+        assert_eq!(actual.len(), expected.len(), "{area:?}");
+        for (i, (line, reference)) in actual.iter().zip(&expected).enumerate() {
+            assert_eq!(line, reference, "{area:?} line {}", i + 1);
+        }
     }
+}
+
+#[test]
+fn patience_blame_matches_git_on_reordered_duplicates() {
+    // Patience keeps the unique a. Git before 2.53 keeps the first b.
+    compare_edit_with_git("patience", "a\nb\n", "b\nb\na\n");
+}
+
+#[test]
+fn minimal_blame_matches_git_when_two_long_runs_exchange_places() {
+    // The Myers heuristic retains the b block. With minimal, the longer
+    // a block survives instead. Git blame honors the setting from 2.53.
+    let a = "a\n".repeat(260);
+    let b = "b\n".repeat(259);
+    compare_edit_with_git("minimal", &format!("{a}{b}"), &format!("{b}{a}"));
+}
+
+#[test]
+fn histogram_blame_follows_the_selected_git_when_a_repeat_shifts_the_hunk() {
+    // Git 2.53 treats the middle a as local. Git 2.54 and later
+    // recover it when refining the shifted histogram hunk.
+    compare_edit_with_git("histogram", "a\nb\n", "b\na\nc\nb\n");
 }
 
 #[test]
