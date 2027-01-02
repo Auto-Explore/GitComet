@@ -223,6 +223,27 @@ impl<'a> Syntax<'a> {
             return children[0];
         }
 
+        Self::new_list_keeping_empty_atoms(
+            arena,
+            open_content,
+            open_position,
+            children,
+            close_content,
+            close_position,
+        )
+    }
+
+    /// GitComet: a list of exactly these children. An empty atom that a
+    /// parser built on purpose, such as a blank line of block text, is
+    /// content and [`Self::new_list`] would drop it.
+    pub(crate) fn new_list_keeping_empty_atoms(
+        arena: &'a Arena<Self>,
+        open_content: &str,
+        open_position: Vec<SingleLineSpan>,
+        children: Vec<&'a Self>,
+        close_content: &str,
+        close_position: Vec<SingleLineSpan>,
+    ) -> &'a Self {
         let mut num_descendants = 0;
         for child in &children {
             num_descendants += match child {
@@ -812,7 +833,15 @@ impl MatchedPos {
         // multiline atoms, as a multiline string literal may include
         // empty lines.
         let atom_pos = pos;
-        let pos = filter_empty_ends(pos);
+        // GitComet: an atom that is one empty span is a blank line of block
+        // text, which a parser only keeps when it is content.
+        let is_blank_line = matches!(highlight, TokenKind::Atom(_))
+            && matches!(pos, [span] if span.start_col == span.end_col);
+        let pos = if is_blank_line {
+            pos.to_vec()
+        } else {
+            filter_empty_ends(pos)
+        };
 
         match ck {
             ReplacedComment(this, opposite) | ReplacedString(this, opposite) => {
@@ -899,7 +928,7 @@ impl MatchedPos {
                     // Don't create a MatchedPos for entirely empty positions. This
                     // occurs when we have lists with empty open/close
                     // delimiter positions, such as the top-level list of syntax items.
-                    if pos.len() == 1 && line_pos.start_col == line_pos.end_col {
+                    if !is_blank_line && pos.len() == 1 && line_pos.start_col == line_pos.end_col {
                         continue;
                     }
 

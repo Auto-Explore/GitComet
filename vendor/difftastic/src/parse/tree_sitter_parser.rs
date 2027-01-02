@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::ops::ControlFlow;
 use std::sync::{LazyLock, Mutex};
 
-use line_numbers::{LineNumber, LinePositions};
+use line_numbers::{LineNumber, LinePositions, SingleLineSpan};
 use streaming_iterator::StreamingIterator as _;
 use tree_sitter as ts;
 use typed_arena::Arena;
@@ -1250,7 +1250,6 @@ fn build_config(language: guess::Language) -> TreeSitterConfig {
                     "string_scalar",
                     "double_quote_scalar",
                     "single_quote_scalar",
-                    "block_scalar",
                 ]
                 .into_iter()
                 .collect(),
@@ -1906,7 +1905,10 @@ fn syntax_from_cursor<'a>(
         errors.record(&node);
     }
 
-    if config.atom_nodes.contains(node.kind()) || highlights.comment_ids.contains(&node.id()) {
+    let kind = node.kind();
+    if kind == "block_scalar" {
+        yaml_block_scalar(arena, src, nl_pos, node)
+    } else if config.atom_nodes.contains(kind) || highlights.comment_ids.contains(&node.id()) {
         // Treat nodes like string literals as atoms, regardless
         // of whether they have children.
         //
@@ -2116,6 +2118,67 @@ fn list_from_cursor<'a>(
             outer_close_position,
         )
     }
+}
+
+/// GitComet: a YAML literal (`|`) or folded (`>`) block scalar as a list of
+/// its lines. The header is the open delimiter and each body line is an atom,
+/// so a command added to a `run: |` script is one novel line and the commands
+/// around it stay matched. Indentation, trailing spaces and blank lines are
+/// the scalar's content, so every line is kept whole, blank ones as empty
+/// atoms.
+fn yaml_block_scalar<'a>(
+    arena: &'a Arena<Syntax<'a>>,
+    src: &str,
+    nl_pos: &LinePositions,
+    node: ts::Node<'_>,
+) -> Option<&'a Syntax<'a>> {
+    let range = yaml_block_scalar_range(src, node);
+    let mut lines = src[range.clone()]
+        .lines()
+        .zip(nl_pos.from_region(range.start, range.end))
+        .map(|(line, span)| {
+            // `lines` drops the `\r` of a CRLF ending and the span has it.
+            let end_col = span.start_col + line.len() as u32;
+            (line, vec![SingleLineSpan { end_col, ..span }])
+        });
+
+    let (header, header_position) = lines.next()?;
+    let body = lines
+        .map(|(line, position)| {
+            Syntax::new_atom(arena, position, line.to_owned(), AtomKind::Normal)
+        })
+        .collect();
+
+    Some(Syntax::new_list_keeping_empty_atoms(
+        arena,
+        header,
+        header_position,
+        body,
+        "",
+        vec![],
+    ))
+}
+
+/// The bytes of a block scalar, with the trailing whitespace that belongs to
+/// it. The grammar ends the node at its last non-space character, which leaves
+/// out the last line's trailing spaces and, for the keep indicator (`|+`,
+/// `>+`), the trailing blank lines that are part of the value.
+fn yaml_block_scalar_range(src: &str, node: ts::Node<'_>) -> std::ops::Range<usize> {
+    let range = node.byte_range();
+    let rest = &src[range.end..];
+    let keeps_trailing_lines = node
+        .child(0)
+        .is_some_and(|indicator| src[indicator.byte_range()].contains('+'));
+
+    let trailing = if keeps_trailing_lines {
+        rest.split_inclusive('\n')
+            .take_while(|line| line.trim_ascii().is_empty())
+            .map(str::len)
+            .sum()
+    } else {
+        rest.len() - rest.trim_start_matches([' ', '\t']).len()
+    };
+    range.start..range.end + trailing
 }
 
 /// Convert the tree-sitter node at `cursor` to a difftastic atom.

@@ -133,6 +133,14 @@ Changes against the baseline (`git log -- vendor/difftastic`):
 - `split_atom_words` anchors a changed string's words on the atom's first line
   span, which `MatchedPos::new` filtered out when it was empty, so a string that
   starts with a newline (a Perl heredoc) keeps its rows.
+- YAML literal and folded block scalars are a list of their lines: the header
+  is the opening delimiter and each body line an atom, so unchanged commands
+  stay aligned across insertions, and changes to indentation, trailing spaces
+  and blank lines remain visible. For `|+` and `>+`, the list includes the
+  trailing blank lines that the YAML grammar leaves outside the node. The core
+  has no YAML in it: `Syntax::new_list_keeping_empty_atoms` builds a list
+  without dropping empty atoms, and `MatchedPos::new` keeps an atom that is one
+  empty span, which is how a blank line is displayed.
 - Stopping: `api::compare` takes a `should_stop` closure, checked by
   tree-sitter's parse and query progress callbacks (embedded languages
   included), on the graph search's first vertex and every
