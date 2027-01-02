@@ -55,6 +55,32 @@ fn histogram_blame_follows_the_selected_git_when_a_repeat_shifts_the_hunk() {
 }
 
 #[test]
+fn blame_keeps_the_original_duplicate_in_the_common_tail() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // The final 1024 shared bytes start at the newline before the
+    // original b. Git excludes that b from the search for matches.
+    let tail = format!("b\n{}\n", "z".repeat(1020));
+    initial(root, &format!("a\n{tail}"));
+    write_file(root, "file", &format!("a\nb\n{tail}"));
+    git_success(root, &["add", "file"]);
+    for algorithm in ["myers", "minimal"] {
+        git_success(root, &["config", "diff.algorithm", algorithm]);
+        let backend = open_repo(root);
+        for area in [DiffArea::Unstaged, DiffArea::Staged] {
+            let lines = backend
+                .blame_worktree_file_impl(Path::new("file"), area)
+                .unwrap();
+            let local: Vec<_> = lines
+                .iter()
+                .map(|line| is_uncommitted_commit_id(&line.commit_id))
+                .collect();
+            assert_eq!(local, [false, true, false, false], "{algorithm} {area:?}");
+        }
+    }
+}
+
+#[test]
 fn disabling_indent_heuristics_keeps_the_first_matching_line_committed() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

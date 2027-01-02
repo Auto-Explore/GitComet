@@ -96,7 +96,7 @@ impl GixRepo {
         ignore: &IgnoreLists,
     ) -> Option<Vec<BlameLine>> {
         // A lenient repository can silently select histogram for patience.
-        // The blame implementation also always applies the indent heuristic.
+        // The gix line postprocessor also applies the indent heuristic.
         let config = repo.config_snapshot();
         if config.boolean("diff.indentHeuristic") == Some(false) {
             return None;
@@ -139,7 +139,6 @@ impl GixRepo {
         let old = repo.find_blob(blob).ok()?;
         if !text(&old.data)
             || !shares_a_line(&old.data, bytes)
-            || repo.find_commit(head).ok()?.time().ok()?.seconds == i64::MAX
             || crate::refs::operation_state(repo).ok()?.is_some()
         {
             return None;
@@ -156,40 +155,9 @@ impl GixRepo {
         };
         let key = || cache::Key::for_buffer(self, repo, head, path, options, ignore);
         let before = key()?;
-        let stack = || self.attribute_index.stack(repo, &index).ok();
-        let contents = prepare(repo, stack()?, &index, path, bytes)?;
-
-        // This is the same pipeline as Repository::blame_file with the
-        // attribute-only index shared by our diff readers. Stop at HEAD
-        // before any parent is visited, regardless of timestamp skew.
-        let blame = || {
-            let mut graph = repo.revision_graph().ok()?;
-            let mut resources = gix::diff::resource_cache(
-                repo,
-                gix::diff::blob::pipeline::Mode::ToGit,
-                stack()?.detach(),
-                Default::default(),
-            )
-            .ok()?;
-            gix::blame::file(
-                &repo.objects,
-                gix::blame::Start::Contents {
-                    first_suspect: head,
-                    contents: contents.into(),
-                },
-                &mut graph,
-                &mut resources,
-                git_path.as_ref(),
-                gix::blame::Options {
-                    diff_algorithm: options.algorithm,
-                    since: Some(gix::date::Time::new(i64::MAX, 0)),
-                    ..Default::default()
-                },
-            )
-            .ok()
-        };
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(blame)).ok()??;
-        let mapping = line_mapping(&outcome, head, &old.data)?;
+        let stack = self.attribute_index.stack(repo, &index).ok()?;
+        let contents = prepare(repo, stack, &index, path, bytes)?;
+        let mapping = line_mapping(&old.data, &contents, options.algorithm)?;
         let cached = self
             .committed_blame
             .lock()
@@ -215,41 +183,72 @@ impl GixRepo {
                 base
             }
         };
-        overlay(&base, &mapping, &outcome.blob, head)
+        overlay(&base, &mapping, &contents, head)
+    }
+}
+
+/// Git's zero-context blame diff sets aside matching 1 KiB blocks at
+/// the end, keeping the first partial line through its newline. The point
+/// where matching stops can decide which copy of a repeated line is local.
+/// gix-blame 0.22 trims only for histogram. Use the same gix line diff
+/// directly so the boundary also applies to Myers and minimal.
+fn unchanged_tail(old: &[u8], new: &[u8]) -> usize {
+    const BLOCK: usize = 1024;
+    let mut start = new.len();
+    for (before, after) in old.rchunks_exact(BLOCK).zip(new.rchunks_exact(BLOCK)) {
+        if before != after {
+            break;
+        }
+        start -= BLOCK;
+    }
+    let tail = &new[start..];
+    match tail.iter().position(|&byte| byte == b'\n') {
+        Some(end) => tail.len() - end - 1,
+        None => 0,
     }
 }
 
 /// Map each supplied line to the exact line at HEAD, or None for a local edit.
-/// Fall back if an entry skips a range, invents a source or changes its text.
 fn line_mapping(
-    outcome: &gix::blame::Outcome,
-    head: ObjectId,
     old: &[u8],
+    new: &[u8],
+    algorithm: gix::diff::blob::Algorithm,
 ) -> Option<Vec<Option<usize>>> {
-    let source: Vec<_> = blame_blob_lines(old).collect();
-    let mut buffer = blame_blob_lines(&outcome.blob);
-    let mut mapping = Vec::new();
-    for entry in &outcome.entries {
-        if entry.start_in_blamed_file as usize != mapping.len() {
-            return None;
-        }
-        for i in 0..entry.len.get() as usize {
-            let line = buffer.next()?;
-            if entry.commit_id.is_null() {
-                mapping.push(None);
-            } else {
-                let index = entry.start_in_source_file as usize + i;
-                if entry.commit_id != head || *source.get(index)? != line {
-                    return None;
-                }
-                mapping.push(Some(index));
-            }
-        }
-    }
+    use gix::diff::blob::{Diff, InternedInput};
+
+    let shared = unchanged_tail(old, new);
+    let (after, tail) = new.split_at(new.len() - shared);
+    let input = InternedInput::new(&old[..old.len() - shared], after);
+    let mut diff = Diff::compute(algorithm, &input);
+    diff.postprocess_lines(&input);
+
     // On a substantial rewrite Git can stop as soon as the few surviving
     // lines have an owner. Avoid paying for every line of the old history.
-    let kept = mapping.iter().flatten().count();
-    (buffer.next().is_none() && kept > 0 && kept * 2 >= source.len()).then_some(mapping)
+    let tail_lines = blame_blob_lines(tail).count();
+    let original = input.before.len() + tail_lines;
+    let kept = original.checked_sub(diff.count_removals() as usize)?;
+    if kept == 0 || kept * 2 < original {
+        return None;
+    }
+
+    let mut source = (0..input.before.len()).filter(|&i| !diff.is_removed(i as u32));
+    let mut mapping = Vec::with_capacity(input.after.len() + tail_lines);
+    for (i, token) in input.after.iter().enumerate() {
+        if diff.is_added(i as u32) {
+            mapping.push(None);
+        } else {
+            let line = source.next()?;
+            if input.before[line] != *token {
+                return None;
+            }
+            mapping.push(Some(line));
+        }
+    }
+    if source.next().is_some() {
+        return None;
+    }
+    mapping.extend((input.before.len()..original).map(Some));
+    Some(mapping)
 }
 
 fn overlay(
