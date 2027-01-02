@@ -4,7 +4,7 @@ use super::util::{
 };
 use crate::model::{
     AppNotificationKind, AppState, CommitMultiSelection, ComparisonSource, ConflictFileLoadMode,
-    DiagnosticKind, FileBrowserSettings, ForeignDiffOrigin, LoadKind, Loadable,
+    DiagnosticKind, DiffFollowTarget, FileBrowserSettings, ForeignDiffOrigin, LoadKind, Loadable,
     PendingFileBrowserReopen, RangeSelection, RepoId, RepoState, SelectedWorkingTree,
     SidebarDataRequest, SidebarMode, WorktreeDirtyScope,
 };
@@ -415,6 +415,39 @@ pub(super) fn select_commit(
     )
 }
 
+/// Selects the commit as [`select_commit`] does, and opens the first file it
+/// changed inside `folder` rather than the one shown before.
+pub(super) fn show_folder_changes(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    commit_id: CommitId,
+    folder: PathBuf,
+) -> Vec<Effect> {
+    let Some(repo) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
+        return Vec::new();
+    };
+    let (selection, focus) = CommitMultiSelection::default().select(
+        commit_id.clone(),
+        CommitSelectMode::Single,
+        None,
+        None,
+        repo.history_state.log_rev,
+    );
+    let before = repo.main_view_snapshot();
+    let owed = super::diff_follow::folder_follow_owes_step(repo, &commit_id);
+    let target = DiffFollowTarget::InFolder {
+        folder,
+        owes_step: false,
+    };
+    let effects = apply_history_selection(inputs, state, repo_id, selection, focus, target);
+    if let Some(repo) = state.repos.iter_mut().find(|r| r.id == repo_id) {
+        let unmoved = repo.main_view_snapshot_matches(&before);
+        super::diff_follow::set_owes_step(repo, owed.unwrap_or(unmoved));
+    }
+    effects
+}
+
 pub(super) fn select_commit_multi(
     inputs: &ReducerInputs,
     state: &mut AppState,
@@ -442,7 +475,14 @@ pub(super) fn select_commit_multi(
         visible_order,
         repo_state.history_state.log_rev,
     );
-    apply_history_selection(inputs, state, repo_id, sel, focus)
+    apply_history_selection(
+        inputs,
+        state,
+        repo_id,
+        sel,
+        focus,
+        DiffFollowTarget::SameFile,
+    )
 }
 
 pub(super) fn toggle_history_working_tree(
@@ -465,7 +505,14 @@ pub(super) fn toggle_history_working_tree(
         .clone()
         .filter(|id| sel.contains(id))
         .or_else(|| sel.commits.last().cloned());
-    apply_history_selection(inputs, state, repo_id, sel, focus)
+    apply_history_selection(
+        inputs,
+        state,
+        repo_id,
+        sel,
+        focus,
+        DiffFollowTarget::SameFile,
+    )
 }
 
 fn apply_history_selection(
@@ -474,6 +521,7 @@ fn apply_history_selection(
     repo_id: RepoId,
     sel: CommitMultiSelection,
     focus: Option<CommitId>,
+    follow: DiffFollowTarget,
 ) -> Vec<Effect> {
     let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
         return Vec::new();
@@ -502,8 +550,10 @@ fn apply_history_selection(
         }
         None => {
             let left_comparison = repo_state.clear_range_comparison();
-            if repo_state.history_state.selected_commit.as_ref() != Some(&focus) {
-                super::diff_follow::arm(repo_state, &focus);
+            if follow != DiffFollowTarget::SameFile
+                || repo_state.history_state.selected_commit.as_ref() != Some(&focus)
+            {
+                super::diff_follow::arm(repo_state, &focus, follow);
             }
             let mut effects = select_commit_and_load_details(repo_state, repo_id, focus);
             if left_comparison && effects.is_empty() {

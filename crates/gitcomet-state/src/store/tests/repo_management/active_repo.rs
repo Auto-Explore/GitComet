@@ -4,6 +4,7 @@ use crate::msg::NavigationMsg;
 use crate::msg::{PersistenceEffect, ReferenceEffect, StatusEffect};
 use crate::store::reducer::test_support::seek_entry;
 use crate::store::repository_runtime::RepositoryRuntimes;
+use gitcomet_core::domain::HistorySubject;
 
 #[test]
 fn set_active_repo_waits_for_repo_open_before_refreshing() {
@@ -1882,7 +1883,7 @@ fn check_cancelled_history_activation(continuation: bool) {
 
     let repo1 = RepoId(1);
     let repo2 = RepoId(2);
-    let history_path = PathBuf::from("src/lib.rs");
+    let history_path = HistorySubject::File(PathBuf::from("src/lib.rs"));
     let opening = gitcomet_core::services::CancellationToken::new();
     let blame_path = PathBuf::from("src/main.rs");
     let selected_commit = CommitId("deadbeef".into());
@@ -1969,7 +1970,7 @@ fn check_cancelled_history_activation(continuation: bool) {
             Loadable::NotLoaded
         ));
         assert_eq!(
-            repo1_state.history_state.file_history_path.as_ref(),
+            repo1_state.history_state.file_history_subject.as_ref(),
             Some(&history_path)
         );
         assert_eq!(
@@ -1995,10 +1996,10 @@ fn check_cancelled_history_activation(continuation: bool) {
             cancellation,
             request: _,
             repo_id,
-            path,
+            subject,
             limit: 200,
             cursor: None,
-        }) if *repo_id == repo1 && path == &history_path && opening.same_request(cancellation)
+        }) if *repo_id == repo1 && subject == &history_path && opening.same_request(cancellation)
             && !cancellation.is_cancelled()
     )));
     assert!(reactivate_effects.iter().any(|effect| matches!(

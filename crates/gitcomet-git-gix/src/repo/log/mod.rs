@@ -14,8 +14,8 @@ use crate::util::{
 };
 use gitcomet_core::domain::{
     Commit, CommitDetails, CommitFileChange, CommitId, CommitParentIds, HistoryFocus,
-    HistoryFocusSet, HistoryMode, LogCursor, LogPage, RecentCommitMessage, ReflogEntry, StashEntry,
-    is_empty_tree_id,
+    HistoryFocusSet, HistoryMode, HistorySubject, LogCursor, LogPage, RecentCommitMessage,
+    ReflogEntry, StashEntry, is_empty_tree_id,
 };
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::services::{CancellationToken, LogChunk, Result};

@@ -113,7 +113,28 @@ fn file_history_entry(repo_id: RepoId, path: &std::path::Path) -> ContextMenuIte
         disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFileHistory {
             repo_id,
-            path: path.to_path_buf(),
+            subject: gitcomet_core::domain::HistorySubject::File(path.to_path_buf()),
+        }),
+    }
+}
+
+/// `from` is the commit the folder is browsed at, or `None` for `HEAD`.
+fn folder_history_entry(
+    repo_id: RepoId,
+    folder: &std::path::Path,
+    from: Option<CommitId>,
+) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: "Folder history".into(),
+        icon: Some("icons/history.svg".into()),
+        shortcut: None,
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::OpenFileHistory {
+            repo_id,
+            subject: gitcomet_core::domain::HistorySubject::Folder {
+                path: folder.to_path_buf(),
+                from,
+            },
         }),
     }
 }
@@ -875,8 +896,10 @@ impl PopoverHost {
             PopoverKind::FileHistoryCommitMenu {
                 repo_id,
                 commit_id,
-                path,
-            } => Some(file_history_commit::model(self, *repo_id, commit_id, path)),
+                subject,
+            } => Some(file_history_commit::model(
+                self, *repo_id, commit_id, subject,
+            )),
             PopoverKind::TagMenu {
                 repo_id,
                 commit_id,

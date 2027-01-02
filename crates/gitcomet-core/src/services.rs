@@ -1021,6 +1021,22 @@ pub trait GitRepository: Send + Sync {
         result
     }
 
+    /// One page of the commits that changed something below `folder`, starting
+    /// at `from`, or at `HEAD`. Renames of the folder are not followed.
+    fn log_folder_page_cancellable(
+        &self,
+        _folder: &Path,
+        _from: Option<&CommitId>,
+        _limit: usize,
+        _cursor: Option<&LogCursor>,
+        cancellation: &CancellationToken,
+    ) -> Result<std::sync::Arc<LogPage>> {
+        cancellation.check_cancelled()?;
+        Err(Error::new(ErrorKind::Unsupported(
+            "folder history is not implemented for this backend",
+        )))
+    }
+
     fn commit_details(&self, id: &CommitId) -> Result<CommitDetails>;
     /// Verifies the signatures of `ids`, returning an entry only for commits
     /// that earn a badge. Unsigned commits, and signatures that cannot be

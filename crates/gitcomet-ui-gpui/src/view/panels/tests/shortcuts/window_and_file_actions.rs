@@ -1007,11 +1007,17 @@ fn ctrl_h_opens_file_history_tab(cx: &mut gpui::TestAppContext) {
             view.sidebar_pane
                 .read(app)
                 .file_history_pane()
-                .and_then(|pane| pane.read(app).target.clone()),
+                .and_then(|pane| pane.read(app).target()),
         )
     });
     assert!(selected, "expected Ctrl+H to select the History tab");
-    assert_eq!(target, Some((repo_id, path.clone())));
+    assert_eq!(
+        target,
+        Some((
+            repo_id,
+            gitcomet_core::domain::HistorySubject::File(path.clone())
+        ))
+    );
     let focus = cx.update(|_w, app| {
         let pane = view
             .read(app)
@@ -1061,11 +1067,17 @@ fn ctrl_h_opens_file_history_for_a_file_at_a_commit(cx: &mut gpui::TestAppContex
             view.sidebar_pane
                 .read(app)
                 .file_history_pane()
-                .and_then(|pane| pane.read(app).target.clone()),
+                .and_then(|pane| pane.read(app).target()),
         )
     });
     assert!(selected, "expected Ctrl+H to select the History tab");
-    assert_eq!(target, Some((repo_id, path.clone())));
+    assert_eq!(
+        target,
+        Some((
+            repo_id,
+            gitcomet_core::domain::HistorySubject::File(path.clone())
+        ))
+    );
 }
 
 fn file_history_picker_view<'a>(
@@ -1166,13 +1178,13 @@ fn open_file_picker(
 fn picked_history_target(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
-) -> Option<(RepoId, std::path::PathBuf)> {
+) -> Option<(RepoId, gitcomet_core::domain::HistorySubject)> {
     cx.update(|_window, app| {
         view.read(app)
             .sidebar_pane
             .read(app)
             .file_history_pane()
-            .and_then(|pane| pane.read(app).target.clone())
+            .and_then(|pane| pane.read(app).target())
     })
 }
 
@@ -1219,7 +1231,10 @@ fn palette_file_history_picker_lists_open_file_first_without_untracked_or_dirs(
     draw_and_drain_test_window(cx);
     assert_eq!(
         picked_history_target(cx, &view),
-        Some((repo_id, "src/main.rs".into()))
+        Some((
+            repo_id,
+            gitcomet_core::domain::HistorySubject::File("src/main.rs".into())
+        ))
     );
     let selected = cx.update(|_w, app| view.read(app).sidebar_pane.read(app).file_history_selected);
     assert!(selected);
@@ -1240,7 +1255,10 @@ fn palette_file_history_picker_opens_without_open_file_and_picks_filtered_row(
     draw_and_drain_test_window(cx);
     assert_eq!(
         picked_history_target(cx, &view),
-        Some((repo_id, "src/main.rs".into()))
+        Some((
+            repo_id,
+            gitcomet_core::domain::HistorySubject::File("src/main.rs".into())
+        ))
     );
 }
 
@@ -1261,7 +1279,10 @@ fn palette_file_history_picker_typing_marks_the_first_match(cx: &mut gpui::TestA
     draw_and_drain_test_window(cx);
     assert_eq!(
         picked_history_target(cx, &view),
-        Some((repo_id, "src/lib.rs".into()))
+        Some((
+            repo_id,
+            gitcomet_core::domain::HistorySubject::File("src/lib.rs".into())
+        ))
     );
 }
 
@@ -1525,7 +1546,7 @@ fn file_history_context_menu_action_opens_the_tab(cx: &mut gpui::TestAppContext)
             host.context_menu_activate_action(
                 ContextMenuAction::OpenFileHistory {
                     repo_id,
-                    path: action_path,
+                    subject: gitcomet_core::domain::HistorySubject::File(action_path),
                 },
                 window,
                 cx,
@@ -1541,14 +1562,17 @@ fn file_history_context_menu_action_opens_the_tab(cx: &mut gpui::TestAppContext)
             view.sidebar_pane
                 .read(app)
                 .file_history_pane()
-                .and_then(|pane| pane.read(app).target.clone()),
+                .and_then(|pane| pane.read(app).target()),
         )
     });
     assert!(
         selected,
         "expected the menu action to select the History tab"
     );
-    assert_eq!(target, Some((repo_id, path)));
+    assert_eq!(
+        target,
+        Some((repo_id, gitcomet_core::domain::HistorySubject::File(path)))
+    );
     let focus = cx.update(|_w, app| {
         let pane = view
             .read(app)

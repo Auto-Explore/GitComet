@@ -28,14 +28,14 @@ impl Effect {
     }
 }
 
-/// The first page is bounded. Its continuation follows renames through
-/// the entire remaining history for search.
+/// The first page is bounded. Its continuation reads the rest for search: all
+/// of a file's history, through its renames, or a folder's up to its limit.
 #[derive(Clone, Debug)]
 pub struct FileHistoryPageRequest {
     pub request: crate::model::FileHistoryRequestId,
     pub cancellation: gitcomet_core::services::CancellationToken,
     pub repo_id: RepoId,
-    pub path: PathBuf,
+    pub subject: gitcomet_core::domain::HistorySubject,
     pub limit: usize,
     pub cursor: Option<LogCursor>,
 }

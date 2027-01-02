@@ -1136,6 +1136,19 @@ impl GitRepository for GixRepo {
         self.log_file_page_impl(path, limit, cursor, cancellation)
     }
 
+    fn log_folder_page_cancellable(
+        &self,
+        folder: &Path,
+        from: Option<&CommitId>,
+        limit: usize,
+        cursor: Option<&LogCursor>,
+        cancellation: &CancellationToken,
+    ) -> Result<Arc<LogPage>> {
+        let _operation = self.operation_lease()?;
+        let _scope = git_ops_trace::scope(GitOpTraceKind::LogWalk);
+        self.log_folder_page_impl(folder, from, limit, cursor, cancellation)
+    }
+
     fn commit_details(&self, id: &CommitId) -> Result<CommitDetails> {
         let _operation = self.operation_lease()?;
         self.commit_details_impl(id)

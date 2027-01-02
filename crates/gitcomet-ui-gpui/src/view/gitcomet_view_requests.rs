@@ -479,7 +479,8 @@ impl GitCometView {
                 window.focus(&handle, cx);
             }
             RootRequest::OpenFileHistory { repo_id, path } => {
-                self.open_file_history(repo_id, path, window, cx)
+                let subject = gitcomet_core::domain::HistorySubject::File(path);
+                self.open_file_history(repo_id, subject, window, cx)
             }
             RootRequest::TrashWorktreeFiles { worktree, sources } => {
                 let request = Request::new(Operation::TrashWorktreeFiles { worktree, sources });

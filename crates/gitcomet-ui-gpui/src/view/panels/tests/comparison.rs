@@ -1435,4 +1435,5 @@ fn comparison_folder_menu_applies_the_range_to_its_files(cx: &mut gpui::TestAppC
         labels.iter().any(|label| label == "Apply changes (3)"),
         "{labels:?}"
     );
+    assert!(labels.iter().any(|label| label == "Folder history"));
 }

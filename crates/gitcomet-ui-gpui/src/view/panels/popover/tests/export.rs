@@ -60,7 +60,7 @@ impl Fixture {
             PopoverKind::FileHistoryCommitMenu {
                 repo_id: REPO,
                 commit_id,
-                path: "readme.txt".into(),
+                subject: gitcomet_core::domain::HistorySubject::File("readme.txt".into()),
             }
         } else {
             PopoverKind::CommitMenu {

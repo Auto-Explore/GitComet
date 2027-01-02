@@ -165,7 +165,12 @@ fn header_minimum_follows_scale_history_and_sidebar_expansion(cx: &mut gpui::Tes
     }
     cx.update(|window, app| {
         view.update(app, |view, cx| {
-            view.open_file_history(RepoId(1), "src/main.rs".into(), window, cx)
+            view.open_file_history(
+                RepoId(1),
+                gitcomet_core::domain::HistorySubject::File("src/main.rs".into()),
+                window,
+                cx,
+            )
         })
     });
     cx.run_until_parked();
