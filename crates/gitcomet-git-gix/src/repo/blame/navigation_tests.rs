@@ -117,3 +117,83 @@ fn generated_edits_across_rename_chains_agree_with_git_and_recorded_history() {
         }
     }
 }
+
+fn replacement_history(root: &Path) -> (String, String) {
+    init_test_repo(root);
+    write_file(root, "file", "first\nold\n");
+    git_success(root, &["add", "file"]);
+    git_success(root, &["commit", "-m", "original"]);
+    write_file(root, "file", "first\nnew\n");
+    git_success(root, &["commit", "-am", "second"]);
+    let head = git_stdout(root, &["rev-parse", "HEAD"]);
+    let alternate = git_stdout(root, &["commit-tree", "HEAD^{tree}", "-m", "replacement"]);
+    (head, alternate)
+}
+
+#[test]
+fn replacing_a_commit_invalidates_worktree_blame_without_moving_head() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (head, replacement) = replacement_history(root);
+    let repo = open_repo(root);
+    let read = || {
+        repo.blame_worktree_file_impl(Path::new("file"), DiffArea::Unstaged)
+            .unwrap()
+    };
+    let original = read();
+    git_success(root, &["replace", &head, &replacement]);
+    let changed = read();
+    assert_eq!(changed[0].commit_id.as_ref(), head);
+    assert_eq!(changed[0].summary.as_ref(), "replacement");
+    git_success(root, &["replace", "-d", &head]);
+    assert_eq!(read(), original);
+}
+
+#[test]
+fn replacing_a_commit_refreshes_cached_attribution_and_commit_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (head, replacement) = replacement_history(root);
+    let repo = open_repo(root);
+    let read = || repo.blame_file_impl(Path::new("file"), None).unwrap();
+    let original = read();
+    git_success(root, &["replace", &head, &replacement]);
+    let changed = read();
+    assert_eq!(changed[0].commit_id.as_ref(), head);
+    assert_eq!(changed[0].summary.as_ref(), "replacement");
+    assert!(!changed[1].prior_exists);
+    git_success(root, &["replace", "-d", &head]);
+    assert_eq!(read(), original);
+}
+
+#[test]
+fn reftable_replacement_reads_the_replacement_message_and_parentage() {
+    if !crate::test_support::git_reftable_available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git_success(root, &["init", "--ref-format=reftable", "-b", "main"]);
+    let (head, replacement) = replacement_history(root);
+    git_success(root, &["replace", &head, &replacement]);
+    let lines = open_repo(root)
+        .blame_file_impl(Path::new("file"), None)
+        .unwrap();
+    assert_eq!(lines[0].commit_id.as_ref(), head);
+    assert_eq!(lines[0].summary.as_ref(), "replacement");
+    assert!(!lines[1].prior_exists);
+}
+
+#[test]
+fn grafting_a_root_removes_the_prior_action_from_cached_blame() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (head, _) = replacement_history(root);
+    let repo = open_repo(root);
+    let read = || repo.blame_file_impl(Path::new("file"), None).unwrap();
+    assert!(read()[1].prior_exists);
+    write_file(root, ".git/info/grafts", &format!("{head}\n"));
+    let grafted = read();
+    assert_eq!(grafted[0].commit_id.as_ref(), head);
+    assert!(!grafted[1].prior_exists);
+}

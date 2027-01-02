@@ -31,13 +31,15 @@ impl WholeFileOptions {
 enum AttributeIndex {
     Index(Weak<gix_fs::FileSnapshot<gix::index::File>>),
     HeadTree(gix::ObjectId),
+    BufferAttributes(gix::ObjectId),
 }
 
 impl PartialEq for AttributeIndex {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Index(a), Self::Index(b)) => a.ptr_eq(b),
-            (Self::HeadTree(a), Self::HeadTree(b)) => a == b,
+            (Self::HeadTree(a), Self::HeadTree(b))
+            | (Self::BufferAttributes(a), Self::BufferAttributes(b)) => a == b,
             _ => false,
         }
     }
@@ -51,6 +53,7 @@ pub(super) struct Key {
     options: WholeFileOptions,
     index: AttributeIndex,
     external_attributes: Vec<Vec<u8>>,
+    buffer_mailmap: Option<Vec<u8>>,
     /// Each list of revisions to look behind, and what it holds: a size and
     /// time can stay the same when a revision in it is replaced.
     ignore_lists: Vec<(PathBuf, Option<gix::ObjectId>)>,
@@ -124,12 +127,77 @@ impl Key {
             options,
             index,
             external_attributes,
+            buffer_mailmap: None,
             ignore_lists: lists,
         })
     }
 
+    /// Worktree blame uses Git's raw author and subject (including mailmap),
+    /// while committed previews fill metadata from the object database.
+    pub(super) fn for_buffer(
+        backend: &super::GixRepo,
+        repo: &gix::Repository,
+        suspect: gix::ObjectId,
+        path: &Path,
+        options: WholeFileOptions,
+        ignore_lists: &super::IgnoreLists,
+    ) -> Option<Self> {
+        let config = repo.config_snapshot();
+        if [
+            "mailmap.file",
+            "mailmap.blob",
+            "i18n.logOutputEncoding",
+            "i18n.commitEncoding",
+        ]
+        .iter()
+        .any(|key| config.string(*key).is_some())
+        {
+            return None;
+        }
+        let mut key = Self::read(
+            repo,
+            backend.store_generation(),
+            suspect,
+            path,
+            options,
+            ignore_lists,
+        )?;
+        // Staging a line rewrites the index. Only the indexed attributes can
+        // affect the raw HEAD attribution. Re-read the buffer on every call.
+        let index = repo.index().ok()?;
+        let entries = backend.attribute_index.entries(&index, None).ok()?;
+        let mut attributes = gix::hash::hasher(gix::hash::Kind::Sha256);
+        for entry in entries.entries() {
+            attributes.update(entry.path(&entries));
+            attributes.update(&[0]);
+            attributes.update(entry.id.as_bytes());
+            attributes.update(&entry.stage_raw().to_le_bytes());
+            attributes.update(&entry.mode.bits().to_le_bytes());
+        }
+        key.index = AttributeIndex::BufferAttributes(attributes.try_finalize().ok()?);
+        let file = repo.workdir()?.join(".mailmap");
+        let mut contents = Vec::new();
+        match file.symlink_metadata() {
+            Ok(meta) if meta.is_file() => {
+                std::fs::File::open(file)
+                    .ok()?
+                    .take(ATTRIBUTE_BYTE_LIMIT as u64 + 1)
+                    .read_to_end(&mut contents)
+                    .ok()?;
+                if contents.len() > ATTRIBUTE_BYTE_LIMIT {
+                    return None;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return None,
+        }
+        key.buffer_mailmap = Some(contents);
+        Some(key)
+    }
+
     fn bytes(&self) -> usize {
         self.path.capacity()
+            + self.buffer_mailmap.as_ref().map_or(0, Vec::capacity)
             + self.external_attributes.capacity() * size_of::<Vec<u8>>()
             + self
                 .external_attributes
@@ -231,6 +299,7 @@ mod tests {
             },
             index: AttributeIndex::HeadTree(oid),
             external_attributes: Vec::new(),
+            buffer_mailmap: None,
             ignore_lists: Vec::new(),
         }
     }

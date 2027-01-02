@@ -156,20 +156,19 @@ struct StoreKey {
 }
 
 impl StoreKey {
-    fn read(repo: &gix::Repository, private_scope: u64) -> Self {
-        let store = repo.objects.store_ref();
-        let objects = Identity::read_with_fallback(store.path(), private_scope);
-        let alternates = alternate_identities(&objects.path, private_scope)
-            .map_err(|error| (private_scope, format!("{error:?}")));
-        let config = repo.config_snapshot();
+    fn replacement_refs(
+        repo: &gix::Repository,
+        private_scope: u64,
+    ) -> StoreInput<Vec<(Vec<u8>, String)>> {
         // Include the namespace even when this gix configuration/ref backend
         // suppresses installed mappings. An external replacement edit must
         // invalidate old history registrations in either case.
-        let prefix = config
+        let prefix = repo
+            .config_snapshot()
             .string("gitoxide.objects.replaceRefBase")
             .map(|value| value.to_vec())
             .unwrap_or_else(|| b"refs/replace/".to_vec());
-        let replacement_refs = (|| -> Result<Vec<_>> {
+        (|| -> Result<Vec<_>> {
             let refs = crate::refs::view(repo)?;
             refs.prefixed(&prefix)?
                 .map(|reference| {
@@ -181,13 +180,21 @@ impl StoreKey {
                 })
                 .collect()
         })()
-        .map_err(|error| (private_scope, error.to_string()));
+        .map_err(|error| (private_scope, error.to_string()))
+    }
+
+    fn read(repo: &gix::Repository, private_scope: u64) -> Self {
+        let store = repo.objects.store_ref();
+        let objects = Identity::read_with_fallback(store.path(), private_scope);
+        let alternates = alternate_identities(&objects.path, private_scope)
+            .map_err(|error| (private_scope, format!("{error:?}")));
+        let config = repo.config_snapshot();
         Self {
             objects,
             alternates,
             hash: repo.object_hash(),
             replacements: store.replacements().collect(),
-            replacement_refs,
+            replacement_refs: Self::replacement_refs(repo, private_scope),
             multi_pack: store.use_multi_pack_index(),
             decode_limits: store.decode_limits(),
             options: [
@@ -461,6 +468,13 @@ impl SharedStore {
                 || !origin
                     .components()
                     .any(|c| c == std::path::Component::ParentDir))
+    }
+
+    /// Validate the replacement namespace without reopening or checking all
+    /// pack and alternate locations on every cached blame read.
+    pub fn replacements_are_current(&self, repo: &gix::Repository, private_scope: u64) -> bool {
+        self.key.replacement_refs.is_ok()
+            && self.key.replacement_refs == StoreKey::replacement_refs(repo, private_scope)
     }
 
     /// Whether a fresh open of `repo` would attach this store again.
