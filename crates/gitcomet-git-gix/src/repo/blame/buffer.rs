@@ -6,6 +6,7 @@ use super::{
     oid_to_arc_str, run_blame_porcelain,
 };
 use gitcomet_core::path_utils::{symlink_free_write_target, validated_repo_relative_path};
+use gitcomet_core::process::{GitVersion, current_git_runtime};
 use gix::ObjectId;
 use std::io::Read;
 use std::path::Path;
@@ -106,6 +107,14 @@ impl GixRepo {
                 .ok()?,
             None => repo.diff_algorithm().ok()?,
         };
+        // Git 2.53 can leave a repeated line in a shifted hunk as local
+        // where gix and newer Git recover its attribution. Until the selected
+        // Git's version is known, let it make the decision itself.
+        if algorithm == gix::diff::blob::Algorithm::Histogram
+            && current_git_runtime().version()? < GitVersion::HISTOGRAM_HUNK_REFINEMENT
+        {
+            return None;
+        }
         let git_path = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path).ok()?);
         let head = file.commit;
         if !file.entry.mode().is_blob() || repo.objects.store_ref().replacements().next().is_some()

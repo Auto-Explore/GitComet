@@ -31,6 +31,30 @@ fn patience_blame_preserves_the_unique_anchor_among_reordered_duplicates() {
 }
 
 #[test]
+fn histogram_blame_follows_the_selected_git_when_a_repeat_shifts_the_hunk() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    initial(root, "a\nb\n");
+    git_success(root, &["config", "diff.algorithm", "histogram"]);
+    write_file(root, "file", "b\na\nc\nb\n");
+    git_success(root, &["add", "file"]);
+    let path = Path::new("file");
+    // Git 2.53 treats the middle 'a' as local. Git 2.54 and later
+    // recover it when refining the shifted histogram hunk.
+    let cli = crate::test_support::git_output(
+        root,
+        &["blame", "--no-textconv", "--line-porcelain", "--", "file"],
+    );
+    assert!(cli.status.success(), "{:?}", cli.stderr);
+    let expected = super::super::parse_blame_porcelain(&cli.stdout, path);
+    let backend = open_repo(root);
+    for area in [DiffArea::Unstaged, DiffArea::Staged] {
+        let actual = backend.blame_worktree_file_impl(path, area).unwrap();
+        assert_eq!(actual, expected, "{area:?}");
+    }
+}
+
+#[test]
 fn disabling_indent_heuristics_keeps_the_first_matching_line_committed() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
