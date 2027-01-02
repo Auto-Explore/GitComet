@@ -233,7 +233,7 @@ fn operational_error_discards_dropped_tab_and_preserves_existing_recents() {
         output: None,
         operation: crate::model::AuthRetryOperation::RepoCommand {
             repo_id: dropped_id,
-            command: crate::msg::RepoCommandKind::FetchAll,
+            command: crate::msg::RepoCommandKind::FetchAll { prune: false },
         },
     });
     reduce(

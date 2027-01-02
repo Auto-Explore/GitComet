@@ -2339,7 +2339,10 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
             1,
         ),
         (
-            Effect::RepoCommand(RepoCommandEffect::PruneMergedBranches { repo_id }),
+            Effect::RepoCommand(RepoCommandEffect::CleanUpBranches {
+                repo_id,
+                choice: chosen_branches(&[]),
+            }),
             1,
         ),
         (

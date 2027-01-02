@@ -7,6 +7,11 @@ pub enum FetchMsg {
     All {
         repo_id: RepoId,
     },
+    /// Fetches every remote and drops the remote branches they no longer
+    /// have, whatever the setting for ordinary fetches says.
+    AllAndPrune {
+        repo_id: RepoId,
+    },
     Remote {
         repo_id: RepoId,
         remote: String,

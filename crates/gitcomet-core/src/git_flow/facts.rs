@@ -366,7 +366,7 @@ pub fn gather(
     Ok(facts)
 }
 
-pub(super) fn open_sibling(
+pub(crate) fn open_sibling(
     repo: &dyn GitRepository,
     path: &Path,
 ) -> Result<Arc<dyn GitRepository>> {
@@ -437,7 +437,7 @@ fn topic_facts(
     }))
 }
 
-pub(super) fn read_branch_worktree(
+pub(crate) fn read_branch_worktree(
     repo: &dyn GitRepository,
     branch: &str,
     path: PathBuf,

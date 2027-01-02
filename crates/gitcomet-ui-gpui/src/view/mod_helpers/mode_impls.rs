@@ -676,6 +676,7 @@ pub(crate) enum PopoverKind {
 pub(crate) enum RepoPopoverKind {
     RepositoryModeMenu,
     DisableBareModeConfirm,
+    CleanUpBranches,
     Remote(RemotePopoverKind),
     Worktree(WorktreePopoverKind),
     Submodule(SubmodulePopoverKind),
@@ -868,6 +869,13 @@ impl PopoverKind {
         Self::Repo {
             repo_id,
             kind: RepoPopoverKind::Annex(kind),
+        }
+    }
+
+    pub(crate) fn clean_up_branches(repo_id: RepoId) -> Self {
+        Self::Repo {
+            repo_id,
+            kind: RepoPopoverKind::CleanUpBranches,
         }
     }
 

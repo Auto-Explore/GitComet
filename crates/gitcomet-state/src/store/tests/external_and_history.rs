@@ -3091,7 +3091,7 @@ fn repo_command_finished_bumps_local_worktree_write_rev_only_for_checkout_writer
         &mut repos,
         &id_alloc,
         &mut state,
-        finish(RepoCommandKind::FetchAll),
+        finish(RepoCommandKind::FetchAll { prune: false }),
     );
     assert_eq!(rev(&state), before);
 

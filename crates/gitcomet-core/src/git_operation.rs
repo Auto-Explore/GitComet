@@ -130,10 +130,26 @@ impl GitOperationContext {
         label: impl Into<Arc<str>>,
         sink: impl Fn(GitOperationId, GitOperationEvent) + Send + Sync + 'static,
     ) -> Self {
+        Self::with_cancellation(label.into(), CancellationToken::new(), sink)
+    }
+
+    /// The same work, stopped with this operation but reporting nothing.
+    pub fn silent(&self) -> Self {
+        Self::with_cancellation(
+            Arc::clone(&self.inner.label),
+            self.cancellation().clone(),
+            |_, _| {},
+        )
+    }
+
+    fn with_cancellation(
+        label: Arc<str>,
+        cancellation: CancellationToken,
+        sink: impl Fn(GitOperationId, GitOperationEvent) + Send + Sync + 'static,
+    ) -> Self {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
         let id = GitOperationId(NEXT_ID.fetch_add(1, Ordering::Relaxed).max(1));
-        let cancellation = CancellationToken::new();
         operation_tokens()
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -142,7 +158,7 @@ impl GitOperationContext {
         Self {
             inner: Arc::new(GitOperationInner {
                 id,
-                label: label.into(),
+                label,
                 cancellation,
                 sink: Arc::new(sink),
             }),
@@ -253,6 +269,20 @@ mod tests {
             assert_eq!(current().map(|context| context.id()), Some(inner.id()));
         }
         assert_eq!(current().map(|context| context.id()), Some(outer.id()));
+    }
+
+    #[test]
+    fn a_silent_copy_reports_nothing_and_stops_with_its_operation() {
+        let events = Arc::new(Mutex::new(0));
+        let counted = Arc::clone(&events);
+        let operation = GitOperationContext::new("clean up", move |_, _| {
+            *counted.lock().unwrap() += 1;
+        });
+        let silent = operation.silent();
+        silent.emit(GitOperationEvent::Output { chunks: Vec::new() });
+        assert_eq!(*events.lock().unwrap(), 0);
+        assert!(cancel(operation.id()));
+        assert!(silent.is_cancelled());
     }
 
     #[test]

@@ -967,17 +967,17 @@ fn remote_menu_lists_fetch_and_prune_actions(cx: &mut gpui::TestAppContext) {
             Some(ContextMenuAction::FetchRemote { repo_id: rid, remote }) if rid == repo_id && remote == remote_name
         ));
 
-        let prune_branches = model.items.iter().find_map(|item| match item {
+        let clean_up_branches = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry { label, action, .. }
-                if label.as_ref() == "Prune merged branches" =>
+                if label.as_ref() == "Clean up branches" =>
             {
                 Some((**action).clone())
             }
             _ => None,
         });
         assert!(matches!(
-            prune_branches,
-            Some(ContextMenuAction::PruneMergedBranches { repo_id: rid }) if rid == repo_id
+            clean_up_branches,
+            Some(ContextMenuAction::OpenPopover { kind }) if kind == PopoverKind::clean_up_branches(repo_id)
         ));
 
         let prune_tags = model.items.iter().find_map(|item| match item {

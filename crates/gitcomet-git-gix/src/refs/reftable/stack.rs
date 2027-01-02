@@ -54,6 +54,14 @@ pub(crate) struct Stack {
 }
 
 impl Stack {
+    pub fn contains_file(&self, name: &std::ffi::OsStr) -> bool {
+        name == "tables.list"
+            || self
+                .tables
+                .iter()
+                .any(|table| table.path.file_name() == Some(name))
+    }
+
     pub fn load(
         dir: &Path,
         hash: gix::hash::Kind,

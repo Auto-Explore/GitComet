@@ -175,7 +175,9 @@ impl GixRepo {
                             .set(&key.name, value.as_str())
                             .map_err(|error| config_edit_error(key, error))?;
                     }
-                    ConfigEdit::Unset { key } => remove_values(config, key),
+                    ConfigEdit::Unset { key } => {
+                        remove_values(config, key);
+                    }
                 }
             }
             Ok(!edits.is_empty())
@@ -187,10 +189,12 @@ fn subsection(key: &FlowKey) -> Option<&BStr> {
     key.subsection.as_deref().map(BStr::new)
 }
 
-fn remove_values(config: &mut gix::config::File, key: &FlowKey) {
-    if let Ok(mut values) = config.raw_values_mut_by(SECTION, subsection(key), &key.name) {
-        values.delete_all();
-    }
+pub(super) fn remove_values(config: &mut gix::config::File, key: &FlowKey) -> bool {
+    let Ok(mut values) = config.raw_values_mut_by(SECTION, subsection(key), &key.name) else {
+        return false;
+    };
+    values.delete_all();
+    true
 }
 
 fn config_edit_error(key: &FlowKey, error: impl std::fmt::Display) -> Error {

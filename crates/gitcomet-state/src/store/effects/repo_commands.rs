@@ -3,6 +3,9 @@ use crate::msg::{BranchOp, InternalMsg, Msg, RepoCommandKind, SubmodulePushCheck
 use crate::msg::{RepoCommandEffect, WorktreeRemoval, WorktreeSaveOutcome};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
+use gitcomet_core::branch_cleanup::{
+    BranchCleanupChoice, clean_up_branches, outcome_details, outcome_summary,
+};
 use gitcomet_core::domain::{DiffTarget, SubmodulePointer};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
@@ -119,12 +122,12 @@ fn conflict_side_name(side: ConflictSide) -> &'static str {
 
 fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
     let context = match command {
-        RepoCommandKind::FetchAll => "All remotes".to_string(),
+        RepoCommandKind::FetchAll { .. } => "All remotes".to_string(),
         RepoCommandKind::FetchRemote { remote } => remote.clone(),
         RepoCommandKind::FetchRefspecs { remote, refspecs } => {
             format!("{remote}: {}", refspecs.join(" "))
         }
-        RepoCommandKind::PruneMergedBranches => "Merged local branches".to_string(),
+        RepoCommandKind::CleanUpBranches { choice, .. } => chosen_branch_names(choice),
         RepoCommandKind::PruneLocalTags => "Local tags missing on remotes".to_string(),
         RepoCommandKind::RunMaintenance => "Repacking objects".to_string(),
         RepoCommandKind::Pull { mode } => pull_mode_suffix(*mode).map_or_else(
@@ -1265,7 +1268,7 @@ fn schedule_fetch_all(
         repos,
         msg_tx,
         repo_id,
-        RepoCommandKind::FetchAll,
+        RepoCommandKind::FetchAll { prune },
         move |repo| run_with_git_auth(auth, || repo.fetch_all(prune)),
     );
 }
@@ -1305,19 +1308,43 @@ fn schedule_fetch_refspecs(
     });
 }
 
-fn schedule_prune_merged_branches(
+fn chosen_branch_names(choice: &BranchCleanupChoice) -> String {
+    let names = choice.targets.iter().map(|target| target.name.as_str());
+    crate::name_summary::elide_names(&names.collect::<Vec<_>>(), ", ")
+}
+
+fn schedule_clean_up_branches(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
+    choice: BranchCleanupChoice,
 ) {
-    schedule_repo_command(
+    schedule_recording_repo_command(
         executor,
         repos,
         msg_tx,
         repo_id,
-        RepoCommandKind::PruneMergedBranches,
-        |repo| repo.prune_merged_branches_with_output(),
+        RepoCommandKind::clean_up_branches(choice),
+        |repo, command| {
+            let RepoCommandKind::CleanUpBranches { choice, outcomes } = command else {
+                unreachable!("scheduled as a clean-up of branches")
+            };
+            let cancellation = gitcomet_core::git_operation::current()
+                .map(|operation| operation.cancellation().clone())
+                .unwrap_or_default();
+            // Recorded before a partial result becomes an error, so that the
+            // message and the tabs of removed worktrees know what was done.
+            *outcomes = clean_up_branches(repo.as_ref(), choice, &cancellation)?;
+            if outcomes.iter().any(|outcome| outcome.problem().is_some()) {
+                return Err(Error::new(ErrorKind::Backend(format!(
+                    "{}\n\n{}",
+                    outcome_summary(outcomes),
+                    outcome_details(outcomes)
+                ))));
+            }
+            Ok(CommandOutput::empty_success("Clean up branches"))
+        },
     );
 }
 
@@ -3035,8 +3062,8 @@ pub(super) fn schedule(
             refspecs,
             auth,
         } => schedule_fetch_refspecs(executor, repos, msg_tx, repo_id, remote, refspecs, auth),
-        RepoCommandEffect::PruneMergedBranches { repo_id } => {
-            schedule_prune_merged_branches(executor, repos, msg_tx, repo_id)
+        RepoCommandEffect::CleanUpBranches { repo_id, choice } => {
+            schedule_clean_up_branches(executor, repos, msg_tx, repo_id, choice)
         }
         RepoCommandEffect::PruneLocalTags { repo_id } => {
             schedule_prune_local_tags(executor, repos, msg_tx, repo_id)

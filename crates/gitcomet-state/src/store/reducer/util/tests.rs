@@ -6,6 +6,7 @@ use super::*;
 use crate::model::{AppNotificationKind, DiagnosticKind};
 use crate::msg::BranchOp;
 use crate::msg::RepoCommandKind;
+use crate::store::tests::chosen_branches;
 use gitcomet_core::auth::SSH_PASSPHRASE_PROMPT_MARKER;
 use gitcomet_core::domain::FileStatusKind;
 use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, RepoSpec};
@@ -536,7 +537,7 @@ fn command_and_action_logs_use_expected_stderr_and_keep_history() {
         &crate::store::reducer::test_inputs::clock(),
         &mut repo,
         true,
-        &RepoCommandKind::FetchAll,
+        &RepoCommandKind::FetchAll { prune: false },
         &command_output("git fetch", "", "stderr from git"),
         None,
         false,
@@ -604,10 +605,10 @@ fn conflict_autosolve_summary_covers_mode_and_detail_variants() {
 #[test]
 fn summarize_command_failure_covers_error_labels() {
     let failing_cases = vec![
-        (RepoCommandKind::FetchAll, "Fetch"),
+        (RepoCommandKind::FetchAll { prune: false }, "Fetch"),
         (
-            RepoCommandKind::PruneMergedBranches,
-            "Prune merged branches",
+            RepoCommandKind::clean_up_branches(chosen_branches(&[])),
+            "Clean up branches",
         ),
         (RepoCommandKind::PruneLocalTags, "Prune local tags"),
         (
@@ -831,7 +832,7 @@ fn summarize_command_success_says_when_the_upstream_was_not_saved() {
 #[test]
 fn summarize_command_success_covers_status_variants() {
     let (_, fetch_summary) = summarize_command(
-        &RepoCommandKind::FetchAll,
+        &RepoCommandKind::FetchAll { prune: false },
         &command_output("git fetch", "synced", ""),
         true,
         None,

@@ -978,6 +978,7 @@ pub(crate) struct CutOff {
     pub(crate) cancel_after_post_hook: Option<CancellationToken>,
 }
 
+/// Forwards methods of a wrapper to its `inner` repository.
 macro_rules! delegate {
     ($($name:ident(&self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)*) => {
         $(fn $name(&self $(, $arg: $ty)*) -> $ret {
@@ -985,6 +986,7 @@ macro_rules! delegate {
         })*
     };
 }
+pub(crate) use delegate;
 
 impl GitRepository for CutOff {
     fn spec(&self) -> &RepoSpec {

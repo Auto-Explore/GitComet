@@ -5,7 +5,7 @@
 clock-calls gitcomet-core 10 -
 clock-calls gitcomet-git-gix 57 -
 clock-calls gitcomet-state 56 -
-clock-calls gitcomet-ui-gpui 72 a Refresh click joins the refresh its window activation started
+clock-calls gitcomet-ui-gpui 73 a Refresh click joins the refresh its window activation started; the clean-up list takes the time its inactive branches are judged by
 diff-renderer-refs gitcomet-ui-gpui 1632 -
 enum-variants gitcomet-state::Effect 77 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; tab sweep: the batched read of unselected tabs
 enum-variants gitcomet-state::InternalMsg 85 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence; tab sweep: the reply to a batch of tab reads
