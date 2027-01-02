@@ -1103,6 +1103,9 @@ pub struct SubmoduleDiffSummary {
     pub path: PathBuf,
     pub mode: SubmoduleDiffSummaryMode,
     pub status: Option<SubmoduleStatus>,
+    /// The branch used by `submodule update --remote`, or "HEAD" for
+    /// the remote default. Only available for working-tree summaries.
+    pub remote_branch: Option<String>,
     pub checkout_available: bool,
     pub commit_id: Option<CommitId>,
     pub parent_commit_id: Option<CommitId>,

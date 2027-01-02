@@ -17,6 +17,7 @@ fn summary_with_live_halves(
         path: PathBuf::from("vendor/lib"),
         mode,
         status: None,
+        remote_branch: None,
         checkout_available: true,
         commit_id: None,
         parent_commit_id: None,

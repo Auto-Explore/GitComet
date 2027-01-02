@@ -371,6 +371,48 @@ fn list_submodules_names_the_checked_out_branch_and_url() {
 }
 
 #[test]
+fn submodule_summary_resolves_remote_branch_independently_of_the_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source");
+    let parent = dir.path().join("parent");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir(&parent).unwrap();
+    init_repo_with_seed(&source, "test", "submodule", "first");
+    init_repo_with_seed(&parent, "root", "parent", "first");
+    add_submodule_raw(&parent, &source, Path::new("vendor/lib"), Some("dep"));
+    run_git(&parent, &["commit", "-m", "add submodule"]);
+    let repo = GixBackend.open(&parent).unwrap();
+    let token = gitcomet_core::services::CancellationToken::new();
+    let read = || {
+        repo.submodule_diff_summary(
+            &DiffTarget::working_tree("vendor/lib".into(), DiffArea::Unstaged),
+            &token,
+        )
+        .unwrap()
+        .remote_branch
+    };
+    assert_eq!(read().as_deref(), Some("HEAD"));
+    run_git(
+        &parent,
+        &[
+            "config",
+            "-f",
+            ".gitmodules",
+            "submodule.dep.branch",
+            "release/next",
+        ],
+    );
+    assert_eq!(read().as_deref(), Some("release/next"));
+    run_git(&parent, &["config", "submodule.dep.branch", "."]);
+    run_git(&parent, &["checkout", "-b", "topic/nested"]);
+    assert_eq!(read().as_deref(), Some("topic/nested"));
+    run_git(&parent, &["checkout", "--detach"]);
+    assert_eq!(read(), None);
+    run_git(&parent, &["symbolic-ref", "HEAD", "refs/heads/future"]);
+    assert_eq!(read().as_deref(), Some("future"));
+}
+
+#[test]
 fn list_submodules_reports_not_initialized_and_head_mismatch() {
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();

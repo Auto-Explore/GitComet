@@ -172,6 +172,40 @@ fn submodule_open_disabled_reason(
     }
 }
 
+fn submodule_summary_title(summary: &SubmoduleDiffSummary, theme: AppTheme) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .overflow_hidden()
+        .child(
+            div()
+                .text_size(theme.ui_text(14.0))
+                .font_weight(FontWeight::BOLD)
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .child(summary.path.display().to_string()),
+        )
+        .when_some(summary.remote_branch.as_deref(), |this, branch| {
+            let label = if branch == "HEAD" {
+                "Remote default (HEAD)".to_owned()
+            } else {
+                format!("Remote branch · {branch}")
+            };
+            this.child(
+                div()
+                    .debug_selector(|| "submodule_update_branch".to_owned())
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(label),
+            )
+        })
+}
+
 impl DiffRenderer {
     /// Release `submodule_summary_cache` when input changes, including while
     /// this retained renderer is not mounted. It holds a row per changed file,
@@ -535,12 +569,8 @@ impl DiffRenderer {
                                 icon_color,
                                 scale.px(14.0),
                             ))
-                            .child(
-                                div()
-                                    .text_size(theme.ui_text(14.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(summary.path.display().to_string()),
-                            )
+                            .min_w_0()
+                            .child(submodule_summary_title(summary, theme))
                             .when_some(badge, |this, badge| this.child(badge_element(badge))),
                     )
                     .child(
