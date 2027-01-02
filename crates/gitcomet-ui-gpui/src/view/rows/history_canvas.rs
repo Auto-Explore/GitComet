@@ -1232,11 +1232,9 @@ fn cap_centered_line_top(
     let Some(run) = shaped.runs.first() else {
         return center_y - line_height * 0.5;
     };
-    let cap_height = gitcomet_ui_kit::text_layout::cap_height(
-        window.text_system(),
-        run.font_id,
-        shaped.font_size,
-    );
+    let cap_height = window
+        .text_system()
+        .cap_height(run.font_id, shaped.font_size);
     // `ShapedLine::paint` puts the baseline this far below the top it is given.
     let baseline_offset = (line_height - shaped.ascent - shaped.descent) * 0.5 + shaped.ascent;
     let scale = window.scale_factor();

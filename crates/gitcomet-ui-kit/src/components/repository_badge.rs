@@ -434,9 +434,7 @@ fn mark_text(scale: UiScale, text: SharedString, ink: gpui::Rgba) -> impl IntoEl
             let cap_height = shaped
                 .runs
                 .first()
-                .map(|run| {
-                    crate::text_layout::cap_height(window.text_system(), run.font_id, font_size)
-                })
+                .map(|run| window.text_system().cap_height(run.font_id, font_size))
                 .unwrap_or(font_size * 0.7);
             let origin = point(
                 bounds.left() + (bounds.size.width - shaped.width).max(px(0.0)) * 0.5,

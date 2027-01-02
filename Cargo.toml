@@ -184,11 +184,11 @@ gix-quote = "0.10.2"
 gix-validate = "0.13.2"
 hmac = "0.13.0"
 glob = "0.3.4"
-gpui = { git = "https://github.com/zed-industries/gpui", rev = "17109f07a5a7f75b484de73404341b40497c957a" }
-gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "17109f07a5a7f75b484de73404341b40497c957a", features = ["font-kit", "wayland", "x11"] }
-gpui_renderer_wgpu = { git = "https://github.com/zed-industries/gpui", rev = "17109f07a5a7f75b484de73404341b40497c957a" }
-gpui_shared_string = { git = "https://github.com/zed-industries/gpui", rev = "17109f07a5a7f75b484de73404341b40497c957a" }
-gpui_sum_tree = { git = "https://github.com/zed-industries/gpui", rev = "17109f07a5a7f75b484de73404341b40497c957a" }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "e7aeb804605e8b220d0213e47617e23a5c258b3b" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "e7aeb804605e8b220d0213e47617e23a5c258b3b", features = ["font-kit", "wayland", "x11"] }
+gpui_renderer_wgpu = { git = "https://github.com/zed-industries/gpui", rev = "e7aeb804605e8b220d0213e47617e23a5c258b3b" }
+gpui_shared_string = { git = "https://github.com/zed-industries/gpui", rev = "e7aeb804605e8b220d0213e47617e23a5c258b3b" }
+gpui_sum_tree = { git = "https://github.com/zed-industries/gpui", rev = "e7aeb804605e8b220d0213e47617e23a5c258b3b" }
 hashbrown = "0.17.2"
 http = "1.6.0"
 image = "0.25.10"
