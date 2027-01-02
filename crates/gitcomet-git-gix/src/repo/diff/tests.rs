@@ -597,6 +597,65 @@ fn read_worktree_image_file_bytes_rejects_oversized_file_before_reading() {
     assert!(message.contains("byte limit"));
 }
 
+#[cfg(unix)]
+#[test]
+fn worktree_diff_does_not_read_through_a_linked_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/example.png"), b"ordinary fixture bytes").unwrap();
+    std::os::unix::fs::symlink("docs", root.join("alias")).unwrap();
+
+    assert!(worktree_entry_optional(root, Path::new("docs/example.png")).is_some());
+    assert!(worktree_entry_optional(root, Path::new("alias/example.png")).is_none());
+    assert!(matches!(
+        read_worktree_image_file_bytes_optional(root, Path::new("docs/example.png")),
+        Ok(Some(bytes)) if bytes == b"ordinary fixture bytes"
+    ));
+    assert!(!matches!(
+        read_worktree_image_file_bytes_optional(root, Path::new("alias/example.png")),
+        Ok(Some(_))
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_whose_folder_became_a_link_diffs_as_deleted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_test_repo(root);
+    let path = Path::new("docs/note.txt");
+    std::fs::create_dir(root.join("docs")).unwrap();
+    stage_blob(root, "docs/note.txt", b"committed\n");
+    git_success(root, &["commit", "-m", "note"]);
+    stage_blob(root, "docs/note.txt", b"staged\n");
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("note.txt"), b"outside\n").unwrap();
+    std::fs::remove_dir_all(root.join("docs")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.join("docs")).unwrap();
+
+    let repo = open_repo(root);
+    let sides = |area| {
+        let target = DiffTarget::working_tree(path.into(), area);
+        let text = repo.diff_file_text_impl(&target).unwrap().unwrap();
+        [text.old_source, text.new_source]
+            .map(|side| side.map(|side| std::fs::read_to_string(side.path).unwrap()))
+    };
+    assert_eq!(sides(DiffArea::Unstaged), [Some("staged\n".into()), None]);
+    assert_eq!(
+        sides(DiffArea::Staged),
+        [Some("committed\n".into()), Some("staged\n".into())]
+    );
+    let new_side = repo
+        .diff_preview_text_file_impl_cancellable(
+            &DiffTarget::working_tree(path.into(), DiffArea::Unstaged),
+            DiffPreviewTextSide::New,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+    assert!(new_side.is_none());
+}
+
 #[test]
 fn prefetch_checks_both_blob_sizes_before_extracting_either_side_and_skips_pointers() {
     let temp = tempfile::tempdir().unwrap();
@@ -630,7 +689,11 @@ fn prefetch_checks_both_blob_sizes_before_extracting_either_side_and_skips_point
         let id = gix_revision_path_blob_object_id_optional(&repo.repo(), rev, Path::new(path))
             .unwrap()
             .unwrap();
-        assert!(!preview_blob_cache_path(root, Path::new(path), &id).exists());
+        assert!(
+            !preview_blob_cache_path(root, Path::new(path), &id)
+                .unwrap()
+                .exists()
+        );
     }
     assert!(
         repo.prefetch_file_text_impl(&target("asset"), 200, &cancel)
@@ -688,11 +751,14 @@ fn windows_worktree_verification_repairs_cache_and_observes_open_writer() {
         .unwrap();
     repo.cached_git_normalized_worktree_file_source(&repo.repo(), path)
         .unwrap();
-    let modified = std::fs::metadata(&source.path).unwrap().modified().unwrap();
-    std::fs::write(&source.path, b"altered content\n").unwrap();
+    // Windows lets nobody write to a preview while a diff holds it.
+    let saved = source.path.clone();
+    drop(source);
+    let modified = std::fs::metadata(&saved).unwrap().modified().unwrap();
+    std::fs::write(&saved, b"altered content\n").unwrap();
     std::fs::File::options()
         .write(true)
-        .open(&source.path)
+        .open(&saved)
         .unwrap()
         .set_times(std::fs::FileTimes::new().set_modified(modified))
         .unwrap();
@@ -730,6 +796,38 @@ fn stage_blob(workdir: &Path, relative: &str, content: &[u8]) -> gix::ObjectId {
     .expect("blob id")
 }
 
+#[cfg(unix)]
+#[test]
+fn disk_backed_preview_uses_a_private_cache_directory() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let tmp = tempfile::tempdir().unwrap();
+    init_test_repo(tmp.path());
+    let blob_id = stage_blob(tmp.path(), "note.txt", b"cached note");
+    let repo = open_repo(tmp.path());
+
+    let path = repo
+        .cached_preview_blob_file_path(blob_id, Path::new("note.txt"))
+        .unwrap()
+        .unwrap();
+    let parent = path.parent().unwrap();
+    assert_ne!(parent, std::env::temp_dir());
+    assert_eq!(
+        std::fs::symlink_metadata(parent)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"cached note");
+    assert_eq!(
+        repo.cached_preview_blob_file_path(blob_id, Path::new("note.txt"))
+            .unwrap(),
+        Some(path)
+    );
+}
+
 #[test]
 fn preview_blob_cache_ignores_pre_planted_file_with_other_content() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -738,9 +836,8 @@ fn preview_blob_cache_ignores_pre_planted_file_with_other_content() {
     let blob_id = stage_blob(tmp.path(), "image.bin", b"real blob bytes");
     let repo = open_repo(tmp.path());
 
-    // The name is a function of (workdir, path, blob id) that anyone on the
-    // host can compute, so a file there is not evidence of who wrote it.
-    let cache_path = preview_blob_cache_path(&repo.spec.workdir, logical_path, &blob_id);
+    // The application can detect a cached blob changed by another local tool.
+    let cache_path = preview_blob_cache_path(&repo.spec.workdir, logical_path, &blob_id).unwrap();
     std::fs::write(&cache_path, b"planted by someone else").expect("plant cache file");
 
     let served = repo
@@ -865,7 +962,11 @@ fn preview_blob_prefetch_and_patch_follow_a_replacement_added_after_open() {
             .unwrap()
             .is_none()
     );
-    assert!(!preview_blob_cache_path(root, Path::new("notes.txt"), &larger).exists());
+    assert!(
+        !preview_blob_cache_path(root, Path::new("notes.txt"), &larger)
+            .unwrap()
+            .exists()
+    );
     let patch = repo.diff_unified(&target).unwrap();
     assert!(patch.contains("+larger than the prefetch limit\n"));
     let diff = repo.diff_parsed(&target, None, &token).unwrap();
@@ -1002,7 +1103,7 @@ fn preview_blob_verification_memo_rechecks_matching_racy_stamp() {
     let logical_path = Path::new("image.bin");
     let blob_id = stage_blob(tmp.path(), "image.bin", b"real blob bytes");
     let repo = open_repo(tmp.path());
-    let cache_path = preview_blob_cache_path(&repo.spec.workdir, logical_path, &blob_id);
+    let cache_path = preview_blob_cache_path(&repo.spec.workdir, logical_path, &blob_id).unwrap();
     std::fs::write(&cache_path, b"fake blob bytes").expect("tamper");
     // Keep the stamp racy regardless of how long the test is descheduled.
     std::fs::File::options()
@@ -1041,7 +1142,7 @@ fn preview_blob_verification_memo_does_not_record_racy_hash_verification() {
     let logical_path = Path::new("image.bin");
     let blob_id = stage_blob(tmp.path(), "image.bin", b"real blob bytes");
     let repo = open_repo(tmp.path());
-    let cache_path = preview_blob_cache_path(&repo.spec.workdir, logical_path, &blob_id);
+    let cache_path = preview_blob_cache_path(&repo.spec.workdir, logical_path, &blob_id).unwrap();
     std::fs::write(&cache_path, b"real blob bytes").expect("write cache");
     std::fs::File::options()
         .write(true)
@@ -1110,7 +1211,7 @@ fn preview_blob_cache_replaces_symlink_at_cache_path() {
     let elsewhere = tempfile::tempdir().expect("symlink target dir");
     let target = elsewhere.path().join("target");
     std::fs::write(&target, b"real blob bytes").expect("write symlink target");
-    let cache_path = preview_blob_cache_path(&repo.spec.workdir, logical_path, &blob_id);
+    let cache_path = preview_blob_cache_path(&repo.spec.workdir, logical_path, &blob_id).unwrap();
     let _ = std::fs::remove_file(&cache_path);
     std::os::unix::fs::symlink(&target, &cache_path).expect("plant symlink");
 
@@ -1184,7 +1285,8 @@ fn persist_worktree_git_cache_file_replaces_symlink_even_with_identical_content(
     duplicate.write_all(content).expect("write cache candidate");
     duplicate.flush().expect("flush cache candidate");
 
-    persist_worktree_git_cache_file(duplicate, &cache_path).expect("replace symlinked cache file");
+    let _held = persist_worktree_git_cache_file(duplicate, &cache_path)
+        .expect("replace symlinked cache file");
 
     let metadata = std::fs::symlink_metadata(&cache_path).expect("cache metadata");
     assert!(metadata.file_type().is_file());
@@ -1208,7 +1310,7 @@ fn persist_worktree_git_cache_file_replaces_existing_cache_file() {
         .expect("write replacement cache");
     replacement.flush().expect("flush replacement cache");
 
-    persist_worktree_git_cache_file(replacement, &cache_path)
+    let _held = persist_worktree_git_cache_file(replacement, &cache_path)
         .expect("replace stale normalized cache file");
 
     assert_eq!(
@@ -1236,7 +1338,7 @@ fn persist_worktree_git_cache_file_preserves_identical_existing_file() {
         .expect("write identical cache candidate");
     duplicate.flush().expect("flush identical cache candidate");
 
-    persist_worktree_git_cache_file(duplicate, &cache_path)
+    let _held = persist_worktree_git_cache_file(duplicate, &cache_path)
         .expect("keep identical normalized cache file");
 
     let metadata = std::fs::metadata(&cache_path).expect("preserved cache metadata");
@@ -1395,6 +1497,7 @@ fn unmerged_staged_side_prefers_stage_two_without_reading_stage_three() {
             Path::new("a.txt"),
             &gix::ObjectId::from_hex(id.as_bytes()).unwrap(),
         )
+        .unwrap()
     };
     assert_eq!(
         diff.new_source.map(|source| source.path),

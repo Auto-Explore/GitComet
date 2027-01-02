@@ -9,18 +9,20 @@ use super::mergetool_builtin::{
 use crate::util::{
     bytes_to_text_preserving_utf8, fnv1a_64, push_literal_paths, run_git_simple, stable_path_bytes,
 };
+use gitcomet_core::conflict_session::ConflictMarkerScan;
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::external_tool::MergetoolCommand;
 use gitcomet_core::path_utils::{
-    canonicalize_or_original, symlink_free_write_target, validated_repo_relative_path,
+    canonicalize_or_original, open_worktree_regular_file, symlink_free_write_target,
+    validated_repo_relative_path,
 };
 use gitcomet_core::process::background_command as no_window_command;
-use gitcomet_core::services::{
-    CommandOutput, MergetoolResult, Result, validate_conflict_resolution_text,
-};
+use gitcomet_core::services::{CommandOutput, MergetoolResult, Result};
+use gitcomet_core::text_format::Utf8Validator;
 #[cfg(any(test, feature = "test-support"))]
 use rustc_hash::FxHashSet;
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 #[cfg(any(not(windows), test))]
 use std::process::Command;
@@ -63,7 +65,7 @@ impl GixRepo {
         let pre_merged_state = if config.trust_exit_code {
             None
         } else {
-            Some(read_merged_file_state(&merged_path)?)
+            Some(read_merged_file(workdir, &filesystem_path)?)
         };
         let files = MergetoolFiles {
             base: &stages.base,
@@ -89,12 +91,11 @@ impl GixRepo {
         // The tool may leave a symlink here, so re-check before reading. It has
         // already run: report that rather than losing its output.
         let post_merged_state = match mergetool_worktree_target(workdir, &filesystem_path) {
-            Ok(merged_path) => read_merged_file_state(&merged_path)?,
+            Ok(_) => read_merged_file(workdir, &filesystem_path)?,
             Err(err) => {
                 return Ok(MergetoolResult {
                     tool_name,
                     success: false,
-                    merged_contents: None,
                     output: append_stderr_note(cmd_output, &err.to_string()),
                 });
             }
@@ -110,26 +111,19 @@ impl GixRepo {
             return Ok(MergetoolResult {
                 tool_name,
                 success: false,
-                merged_contents: None,
                 output: cmd_output,
             });
         }
 
-        // Stage tool output. For deleted output, stage deletion instead
-        // of reading/staging file contents.
-        let merged_contents = match post_merged_state {
-            MergedFileState::Present(bytes) => {
-                // Validate textual merged output and refuse staging if conflict
-                // markers are still present.
-                if let Ok(merged_text) = std::str::from_utf8(&bytes) {
-                    let validation = validate_conflict_resolution_text(merged_text);
-                    if validation.has_conflict_markers {
-                        return Err(Error::new(ErrorKind::Backend(format!(
-                            "Mergetool '{tool_name}' left unresolved conflict markers in {} ({} marker lines); refusing to stage",
-                            path.display(),
-                            validation.marker_lines
-                        ))));
-                    }
+        // Stage tool output. For deleted output, stage deletion instead.
+        match post_merged_state {
+            Some(MergedFile { marker_lines, .. }) => {
+                // Refuse staging if conflict markers are still present.
+                if marker_lines > 0 {
+                    return Err(Error::new(ErrorKind::Backend(format!(
+                        "Mergetool '{tool_name}' left unresolved conflict markers in {} ({marker_lines} marker lines); refusing to stage",
+                        path.display()
+                    ))));
                 }
 
                 // Stage the file
@@ -137,22 +131,18 @@ impl GixRepo {
                 add.arg("add");
                 push_literal_paths(&mut add, [path]);
                 run_git_simple(add, "git add (after mergetool)")?;
-
-                Some(bytes)
             }
-            MergedFileState::Missing => {
+            None => {
                 let mut rm = self.git_index_write_cmd();
                 rm.arg("rm");
                 push_literal_paths(&mut rm, [path]);
                 run_git_simple(rm, "git rm (after mergetool)")?;
-                None
             }
-        };
+        }
 
         Ok(MergetoolResult {
             tool_name,
             success: true,
-            merged_contents,
             output: cmd_output,
         })
     }
@@ -853,18 +843,48 @@ fn parse_git_bool(value: &str) -> Option<bool> {
     }
 }
 
-#[derive(Debug, Clone, Eq, PartialEq)]
-enum MergedFileState {
-    Present(Vec<u8>),
-    Missing,
+/// The merged file before or after a tool ran.
+#[derive(Debug, Eq, PartialEq)]
+struct MergedFile {
+    digest: gix::ObjectId,
+    /// Unresolved conflict markers, looked for in text only.
+    marker_lines: usize,
 }
 
-fn read_merged_file_state(path: &Path) -> Result<MergedFileState> {
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(MergedFileState::Present(bytes)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(MergedFileState::Missing),
-        Err(e) => Err(Error::from(e)),
+/// Reads the merged file in pieces: unlike a preview, a tool may resolve a file
+/// of any size. `None` when the file is missing.
+fn read_merged_file(workdir: &Path, path: &Path) -> Result<Option<MergedFile>> {
+    let Some(mut file) = open_worktree_regular_file(workdir, path)? else {
+        return Ok(None);
+    };
+    let mut hasher = gix::hash::hasher(gix::hash::Kind::Sha256);
+    let mut utf8 = Utf8Validator::default();
+    let mut markers = ConflictMarkerScan::default();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let piece = match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => &buffer[..read],
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
+        };
+        hasher.update(piece);
+        if utf8.feed(piece) {
+            markers.feed(piece);
+        }
     }
+    let digest = hasher
+        .try_finalize()
+        .map_err(|error| Error::new(ErrorKind::Backend(error.to_string())))?;
+    let marker_lines = if utf8.is_complete() {
+        markers.finish()
+    } else {
+        0
+    };
+    Ok(Some(MergedFile {
+        digest,
+        marker_lines,
+    }))
 }
 
 #[cfg(test)]
