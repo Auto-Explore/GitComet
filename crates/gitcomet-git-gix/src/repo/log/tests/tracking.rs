@@ -309,7 +309,18 @@ fn divergence_matches_generated_reachability_with_clock_skew_and_merges() {
 }
 
 #[test]
+fn graphless_divergence_does_not_count_a_common_root_newer_than_both_tips() {
+    check_graphless_skew(0);
+}
+
+#[test]
 fn graphless_divergence_does_not_count_a_long_repainted_common_tail() {
+    // The first bounded walk fell back to the date heuristic after 256
+    // shared commits, miscounting every one of them as local.
+    check_graphless_skew(301);
+}
+
+fn check_graphless_skew(common_ancestors: usize) {
     use gitcomet_core::domain::CommitId;
     use std::fmt::Write as _;
 
@@ -318,15 +329,20 @@ fn graphless_divergence_does_not_count_a_long_repainted_common_tail() {
     init_test_repo(root);
     git_success(root, &["config", "core.commitGraph", "false"]);
     let mut stream = String::new();
-    for i in 1..=310 {
-        let (branch, time, parent) = match i {
-            302 => ("base", 40, 301),
-            303 => ("left", 20, 302),
-            304 => ("right", 1, 302),
-            305.. => ("right", i - 303, i - 1),
-            _ => ("base", 15, i - 1),
+    let fork = common_ancestors + 1;
+    for i in 1..=fork + 8 {
+        let (branch, time, parent) = match i.checked_sub(fork) {
+            None => ("base", 15, i - 1),
+            Some(0) => ("base", 40, i - 1),
+            Some(1) => ("left", 20, fork),
+            Some(2) => ("right", 1, fork),
+            Some(offset) => ("right", offset - 1, i - 1),
         };
-        writeln!(stream,"commit refs/heads/{branch}\nmark :{i}\ncommitter Test <test@example.com> {} +0000\ndata 1\nx",1_500_000_000+time).unwrap();
+        writeln!(
+            stream,
+            "commit refs/heads/{branch}\nmark :{i}\ncommitter Test <test@example.com> {} +0000\ndata 1\nx",
+            1_500_000_000 + time
+        ).unwrap();
         if parent > 0 {
             writeln!(stream, "from :{parent}").unwrap();
         }
