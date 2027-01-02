@@ -269,6 +269,15 @@ impl GitCometView {
         )
     }
 
+    /// Whether Home's lists are what the content area shows, where no
+    /// window gate covers it: no document over them, nor the screen that
+    /// stands in while Git is looked for.
+    fn home_lists_shown(&self) -> bool {
+        self.is_home_screen_active()
+            && !self.documents_active
+            && self.state.git_runtime.is_available()
+    }
+
     fn is_startup_repository_loading_screen_active(&self) -> bool {
         should_show_startup_repository_loading_screen(
             self.view_mode,
@@ -924,14 +933,21 @@ impl GitCometView {
             .into_any_element()
     }
 
-    pub(super) fn center_content(
+    /// The window gate where one covers the window, else its content. Home
+    /// is told here whether its lists are what ends up showing.
+    pub(super) fn gate_or_center_content(
         &mut self,
+        gate: Option<AnyElement>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let home_active = self.is_home_screen_active();
+        let home_lists_shown = gate.is_none() && self.home_lists_shown();
         self.home
-            .update(cx, |home, cx| home.set_active(home_active, cx));
+            .update(cx, |home, cx| home.set_active(home_lists_shown, cx));
+        gate.unwrap_or_else(|| self.center_content(window, cx))
+    }
+
+    fn center_content(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> AnyElement {
         if let Some(pane) = &self.focused_diff_pane {
             return self.focused_diff_content(pane);
         }

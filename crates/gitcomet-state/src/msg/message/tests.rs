@@ -25,8 +25,11 @@ fn wraps_internal_messages() {
 #[test]
 fn clone_repo_finished_debug_keeps_result_compact() {
     let msg: Msg = InternalMsg::CloneRepoFinished {
-        url: "https://example.invalid/repo.git".to_string(),
-        dest: PathBuf::from("/tmp/repo"),
+        request: crate::model::CloneRequest {
+            url: "https://example.invalid/repo.git".to_string(),
+            dest: PathBuf::from("/tmp/repo"),
+            options: Default::default(),
+        },
         result: Err(Error::new(ErrorKind::Backend("clone failed".to_string()))),
     }
     .into();

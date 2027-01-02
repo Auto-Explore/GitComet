@@ -1333,8 +1333,11 @@ fn build_network_baseline_state(url: &str, dest: &Path) -> AppState {
     let _ = dispatch_sync(
         &mut state,
         Msg::CloneRepo {
-            url: url.to_string(),
-            dest: dest.to_path_buf(),
+            request: gitcomet_state::model::CloneRequest {
+                url: url.to_string(),
+                dest: dest.to_path_buf(),
+                options: Default::default(),
+            },
         },
     );
     state

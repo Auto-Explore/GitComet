@@ -84,6 +84,7 @@ impl ControlledRewordRepo {
                                 prompt: "Enter signing passphrase".into(),
                                 key_path: None,
                                 key_fingerprint: None,
+                                refused_credential_at: None,
                             },
                         ),
                     ),

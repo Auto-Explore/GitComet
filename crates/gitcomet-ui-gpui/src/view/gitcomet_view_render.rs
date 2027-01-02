@@ -104,7 +104,7 @@ impl Render for GitCometView {
             .map(cursor_style_for_resize_edge)
             .unwrap_or(CursorStyle::Arrow);
 
-        let center_content = gate_content.unwrap_or_else(|| self.center_content(window, cx));
+        let center_content = self.gate_or_center_content(gate_content, window, cx);
         let mut body = div()
             .flex()
             .flex_col()
@@ -847,64 +847,55 @@ impl GitCometView {
         }
     }
 
-    /// Opens the submodule prompts the state queued for this render.
+    /// Opens a submodule prompt the state queued, once its repository's tab
+    /// is the one in front.
     fn open_pending_submodule_prompts(
         &mut self,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        // The push that stopped ran in the background, so nothing on screen
-        // anchors this prompt.
-        if self
-            .pending_submodule_prompts
+        let active = self.active_repo_id();
+        let pending = &mut self.pending_submodule_prompts;
+        // The pushes that stopped ran in the background, so nothing on
+        // screen anchors their prompts.
+        let centered = if let Some(prompt) = pending
             .unpushed
-            .as_ref()
-            .is_some_and(|prompt| self.active_repo_id() == Some(prompt.repo_id))
-            && let Some(prompt) = self.pending_submodule_prompts.unpushed.take()
+            .take_if(|prompt| active == Some(prompt.repo_id))
         {
-            self.open_popover_centered(PopoverKind::UnpushedSubmodulesConfirm(prompt), window, cx);
-            return;
-        }
-        // The submodule push ran in the background, too.
-        if self
-            .pending_submodule_prompts
+            Some(PopoverKind::UnpushedSubmodulesConfirm(prompt))
+        } else if let Some(prompt) = pending
             .linked_push
-            .as_ref()
-            .is_some_and(|prompt| self.active_repo_id() == Some(prompt.child))
-            && let Some(prompt) = self.pending_submodule_prompts.linked_push.take()
+            .take_if(|prompt| active == Some(prompt.child))
         {
-            self.open_popover_centered(PopoverKind::LinkedPushConfirm(prompt), window, cx);
-            return;
-        }
-        if self
-            .pending_submodule_prompts
-            .checkout
-            .as_ref()
-            .is_some_and(|prompt| self.active_repo_id() == Some(prompt.repo_id))
-            && let Some(prompt) = self.pending_submodule_prompts.checkout.take()
-        {
-            self.open_popover_centered(PopoverKind::SubmoduleCheckoutConfirm(prompt), window, cx);
+            Some(PopoverKind::LinkedPushConfirm(prompt))
+        } else {
+            pending
+                .checkout
+                .take_if(|prompt| active == Some(prompt.repo_id))
+                .map(PopoverKind::SubmoduleCheckoutConfirm)
+        };
+        if let Some(kind) = centered {
+            self.open_popover_centered(kind, window, cx);
             return;
         }
 
-        // A trust check just started: open the trust popover immediately in its
-        // pending/spinner state so there is no dead gap while the background
-        // check runs. It fills in with the real sources (or is closed on a
-        // silent proceed) when the check resolves — see `apply_state_snapshot`.
-        if let Some(check) = self.pending_submodule_prompts.trust_check.take()
-            && self.active_repo_id() == Some(check.repo_id)
-        {
+        // A trust check that just started opens the trust popover in its
+        // spinner state, so there is no dead gap while the check runs. It
+        // fills in with the sources, or closes on a silent proceed, when the
+        // check resolves: see `apply_state_snapshot`.
+        let checking = pending
+            .trust_check
+            .take_if(|check| active == Some(check.repo_id))
+            .map(|check| check.repo_id);
+        let asking = || {
+            pending
+                .trust
+                .take_if(|prompt| active == Some(prompt.repo_id))
+                .map(|prompt| prompt.repo_id)
+        };
+        if let Some(repo_id) = checking.or_else(asking) {
             self.open_popover_at(
-                PopoverKind::submodule(check.repo_id, SubmodulePopoverKind::TrustConfirm),
-                self.last_mouse_pos,
-                window,
-                cx,
-            );
-        } else if let Some(prompt) = self.pending_submodule_prompts.trust.take()
-            && self.active_repo_id() == Some(prompt.repo_id)
-        {
-            self.open_popover_at(
-                PopoverKind::submodule(prompt.repo_id, SubmodulePopoverKind::TrustConfirm),
+                PopoverKind::submodule(repo_id, SubmodulePopoverKind::TrustConfirm),
                 self.last_mouse_pos,
                 window,
                 cx,

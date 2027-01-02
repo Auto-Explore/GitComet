@@ -462,6 +462,15 @@ pub trait WindowHostImpl {
     ) -> Result<(), HostError> {
         Err(HostError::Unsupported)
     }
+    fn open_clone_dialog(&self, _address: &str, _cx: &mut App) -> Result<(), HostError> {
+        Err(HostError::Unsupported)
+    }
+    fn main_window(&self, _cx: &mut App) -> Result<WindowHost, HostError> {
+        Err(HostError::Unsupported)
+    }
+    fn activate(&self, _cx: &mut App) -> Result<(), HostError> {
+        Err(HostError::Unsupported)
+    }
     fn terminals(&self, _cx: &App) -> Vec<TerminalTab> {
         Vec::new()
     }
@@ -1007,6 +1016,32 @@ impl WindowHost {
         cx: &mut App,
     ) -> Result<(), HostError> {
         self.0.open_workspace(paths, Box::new(opened), cx)
+    }
+
+    /// Open the Clone dialog with `address` filled in, once the current
+    /// update ends. The user still chooses where the clone goes. Nothing
+    /// opens while the window lets no repository in, as behind a gate. Only
+    /// a main window has a Clone dialog; any other kind answers
+    /// [`HostError::Unsupported`]: ask its [`main_window`](Self::main_window).
+    pub fn open_clone_dialog(&self, address: &str, cx: &mut App) -> Result<(), HostError> {
+        self.0.open_clone_dialog(address, cx)
+    }
+
+    /// The main window work started here belongs in: this window when it is
+    /// a main window, otherwise the one the app routes its own commands to,
+    /// which is the main window in front or the one last worked in. Its host
+    /// does everything a main window's does, so a Settings page can open a
+    /// repository, the Clone dialog or a view there.
+    ///
+    /// [`HostError::WindowClosed`] when no main window is open;
+    /// [`open_workspace`](Self::open_workspace) opens one.
+    pub fn main_window(&self, cx: &mut App) -> Result<WindowHost, HostError> {
+        self.0.main_window(cx)
+    }
+
+    /// Bring this window to the front, once the current update ends.
+    pub fn activate(&self, cx: &mut App) -> Result<(), HostError> {
+        self.0.activate(cx)
     }
 
     pub fn dispatch(&self, msg: Msg, cx: &mut App) -> Result<(), HostError> {

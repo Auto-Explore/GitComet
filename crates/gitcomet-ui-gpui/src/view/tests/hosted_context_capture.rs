@@ -174,7 +174,7 @@ fn save_settled(cx: &mut gpui::TestAppContext, window: gpui::AnyWindowHandle, pa
 #[test]
 #[ignore = "renders hosted views with native fonts and a GPU"]
 fn hosted_views_visual_capture() {
-    let mut cx = pictures::app();
+    let mut cx = crate::view::test_support::capture_context();
     cx.update(|app| {
         gitcomet_ui_kit::bundled_fonts::register(app).unwrap();
         crate::view::extension_host::install(

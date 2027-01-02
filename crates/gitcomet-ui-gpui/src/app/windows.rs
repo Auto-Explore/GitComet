@@ -862,6 +862,11 @@ pub(crate) fn quit_app_or_warn(cx: &mut App) {
     }
 }
 
+/// The main window the app routes its own commands to.
+pub(crate) fn normal_gitcomet_window_id(cx: &mut App) -> Option<gpui::WindowId> {
+    find_normal_gitcomet_window(cx).map(|entry| entry.handle.window_id())
+}
+
 pub(super) fn find_normal_gitcomet_window(cx: &mut App) -> Option<GitCometWindowEntry> {
     let entries = gitcomet_window_entries(cx);
     if let Some(active) = cx.active_window() {

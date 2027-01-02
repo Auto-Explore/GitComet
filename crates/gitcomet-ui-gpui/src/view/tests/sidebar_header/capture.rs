@@ -5,7 +5,7 @@ use crate::view::repository_views::RoutedArea;
 #[test]
 #[ignore = "renders sidebar previews using the native text backend and a GPU"]
 fn sidebar_header_visual_capture() {
-    let mut cx = pictures::app();
+    let mut cx = crate::view::test_support::capture_context();
     let registry = gitcomet_extension_api::Registry::build(vec![Box::new(
         super::super::extension_view_panels::Panels,
     )])

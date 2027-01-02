@@ -49,12 +49,49 @@ pub(crate) struct ExtensionHost {
 }
 gitcomet_ui_kit::global_state!(ExtensionHost);
 
+/// Each open window's host by its window, so a window that is not a main one
+/// hands out a main window's host without reading that window's view.
+#[derive(Default)]
+struct OpenHosts(rustc_hash::FxHashMap<gpui::WindowId, std::rc::Weak<HostWindow>>);
+gitcomet_ui_kit::global_state!(OpenHosts);
+
+/// The host of the main window the app routes its own commands to.
+pub(in crate::view) fn main_window_host(cx: &mut App) -> Result<WindowHost, HostError> {
+    let window = crate::app::normal_gitcomet_window_id(cx).ok_or(HostError::WindowClosed)?;
+    gitcomet_ui_kit::globals::read_default::<OpenHosts, _>(cx, |hosts| {
+        hosts.0.get(&window).and_then(std::rc::Weak::upgrade)
+    })
+    .map(|host| WindowHost::new(host))
+    .ok_or(HostError::WindowClosed)
+}
+
+#[cfg(test)]
+pub(in crate::view) fn open_host_count(cx: &mut App) -> usize {
+    gitcomet_ui_kit::globals::read_default::<OpenHosts, _>(cx, |hosts| hosts.0.len())
+}
+
+/// Brings `window` to the front once the current update ends, since a window
+/// cannot be reached from inside its own update.
+pub(in crate::view) fn activate_later(window: gpui::AnyWindowHandle, cx: &mut App) {
+    cx.defer(move |cx| {
+        if window
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+        {
+            cx.activate(true);
+        }
+    });
+}
+
 /// Installs a non-empty registry for every window kind: gates, close guards,
 /// and window hooks read it. An empty registry installs nothing, so every
 /// lookup below short-circuits on a missing global.
 pub(crate) fn install_registry(registry: Registry, cx: &mut App) {
     if registry.is_empty() {
         return;
+    }
+    if let Some(provider) = registry.git_credential_provider() {
+        gitcomet_core::auth::provided::install_git_credential_provider(Some(provider.clone()));
     }
     gitcomet_ui_kit::globals::set(
         cx,
@@ -1255,6 +1292,34 @@ impl WindowHostImpl for HostWindow {
         self.live()?;
         crate::app::open_extension_workspace(paths, opened, cx)
     }
+    fn main_window(&self, cx: &mut App) -> Result<WindowHost, HostError> {
+        self.live()?;
+        if self.kind == gitcomet_core::identity::WindowKind::Main {
+            self.host()
+        } else {
+            main_window_host(cx)
+        }
+    }
+    fn activate(&self, cx: &mut App) -> Result<(), HostError> {
+        self.live()?;
+        activate_later(self.window_handle, cx);
+        Ok(())
+    }
+    fn open_clone_dialog(&self, address: &str, cx: &mut App) -> Result<(), HostError> {
+        self.live()?;
+        if self.kind != gitcomet_core::identity::WindowKind::Main {
+            return Err(HostError::Unsupported);
+        }
+        let weak = self.view.clone();
+        let window = self.window_handle;
+        let address = address.to_owned();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let _ = weak.update(cx, |root, cx| root.open_clone_dialog(address, window, cx));
+            });
+        });
+        Ok(())
+    }
     fn set_branch_search(
         &self,
         query: String,
@@ -1794,6 +1859,11 @@ impl ExtensionWindow {
             terminal_target: Rc::clone(&terminal_target),
         });
         *observers.host.borrow_mut() = Some(Rc::downgrade(&host_window));
+        gitcomet_ui_kit::globals::update_default::<OpenHosts, _>(cx, |hosts| {
+            hosts
+                .0
+                .insert(window_handle.window_id(), Rc::downgrade(&host_window))
+        });
         let closing_host = Rc::downgrade(&host_window);
         let closing_instances = instances.clone();
         let closing_notifier = notifier.clone();
@@ -1804,6 +1874,9 @@ impl ExtensionWindow {
             open.set(false);
             closing_notifier.close();
             wake.close();
+            gitcomet_ui_kit::globals::update_default::<OpenHosts, _>(cx, |hosts| {
+                hosts.0.remove(&closed)
+            });
             if let Some(host) = closing_host.upgrade() {
                 let handle = WindowHost::new(host.clone());
                 for instance in closing_instances.borrow_mut().iter_mut() {

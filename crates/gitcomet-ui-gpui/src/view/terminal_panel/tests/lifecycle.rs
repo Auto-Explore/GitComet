@@ -454,7 +454,7 @@ fn reflog_rows_are_visible_with_the_terminal_open(cx: &mut gpui::TestAppContext)
 #[ignore = "renders reflog previews using the native text backend and a GPU"]
 fn reflog_panel_visual_capture() {
     use crate::test_support::pictures;
-    let mut cx = pictures::app();
+    let mut cx = crate::view::test_support::capture_context();
     let repo_id = RepoId(1);
     let (store, events) = AppStore::new_test(Arc::new(TerminalTestBackend));
     let handle = cx

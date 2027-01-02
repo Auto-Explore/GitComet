@@ -4,6 +4,7 @@ use crate::util::{
     bytes_to_text_preserving_utf8, git_command_failed_error, run_git_preview_output,
     run_git_with_output, validate_hex_commit_id, validate_ref_like_arg,
 };
+use gitcomet_core::auth::provided::ask_no_configured_helper;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, CommandOutput, Result};
 use gitcomet_core::tag_push::{TagPushPreview, TagPushRequest};
@@ -42,9 +43,10 @@ impl GixRepo {
         let mut cmd = self.git_workdir_cmd();
         if preview {
             // Credential helpers can open their own dialogs even when Git's
-            // terminal prompts are disabled. Probes never invoke them; an
-            // authenticated push remains available when a preview cannot run.
-            cmd.args(["-c", "credential.helper="]);
+            // terminal prompts are disabled. Probes never invoke the user's
+            // own; an authenticated push remains available when a preview
+            // cannot run.
+            ask_no_configured_helper(&mut cmd);
             crate::util::credentials_without_prompts(&mut cmd);
         }
         cmd.arg("push").arg(request.mode.flag());

@@ -440,7 +440,7 @@ fn extension_working_tree_command_refuses_bare_and_rechecks_before_deferred_call
 #[ignore = "renders bare mode previews using the native text backend and a GPU"]
 fn bare_mode_visual_capture() {
     use crate::test_support::pictures;
-    let mut cx = pictures::app();
+    let mut cx = crate::view::test_support::capture_context();
     cx.update(|app| {
         extension_host::install(
             Registry::build(vec![Box::new(ReviewExtension)]).unwrap(),

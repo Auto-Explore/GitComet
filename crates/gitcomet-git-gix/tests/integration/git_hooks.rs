@@ -7,6 +7,7 @@ use gitcomet_core::services::{
     SafePushAfterCommitTarget,
 };
 use gitcomet_core::test_support::git_fixture::append_config;
+use gitcomet_core::test_support::git_lfs::git_lfs_available;
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -662,21 +663,6 @@ fn push_after_commit_without_hooks_ignores_a_dangling_remote_head() {
         remote_branch(&fixture.remote, "main").as_deref(),
         Some(committed.as_str())
     );
-}
-
-fn git_lfs_available() -> bool {
-    let available = git_command()
-        .args(["lfs", "version"])
-        .output()
-        .is_ok_and(|output| output.status.success());
-    if !available {
-        assert!(
-            std::env::var("GITCOMET_REQUIRE_GIT_LFS").as_deref() != Ok("1"),
-            "git-lfs is required for this test run",
-        );
-        eprintln!("skipping: git-lfs is not installed");
-    }
-    available
 }
 
 fn file_url(path: &Path) -> String {

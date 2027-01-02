@@ -6,8 +6,9 @@
 //! menus and pop-out windows are recorded by title without building content.
 
 use crate::host::{
-    DialogContent, DialogHandle, HostError, OnWindowClosed, PopOutImpl, PopOutWindow,
-    RepositoryHandle, RepositoryWatch, StateObserver, WindowContent, WindowHost, WindowHostImpl,
+    DialogContent, DialogHandle, HostError, OnWindowClosed, OnWorkspaceOpened, PopOutImpl,
+    PopOutWindow, RepositoryHandle, RepositoryWatch, StateObserver, WindowContent, WindowHost,
+    WindowHostImpl,
 };
 use crate::id::{ContributionId, ExtensionId};
 use crate::navigation::{HistoryVisitHandler, Place};
@@ -143,6 +144,9 @@ pub enum HostRequest {
     },
     Notify(SharedString),
     OpenUrl(String),
+    OpenCloneDialog(String),
+    OpenWorkspace(Vec<PathBuf>),
+    Activate,
     OpenPath(PathBuf),
     Restart(PathBuf),
     OpenTerminal {
@@ -187,6 +191,16 @@ pub struct FakeWindowHost {
     next_progress: Cell<u64>,
     /// What each menu still open runs once closed.
     menus_open: RefCell<Vec<crate::OnMenuClosed>>,
+    main_window: RefCell<FakeMainWindow>,
+}
+
+/// What a fake answers for its main window.
+#[derive(Default)]
+enum FakeMainWindow {
+    #[default]
+    Own,
+    Other(WindowHost),
+    Closed,
 }
 
 impl FakeWindowHost {
@@ -218,6 +232,7 @@ impl FakeWindowHost {
             next_repo: Cell::new(1),
             next_progress: Cell::new(0),
             menus_open: RefCell::default(),
+            main_window: RefCell::default(),
         })
     }
 
@@ -356,6 +371,15 @@ impl FakeWindowHost {
         for on_closed in menus {
             on_closed(cx);
         }
+    }
+
+    /// Makes `main_window` answer `main`, as a Settings window answers the
+    /// main window beside it, or [`HostError::WindowClosed`] for `None`.
+    pub fn set_main_window(&self, main: Option<WindowHost>) {
+        *self.main_window.borrow_mut() = match main {
+            Some(main) => FakeMainWindow::Other(main),
+            None => FakeMainWindow::Closed,
+        };
     }
 
     /// Recorded operations and navigation outcomes, oldest first.
@@ -932,6 +956,41 @@ impl WindowHostImpl for FakeWindowHost {
         Ok(())
     }
 
+    fn open_clone_dialog(&self, address: &str, _cx: &mut App) -> Result<(), HostError> {
+        self.record(HostRequest::OpenCloneDialog(address.to_string()));
+        Ok(())
+    }
+
+    /// Answers this fake's own window until `set_main_window` says otherwise.
+    fn main_window(&self, _cx: &mut App) -> Result<WindowHost, HostError> {
+        match &*self.main_window.borrow() {
+            FakeMainWindow::Own => Ok(WindowHost::new(
+                self.weak.upgrade().expect("live fake host"),
+            )),
+            FakeMainWindow::Other(main) => Ok(main.clone()),
+            FakeMainWindow::Closed => Err(HostError::WindowClosed),
+        }
+    }
+
+    fn activate(&self, _cx: &mut App) -> Result<(), HostError> {
+        self.record(HostRequest::Activate);
+        Ok(())
+    }
+
+    /// Records the paths and gives `opened` this fake's own window, since it
+    /// opens no other. As in the app, that happens after the current update.
+    fn open_workspace(
+        &self,
+        paths: Vec<PathBuf>,
+        opened: OnWorkspaceOpened,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.record(HostRequest::OpenWorkspace(paths));
+        let window = WindowHost::new(self.weak.upgrade().expect("live fake host"));
+        cx.defer(move |cx| opened(Ok(window), cx));
+        Ok(())
+    }
+
     fn open_path(&self, path: &Path, _cx: &mut App) -> Result<(), HostError> {
         self.record(HostRequest::OpenPath(path.to_path_buf()));
         Ok(())
@@ -979,6 +1038,61 @@ impl WindowHostImpl for FakeWindowHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn opening_a_workspace_is_recorded_with_its_paths(cx: &mut gpui::TestAppContext) {
+        let fake = FakeWindowHost::new(WindowId::from(3));
+        let host = fake.host();
+        let paths = vec![PathBuf::from("/work/api"), PathBuf::from("/work/web")];
+
+        let opened = Rc::new(RefCell::new(None));
+        let record = Rc::clone(&opened);
+
+        cx.update(|cx| {
+            host.open_workspace(
+                paths.clone(),
+                move |window, _| *record.borrow_mut() = Some(window.map(|window| window.id())),
+                cx,
+            )
+            .unwrap();
+            assert!(opened.borrow().is_none());
+        });
+
+        assert_eq!(*opened.borrow(), Some(Ok(host.id())));
+        assert_eq!(fake.requests(), [HostRequest::OpenWorkspace(paths)]);
+    }
+
+    #[gpui::test]
+    fn the_main_window_is_the_fakes_own_and_bringing_it_forward_is_recorded(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fake = FakeWindowHost::new(WindowId::from(3));
+        let host = fake.host();
+
+        let main = cx.update(|cx| host.main_window(cx)).unwrap();
+        cx.update(|cx| main.activate(cx)).unwrap();
+
+        assert_eq!(main.id(), host.id());
+        assert_eq!(fake.requests(), [HostRequest::Activate]);
+    }
+
+    #[gpui::test]
+    fn a_fake_answers_the_main_window_a_test_names_or_none(cx: &mut gpui::TestAppContext) {
+        let settings = FakeWindowHost::new(WindowId::from(3));
+        let main = FakeWindowHost::new(WindowId::from(4));
+        let host = settings.host();
+
+        settings.set_main_window(Some(main.host()));
+        let named = cx.update(|cx| host.main_window(cx));
+        settings.set_main_window(None);
+        let closed = cx.update(|cx| host.main_window(cx));
+
+        assert_eq!(named.map(|window| window.id()), Ok(main.host().id()));
+        assert_eq!(
+            closed.map(|window| window.id()),
+            Err(HostError::WindowClosed)
+        );
+    }
 
     #[gpui::test]
     fn history_visit_data_is_kept_for_registered_handlers_until_the_repository_closes(

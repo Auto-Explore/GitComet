@@ -502,7 +502,7 @@ fn a_crowded_named_worktree_tab_keeps_its_trailing_icon_whole_and_inside(
 #[ignore = "renders repository tab statuses using the native text backend and a GPU"]
 fn repo_tab_status_visual_capture() {
     use crate::test_support::pictures;
-    let mut cx = pictures::app();
+    let mut cx = crate::view::test_support::capture_context();
     let decorators = Decorators::default();
     let statuses = [
         working("Reviewing"),

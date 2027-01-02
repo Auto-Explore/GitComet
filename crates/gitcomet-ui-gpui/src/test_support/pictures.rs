@@ -2,16 +2,6 @@
 
 use gpui::{AnyWindowHandle, AppContext as _, Bounds, Pixels, TestAppContext};
 use std::path::Path;
-use std::sync::Arc;
-
-/// An application that draws with a GPU and the fonts of this machine.
-pub(crate) fn app() -> TestAppContext {
-    TestAppContext::builder()
-        .with_assets(Arc::new(crate::assets::GitCometAssets::default()))
-        .with_text_system(gpui_platform::current_text_system())
-        .with_renderer_factory(gpui_platform::current_headless_renderer)
-        .build()
-}
 
 /// Where `window` last drew the element with this debug selector.
 pub(crate) fn bounds(

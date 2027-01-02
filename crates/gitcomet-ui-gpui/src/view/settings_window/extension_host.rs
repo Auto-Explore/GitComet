@@ -348,6 +348,15 @@ impl WindowHostImpl for SettingsHost {
         self.live()?;
         crate::app::open_extension_workspace(paths, opened, cx)
     }
+    fn main_window(&self, cx: &mut App) -> Result<WindowHost, HostError> {
+        self.live()?;
+        crate::view::extension_host::main_window_host(cx)
+    }
+    fn activate(&self, cx: &mut App) -> Result<(), HostError> {
+        self.live()?;
+        crate::view::extension_host::activate_later(self.window, cx);
+        Ok(())
+    }
     fn dispatch(&self, _: Msg, _: &mut App) -> Result<(), HostError> {
         self.unsupported()
     }
