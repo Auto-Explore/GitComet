@@ -585,11 +585,7 @@ impl<'a> ChunkEmitter<'a> {
     /// in-degree pass. That pass cannot yield page rows yet, so an empty prefix
     /// with a zero count is the only truthful chunk available at this point.
     pub(crate) fn ordering_started(&mut self) {
-        self.next_emit_at = std::time::Instant::now() + self.interval;
-        (self.on_chunk)(LogChunk {
-            commits: Vec::new(),
-            scanned: self.scanned,
-        });
+        self.emit(&[], true);
     }
 
     /// Counts `count` more visited commits and reports the page so far once the
@@ -597,10 +593,15 @@ impl<'a> ChunkEmitter<'a> {
     /// that is finding nothing still shows that it is working.
     pub(crate) fn visited(&mut self, count: u64, commits: &[Commit]) {
         self.scanned += count;
-        if std::time::Instant::now() < self.next_emit_at {
+        self.emit(commits, false);
+    }
+
+    fn emit(&mut self, commits: &[Commit], force: bool) {
+        let now = std::time::Instant::now();
+        if !force && now < self.next_emit_at {
             return;
         }
-        self.next_emit_at = std::time::Instant::now() + self.interval;
+        self.next_emit_at = now + self.interval;
         (self.on_chunk)(LogChunk {
             commits: commits.to_vec(),
             scanned: self.scanned,
