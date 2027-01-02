@@ -14,7 +14,7 @@ use gitcomet_core::tag_push::{TagPushMode, TagPushRequest};
 use gitcomet_core::test_support::git_credentials::{self, InstalledGitCredentialProvider};
 use gitcomet_core::test_support::git_lfs::{LFS_FILTER, git_lfs_available};
 use gitcomet_core::test_support::http_remote::HttpRemote;
-use gitcomet_git_gix::{GixBackend, repository_uses_lfs};
+use gitcomet_git_gix::{GixBackend, register_test_git_config_for_root, repository_uses_lfs};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -104,16 +104,24 @@ fn served_repository() -> Served {
     let local = repository(root.path(), "local");
     run_git(&local, &["remote", "add", "origin", &server.url()]);
     let own_helper_calls = root.path().join("own-helper-calls");
+    let users_config = root.path().join("user.gitconfig");
     run_git(
         &local,
         &[
             "config",
+            "--file",
+            users_config.to_str().expect("a UTF-8 path"),
             "credential.helper",
             &format!(
                 "!f() {{ echo \"$1\" >> '{}'; }}; f",
                 own_helper_calls.display()
             ),
         ],
+    );
+    // Not the repository's: automatic fetch skips one that sets a helper.
+    register_test_git_config_for_root(
+        canonicalize_or_original(root.path().to_path_buf()),
+        users_config,
     );
     Served {
         _root: root,

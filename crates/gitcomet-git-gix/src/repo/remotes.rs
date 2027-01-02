@@ -1205,8 +1205,11 @@ impl GixRepo {
         {
             return self.fetch_remotes_one_by_one(remotes, prune);
         }
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_remote_cmd();
         cmd.arg("fetch").arg("--progress");
+        if crate::util::background::background_git_enabled() {
+            cmd.arg("--no-recurse-submodules");
+        }
         // `--all` would also try a git-annex special remote left without
         // `skipFetchAll`, and fail. Name the fetchable remotes instead. One
         // remote goes without `--multiple`, which would expand a remote group
@@ -1352,6 +1355,9 @@ impl GixRepo {
         prune: bool,
         skipped: &[String],
     ) -> Result<CommandOutput> {
+        if crate::util::background::background_git_enabled() {
+            self.check_automatic_fetch_helpers()?;
+        }
         // Only the remotes this fetch contacts are authoritative about their
         // upstreams. A remote it skips can have a configured upstream with no
         // remote-tracking ref for reasons this fetch says nothing about.
@@ -1407,7 +1413,7 @@ impl GixRepo {
             validate_ref_like_arg(refspec, "refspec")?;
         }
         let label = format!("git fetch {remote} {}", refspecs.join(" "));
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_remote_cmd();
         cmd.arg("fetch")
             .arg("--no-prune")
             .arg("--no-prune-tags")
@@ -1430,9 +1436,12 @@ impl GixRepo {
             return Ok(CommandOutput::empty_success(label));
         }
 
-        let mut cmd = self.git_workdir_cmd();
-        cmd.arg("fetch")
-            .arg("--progress")
+        let mut cmd = self.git_remote_cmd();
+        cmd.arg("fetch");
+        if crate::util::background::background_git_enabled() {
+            cmd.arg("--no-recurse-submodules");
+        }
+        cmd.arg("--progress")
             .arg("--prune")
             .arg("--no-prune-tags")
             .arg("--")
@@ -1760,7 +1769,7 @@ impl GixRepo {
         validate_ref_like_arg(branch, "branch name")?;
 
         let label = format!("git push --delete {remote} {branch}");
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_remote_cmd();
         // Remote branch rows come from `refs/heads/` only. A short name would
         // let Git match a same-named tag once the branch is gone, or delete
         // the tag `v1.0` when the branch is literally named `refs/tags/v1.0`.
@@ -1810,7 +1819,7 @@ impl GixRepo {
         }
 
         let label = format!("git push --delete {remote} {}", branches.join(" "));
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_remote_cmd();
         cmd.arg("push").arg("--delete").arg("--").arg(remote);
         for branch in branches {
             // Fully qualified for the reason given in the single-branch delete.
@@ -1845,7 +1854,7 @@ impl GixRepo {
     /// be live. Best-effort throughout: a failure here must never turn a partial
     /// push success into an error.
     fn prune_missing_remote_tracking_refs(&self, remote: &str, branches: &[String]) -> Vec<String> {
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_remote_cmd();
         cmd.arg("ls-remote").arg("--heads").arg("--").arg(remote);
         for branch in branches {
             cmd.arg(format!("refs/heads/{branch}"));
@@ -1875,7 +1884,7 @@ impl GixRepo {
         self.best_effort_delete_references(stale_refs.iter().map(String::as_str));
 
         if !present.is_empty() {
-            let mut cmd = self.git_workdir_cmd();
+            let mut cmd = self.git_remote_cmd();
             cmd.arg("fetch")
                 .arg("--no-prune")
                 .arg("--no-prune-tags")

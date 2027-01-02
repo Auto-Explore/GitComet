@@ -47,6 +47,7 @@ fn register(
             workdir: PathBuf::from(path),
             common_dir: Some(PathBuf::from(common)),
             repository: None,
+            remote_url_policy: Default::default(),
             active: false,
             needs_refresh: true,
         }],
@@ -359,6 +360,7 @@ fn shutdown_cancels_and_waits_for_active_backend_cleanup() {
             workdir: PathBuf::from("/gated"),
             common_dir: None,
             repository: None,
+            remote_url_policy: Default::default(),
             active: false,
             needs_refresh: true,
         }],
@@ -405,6 +407,16 @@ fn git(path: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[cfg(unix)]
+fn set_trusted_fixture_config(root: &Path, key: &str, value: &str) {
+    let fixture = root.join("trusted.gitconfig");
+    git(
+        root,
+        &["config", "--file", fixture.to_str().unwrap(), key, value],
+    );
+    gitcomet_git_gix::register_test_git_config_for_root(root.canonicalize().unwrap(), fixture);
 }
 
 fn remote_fixture() -> (tempfile::TempDir, PathBuf, PathBuf, String) {
@@ -617,6 +629,7 @@ fn fetches_that_move_no_refs_refresh_only_tabs_that_never_loaded() {
                 workdir: clone.clone(),
                 common_dir: None,
                 repository: None,
+                remote_url_policy: Default::default(),
                 // Selected, so quiet fetches keep the plain interval.
                 active: true,
                 needs_refresh: true,
@@ -952,6 +965,10 @@ fn refused_remote() -> (String, socket2::Socket) {
     (format!("http://{address}/repository.git"), socket)
 }
 
+fn fixture_http_policy() -> RemoteUrlPolicy {
+    RemoteUrlPolicy::default().with_allowed(gitcomet_core::remote_url::RemoteProtocol::Http, true)
+}
+
 #[test]
 fn an_unreachable_host_is_contacted_once_until_its_block_expires() {
     let temp = tempfile::tempdir().unwrap();
@@ -973,6 +990,7 @@ fn an_unreachable_host_is_contacted_once_until_its_block_expires() {
                 workdir: workdir.clone(),
                 common_dir: None,
                 repository: None,
+                remote_url_policy: fixture_http_policy(),
                 active: false,
                 needs_refresh: true,
             }],
@@ -1076,6 +1094,7 @@ fn a_repository_fetched_recently_waits_but_loads_its_last_count_at_once() {
             workdir: clone.clone(),
             common_dir: None,
             repository: None,
+            remote_url_policy: Default::default(),
             active: false,
             needs_refresh: true,
         }],
@@ -1118,6 +1137,7 @@ fn a_store_fetched_through_a_sibling_worktree_waits_at_launch() {
             workdir,
             common_dir: None,
             repository: None,
+            remote_url_policy: Default::default(),
             active,
             needs_refresh: true,
         })
@@ -1186,6 +1206,7 @@ fn selected_tabs_fetch_first_then_the_least_recently_contacted_host() {
                 workdir: PathBuf::from(path),
                 common_dir: Some(PathBuf::from(format!("{path}/.git"))),
                 repository: None,
+                remote_url_policy: Default::default(),
                 active: path == "/selected",
                 needs_refresh: true,
             }],
@@ -1263,6 +1284,7 @@ fn inactive_repositories_that_stay_quiet_wait_up_to_four_intervals() {
                 workdir: PathBuf::from(path),
                 common_dir: Some(PathBuf::from(format!("{path}/.git"))),
                 repository: None,
+                remote_url_policy: Default::default(),
                 active,
                 needs_refresh: true,
             }],
@@ -1330,7 +1352,7 @@ fn inactive_repositories_that_stay_quiet_wait_up_to_four_intervals() {
 
 /// Counts remote contacts: every fetch runs the remote's upload-pack once.
 #[cfg(unix)]
-fn count_upload_packs(root: &Path, clone: &Path) -> PathBuf {
+fn count_upload_packs(root: &Path) -> PathBuf {
     let log = root.join("upload-pack.log");
     let wrapper = root.join("upload-pack.sh");
     gitcomet_core::test_support::script::write_executable(
@@ -1340,14 +1362,7 @@ fn count_upload_packs(root: &Path, clone: &Path) -> PathBuf {
             log.display()
         ),
     );
-    git(
-        clone,
-        &[
-            "config",
-            "remote.origin.uploadpack",
-            wrapper.to_str().unwrap(),
-        ],
-    );
+    set_trusted_fixture_config(root, "remote.origin.uploadpack", wrapper.to_str().unwrap());
     log
 }
 
@@ -1355,7 +1370,7 @@ fn count_upload_packs(root: &Path, clone: &Path) -> PathBuf {
 #[test]
 fn linked_worktrees_of_one_repository_contact_the_remote_once() {
     let (temp, _source, clone, _latest) = remote_fixture();
-    let log = count_upload_packs(temp.path(), &clone);
+    let log = count_upload_packs(temp.path());
     let mut workdirs = vec![clone.clone()];
     for ix in 1..=2 {
         let linked = temp.path().join(format!("linked-{ix}"));
@@ -1395,6 +1410,7 @@ fn linked_worktrees_of_one_repository_contact_the_remote_once() {
             workdir,
             common_dir: None,
             repository: None,
+            remote_url_policy: Default::default(),
             active: false,
             needs_refresh: true,
         })
@@ -1446,6 +1462,7 @@ fn timing_auto_fetch_sync_with_many_tabs() {
                     "/nonexistent/workspace/repositories/repo-{ix}/.git"
                 ))),
                 repository: None,
+                remote_url_policy: Default::default(),
                 active: false,
                 needs_refresh: true,
             })
@@ -1462,6 +1479,7 @@ fn timing_auto_fetch_sync_with_many_tabs() {
                     workdir: registration.workdir.clone(),
                     common_dir: registration.common_dir.clone(),
                     repository: None,
+                    remote_url_policy: Default::default(),
                     active: false,
                     needs_refresh: true,
                 })
@@ -1535,6 +1553,7 @@ fn subscribe_unopened(
             workdir: workdir.to_path_buf(),
             common_dir: None,
             repository: None,
+            remote_url_policy: fixture_http_policy(),
             active: false,
             needs_refresh: true,
         })
@@ -1773,6 +1792,7 @@ fn turning_automatic_fetch_off_and_on_clears_a_sign_in_host_block() {
                 workdir: PathBuf::from("/repo"),
                 common_dir: Some(PathBuf::from("/repo/.git")),
                 repository: None,
+                remote_url_policy: Default::default(),
                 active: false,
                 needs_refresh: true,
             }],

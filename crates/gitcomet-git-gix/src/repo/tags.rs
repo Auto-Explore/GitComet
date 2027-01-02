@@ -1,10 +1,11 @@
 use super::{GixRepo, oid_to_arc_str};
 use crate::util::{
-    git_workdir_cmd_for, run_git_capture, run_git_capture_cancellable, run_git_with_output,
+    git_remote_cmd_for, run_git_capture, run_git_capture_cancellable, run_git_with_output,
     validate_ref_like_arg,
 };
 use gitcomet_core::domain::{CommitId, RemoteTag, Tag};
 use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::remote_url::current_remote_url_policy;
 use gitcomet_core::services::{CancellationToken, CommandOutput, Result, TagKind, TagSigning};
 use gix::bstr::ByteSlice as _;
 use rustc_hash::FxHashSet;
@@ -148,7 +149,14 @@ impl GixRepo {
     ) -> Result<Vec<RemoteTag>> {
         cancellation.check_cancelled()?;
         let remotes = self.list_remotes_impl()?;
+        // Nobody asked for this lookup, so like an automatic fetch it starts
+        // no program that the repository chose. The tags are then unknown, as
+        // they are for a remote that cannot be reached.
+        if remotes.is_empty() || self.check_automatic_fetch_helpers().is_err() {
+            return Ok(Vec::new());
+        }
         let workdir = self.spec.workdir.clone();
+        let remote_url_policy = current_remote_url_policy();
         let mut handles = Vec::new();
 
         for remote in remotes {
@@ -167,7 +175,7 @@ impl GixRepo {
                 // Nobody asked for this lookup, so it never prompts for
                 // credentials: it uses stored ones or fails.
                 let output = crate::util::background::with_background_git(&cancellation, || {
-                    let mut cmd = git_workdir_cmd_for(&workdir);
+                    let mut cmd = git_remote_cmd_for(&workdir, remote_url_policy);
                     cmd.arg("ls-remote")
                         .arg("--tags")
                         .arg("--refs")
@@ -270,7 +278,7 @@ impl GixRepo {
         validate_ref_like_arg(remote, "remote name")?;
         validate_ref_like_arg(name, "tag name")?;
 
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_remote_cmd();
         cmd.arg("push")
             .arg("--")
             .arg(remote)
@@ -286,7 +294,7 @@ impl GixRepo {
         validate_ref_like_arg(remote, "remote name")?;
         validate_ref_like_arg(name, "tag name")?;
 
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_remote_cmd();
         cmd.arg("push")
             .arg("--delete")
             .arg("--")
@@ -310,7 +318,7 @@ impl GixRepo {
         for remote in remotes {
             validate_ref_like_arg(&remote.name, "remote name")?;
 
-            let mut cmd = self.git_workdir_cmd();
+            let mut cmd = self.git_remote_cmd();
             cmd.arg("ls-remote")
                 .arg("--tags")
                 .arg("--refs")
