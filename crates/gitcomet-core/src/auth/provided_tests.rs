@@ -243,6 +243,42 @@ fn settings_the_command_already_carries_keep_their_places() {
 }
 
 #[test]
+fn git_inside_wsl_is_handed_every_setting_it_is_told_to_count() {
+    let mut command = crate::wsl::wsl_command("Ubuntu", "git");
+    command.args(["-C", "/home/me/api", "fetch", "origin"]);
+    let windows_settings = Some(OsString::from("2"));
+    assert_eq!(setting_count(&fetch(), windows_settings.clone()), 2);
+    assert_eq!(setting_count(&command, windows_settings.clone()), 0);
+
+    let _provided = ProvidedGitCredentials::configure(
+        &mut command,
+        answering(vec![credential_as(
+            "https://forge.test/team/api.git",
+            "x-access-token",
+            "test-token",
+        )]),
+        None,
+    )
+    .expect("the log file is created")
+    .expect("one credential is configured");
+    crate::wsl::forward_environment(&mut command).expect("no path of another distribution");
+
+    assert_eq!(setting_count(&command, windows_settings), 3);
+    let forwarded = set(&command, "WSLENV").expect("the variables that cross");
+    let missing: Vec<String> = command
+        .get_envs()
+        .map(|(name, _)| name.to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("GIT_CONFIG_") || name.starts_with("GITCOMET_PROVIDED_"))
+        .filter(|name| {
+            !forwarded
+                .split(':')
+                .any(|entry| entry == format!("{name}/u"))
+        })
+        .collect();
+    assert_eq!(missing, Vec::<String>::new(), "{forwarded}");
+}
+
+#[test]
 fn nothing_to_provide_and_nothing_to_report_leaves_the_command_alone() {
     let mut command = fetch();
 

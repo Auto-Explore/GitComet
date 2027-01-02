@@ -350,6 +350,9 @@ fn code_reading_a_git_command_line_sees_past_the_wsl_prefix() {
     routed.args(["-C", "/home/me/repo", "fetch"]);
     let args: Vec<_> = git_args(&routed).collect();
     assert_eq!(args, ["-C", "/home/me/repo", "fetch"]);
+    let invocation = crate::process::git_invocation(&routed, true).unwrap();
+    assert_eq!(invocation.directory, Some(Path::new("/home/me/repo")));
+    assert_eq!(invocation.subcommand, "fetch");
     assert_eq!(git_program_of(&routed), "/opt/git/bin/git");
     let mut plain = Command::new("git");
     plain.arg("status");

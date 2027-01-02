@@ -11,6 +11,8 @@ For such a repository, GitComet runs Git **inside the distribution** with
   `safe.directory` entry for it.
 - Fetch, pull, push, commit, rebase and hooks run with the distribution's own
   Git, configuration, credential helpers and SSH keys.
+- An extension that [signs Git in](architecture.md#signing-git-in-from-an-extension)
+  signs in the distribution's Git too.
 - Executable files and symbolic links are not reported as modified. Windows
   cannot see their Linux file modes, but Linux Git can.
 - Status is fast. Windows Git took seconds on a few thousand files over the
