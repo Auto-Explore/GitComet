@@ -1,7 +1,7 @@
 use super::askpass::PromptAuth;
 use super::{AuthChallenge, AuthOutcome, GitAuthKind};
 use crate::error::{Error, ErrorKind};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, RwLock};
@@ -391,12 +391,17 @@ pub fn ask_no_configured_helper(cmd: &mut Command) {
 }
 
 fn existing_setting_count(cmd: &Command) -> usize {
+    setting_count(cmd, std::env::var_os(CONFIG_COUNT_ENV))
+}
+
+/// `inherited` is this process's own count, which Git inside WSL never sees.
+fn setting_count(cmd: &Command, inherited: Option<OsString>) -> usize {
     let set_on_the_command = cmd
         .get_envs()
         .find(|(name, _)| *name == OsStr::new(CONFIG_COUNT_ENV))
         .map(|(_, value)| value.map(OsStr::to_owned));
     set_on_the_command
-        .unwrap_or_else(|| std::env::var_os(CONFIG_COUNT_ENV))
+        .unwrap_or_else(|| inherited.filter(|_| !crate::wsl::is_routed(cmd)))
         .and_then(|count| count.to_str()?.trim().parse().ok())
         .unwrap_or(0)
 }

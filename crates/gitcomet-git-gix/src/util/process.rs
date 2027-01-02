@@ -814,6 +814,12 @@ pub(super) fn run_command_with_timeout_auth(
     )
 }
 
+/// The folder a command's `-C` names, as this computer opens it. Read before
+/// [`prepare_git_command`], which gives Git inside WSL its own path for it.
+fn command_workdir(cmd: &Command) -> Option<PathBuf> {
+    git_invocation(cmd, false).and_then(|invocation| invocation.directory.map(Path::to_path_buf))
+}
+
 /// The askpass helper and staged auth for a command that may prompt, and
 /// the credentials an extension provided for it.
 struct CommandCredentials {
@@ -827,14 +833,12 @@ struct CommandCredentials {
 impl CommandCredentials {
     fn configure(
         cmd: &mut Command,
+        workdir: Option<&Path>,
         allow_auth: bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<Self>> {
-        let workdir = git_invocation(cmd, false)
-            .and_then(|invocation| invocation.directory.map(Path::to_path_buf));
-        let credentials = git_credential_source(cmd, || {
-            workdir.as_deref().is_some_and(crate::repository_uses_lfs)
-        });
+        let credentials =
+            git_credential_source(cmd, || workdir.is_some_and(crate::repository_uses_lfs));
         let prompt = if command_may_require_auth(cmd) {
             let auth = if allow_auth { command_git_auth() } else { None };
             let script = create_askpass_script().map_err(|error| {
@@ -845,7 +849,7 @@ impl CommandCredentials {
         } else {
             None
         };
-        let provided = match (credentials, workdir.as_deref()) {
+        let provided = match (credentials, workdir) {
             (Some(credentials), Some(workdir)) => credentials.provide(
                 cmd,
                 &GitCredentialRequest::new(GitCredentialTarget::Repository(workdir), cancelled),
@@ -898,6 +902,7 @@ fn run_command_with_timeout_auth_activity(
     mode: CommandMode,
 ) -> Result<GitOutput> {
     let mut timing = crate::command_trace::CommandTimer::new(label);
+    let workdir = command_workdir(&cmd);
     let (mut cmd, wsl) = prepare_git_command(cmd)?;
     configure_non_interactive_git(&mut cmd);
     let operation = git_operation::current();
@@ -912,12 +917,13 @@ fn run_command_with_timeout_auth_activity(
     };
     let trace2 = Trace2Monitor::start(&mut cmd, activity, &liveness);
     let lfs_progress = LfsProgressMonitor::start(&mut cmd, activity, &liveness);
-    let command_credentials = CommandCredentials::configure(&mut cmd, allow_auth, &|| {
-        command_cancellation_requested(
-            cancellation,
-            operation.as_ref().map(GitOperationContext::cancellation),
-        )
-    })?;
+    let command_credentials =
+        CommandCredentials::configure(&mut cmd, workdir.as_deref(), allow_auth, &|| {
+            command_cancellation_requested(
+                cancellation,
+                operation.as_ref().map(GitOperationContext::cancellation),
+            )
+        })?;
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     // Meters stream to the operation's progress; the captured stderr reads as
     // it would without them.
@@ -1229,6 +1235,7 @@ where
     F: FnOnce(ActivityReader<ChildStdout>) -> Result<T> + Send + 'static,
 {
     let mut timing = crate::command_trace::CommandTimer::new(label);
+    let workdir = command_workdir(&cmd);
     let (mut cmd, wsl) = prepare_git_command(cmd)?;
     configure_non_interactive_git(&mut cmd);
     if let Some(input) = input {
@@ -1241,12 +1248,13 @@ where
     )?;
     let liveness = LivenessClock::new();
     let trace2 = Trace2Monitor::start(&mut cmd, operation.as_ref(), &liveness);
-    let command_credentials = CommandCredentials::configure(&mut cmd, true, &|| {
-        command_cancellation_requested(
-            cancellation,
-            operation.as_ref().map(GitOperationContext::cancellation),
-        )
-    })?;
+    let command_credentials =
+        CommandCredentials::configure(&mut cmd, workdir.as_deref(), true, &|| {
+            command_cancellation_requested(
+                cancellation,
+                operation.as_ref().map(GitOperationContext::cancellation),
+            )
+        })?;
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
     timing.stage("prepare");
