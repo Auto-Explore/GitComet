@@ -834,7 +834,7 @@ fn commit_drift(
     if recorded == checked_out {
         return Ok(Some(SubmoduleDrift::default()));
     }
-    Ok(super::divergence::git_counts(
+    Ok(super::divergence::uncapped_counts(
         submodule_workdir,
         checked_out.as_ref(),
         recorded.as_ref(),

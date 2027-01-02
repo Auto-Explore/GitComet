@@ -296,7 +296,14 @@ fn divergence_matches_generated_reachability_with_clock_skew_and_merges() {
             );
             for (i, &a) in ancestors.iter().enumerate() {
                 for (j, &b) in ancestors.iter().enumerate() {
-                    let actual = batch.between(ids[i], ids[j]).unwrap();
+                    // Exercise a mixture of cached walks and forced compactions,
+                    // including reopening a commit after a second path reaches it.
+                    let actual = if j % 4 == 0 {
+                        batch.between_with_limit(ids[i], ids[j], 3 + j % 9)
+                    } else {
+                        batch.between(ids[i], ids[j])
+                    }
+                    .unwrap();
                     let expected = UpstreamDivergence {
                         ahead: (a & !b).count_ones() as usize,
                         behind: (b & !a).count_ones() as usize,
@@ -320,29 +327,143 @@ fn graphless_divergence_does_not_count_a_long_repainted_common_tail() {
     check_graphless_skew(301);
 }
 
-#[test]
-fn graphless_divergence_stays_exact_when_the_shared_walk_exceeds_its_budget() {
+fn graphless_count_with_budget(
+    root: &Path,
+    from: &str,
+    to: &str,
+    budget: usize,
+) -> UpstreamDivergence {
     use crate::repo::{DivergenceCache, divergence::Batch};
     use crate::test_support::open_gix;
-
-    // The full reproducer has 200,002 shared commits. Lower the budget so
-    // nine commits exercise the same fallback in the regular test suite.
-    let dir = graphless_skew(0);
-    let repo = open_gix(dir.path());
-    let id = |name| {
-        gix::ObjectId::from_hex(git_stdout(dir.path(), &["rev-parse", name]).as_bytes()).unwrap()
-    };
+    let repo = open_gix(root);
+    let id =
+        |name| gix::ObjectId::from_hex(git_stdout(root, &["rev-parse", name]).as_bytes()).unwrap();
     let cache = DivergenceCache::default();
     let mut batch = Batch::new(&repo, &cache, None);
-    let counts = batch
-        .between_with_limit(id("left"), id("right"), 2)
-        .unwrap();
+    let tips = (id(from), id(to));
+    let counts = batch.between_with_limit(tips.0, tips.1, budget).unwrap();
+    assert_eq!(batch.between(tips.0, tips.1).unwrap(), counts);
+    counts
+}
+
+#[test]
+fn graphless_divergence_stays_exact_when_the_shared_walk_exceeds_its_budget() {
+    // The full reproducer has 200,002 shared commits. Lower the budget so
+    // nine commits exercise the same compaction in the regular test suite.
+    let dir = graphless_skew(0);
+    let counts = graphless_count_with_budget(dir.path(), "left", "right", 2);
     assert_eq!(
         counts,
         UpstreamDivergence {
             ahead: 1,
             behind: 7
         }
+    );
+}
+
+#[test]
+fn exhausted_graph_budget_does_not_restart_two_unbounded_walks() {
+    let dir = graphless_skew(30);
+    let _capture = capture();
+    let counts = graphless_count_with_budget(dir.path(), "right", "base", 3);
+    assert_eq!(
+        counts,
+        UpstreamDivergence {
+            ahead: 7,
+            behind: 0
+        }
+    );
+    assert_eq!(count(Work::DivergenceWalk), 1);
+}
+
+/// The second parent of the merge is already seven commits behind the first
+/// parent, but has a newer timestamp. Both branches reach it.
+fn skewed_merge(root: &Path) -> String {
+    git_stdout(
+        root,
+        &[
+            "commit-tree",
+            "right^{tree}",
+            "-p",
+            "right",
+            "-p",
+            "base",
+            "-m",
+            "merge",
+        ],
+    )
+}
+
+#[test]
+fn compacted_walk_excludes_the_redundant_merge_parent_from_both_sides() {
+    let dir = graphless_skew(0);
+    let root = dir.path();
+    let merge = skewed_merge(root);
+    let sibling = git_stdout(
+        root,
+        &[
+            "commit-tree",
+            "right^{tree}",
+            "-p",
+            "right",
+            "-m",
+            "sibling",
+        ],
+    );
+    let counts = graphless_count_with_budget(root, &sibling, &merge, 2);
+    assert_eq!(
+        counts,
+        UpstreamDivergence {
+            ahead: 1,
+            behind: 1
+        }
+    );
+}
+
+#[test]
+fn grafted_walk_excludes_the_redundant_merge_parent_from_the_descendant() {
+    use gitcomet_core::domain::CommitId;
+    let dir = graphless_skew(0);
+    let root = dir.path();
+    let merge = skewed_merge(root);
+    let base = git_stdout(root, &["rev-parse", "base"]);
+    fs::write(root.join(".git/info/grafts"), format!("{base}\n")).unwrap();
+    let right = git_stdout(root, &["rev-parse", "right"]);
+    let counts = open_repo(root)
+        .ref_divergence(
+            &CommitId(right.into()),
+            &CommitId(merge.into()),
+            &CancellationToken::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        counts,
+        UpstreamDivergence {
+            ahead: 0,
+            behind: 1
+        }
+    );
+}
+
+#[test]
+fn submodule_drift_excludes_the_redundant_merge_parent_from_the_checkout() {
+    let dir = graphless_skew(0);
+    let root = dir.path();
+    let merge = skewed_merge(root);
+    let recorded = git_stdout(root, &["rev-parse", "right"]);
+    let counts = crate::repo::divergence::uncapped_counts(
+        root,
+        &merge,
+        &recorded,
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        counts,
+        Some(UpstreamDivergence {
+            ahead: 1,
+            behind: 0
+        })
     );
 }
 
