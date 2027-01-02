@@ -152,6 +152,14 @@ impl SidebarPaneView {
         }
     }
 
+    /// Shows the section with `key` again in every repository and window.
+    pub(in crate::view) fn unhide_section(&mut self, key: &str, cx: &mut gpui::Context<Self>) {
+        let mut preferences = self.latest_sidebar_preferences(cx);
+        if Arc::make_mut(&mut preferences.hidden_sections).remove(key) {
+            publish_sidebar_preferences(preferences, cx);
+        }
+    }
+
     /// The active repository's contributed sections, hidden ones included.
     pub(in crate::view) fn contributed_hideable_sections(&self) -> Vec<HideableSection> {
         self.contributions

@@ -2832,9 +2832,14 @@ fn annex_section_and_repository_menus_follow_repo_state(cx: &mut gpui::TestAppCo
         annex_support(false),
         AnnexPopoverKind::SectionMenu,
     );
+    // The section's layout menu stays reachable from its header's menu.
     assert_eq!(
         fresh,
-        ["Initialize git-annex in this clone", "Hide git-annex"]
+        [
+            "Initialize git-annex in this clone",
+            "Section layout",
+            "Hide git-annex"
+        ]
     );
 
     let section = annex_menu_labels(
