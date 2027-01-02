@@ -11,6 +11,9 @@ pub struct AuthChallenge {
     pub prompt: String,
     pub key_path: Option<PathBuf>,
     pub key_fingerprint: Option<[u8; 32]>,
+    /// The address of a provided credential the server refused. Git asked
+    /// nothing then: the prompt is written for the user, in Git's words.
+    pub refused_credential_at: Option<String>,
 }
 
 impl AuthChallenge {
@@ -25,6 +28,19 @@ impl AuthChallenge {
             prompt,
             key_path,
             key_fingerprint,
+            refused_credential_at: None,
+        }
+    }
+
+    /// Asks for the login to use in place of the provided credential the
+    /// server refused at `address`.
+    pub fn for_refused_credential(address: &str) -> Self {
+        Self {
+            refused_credential_at: Some(address.to_owned()),
+            ..Self::from_prompt(
+                GitAuthKind::UsernamePassword,
+                format!("Username for '{address}': "),
+            )
         }
     }
 

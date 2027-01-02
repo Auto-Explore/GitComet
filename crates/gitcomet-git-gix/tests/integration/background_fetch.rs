@@ -277,109 +277,12 @@ fn background_fetch_leaves_staged_manual_credentials_available() {
 #[cfg(unix)]
 mod transport {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::{SocketAddr, TcpListener, TcpStream};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use gitcomet_core::test_support::http_remote::HttpRemote;
 
     mod cancellation;
 
-    struct HttpRemote {
-        address: SocketAddr,
-        stopped: Arc<AtomicBool>,
-        authenticated_requests: Arc<AtomicUsize>,
-        worker: Option<std::thread::JoinHandle<()>>,
-    }
-
-    impl HttpRemote {
-        fn start(remote: &Path) -> Self {
-            git_stdout(remote, &["update-server-info"]);
-            let git_dir = remote.join(".git");
-            let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture HTTP server");
-            let address = listener.local_addr().expect("fixture server address");
-            let stopped = Arc::new(AtomicBool::new(false));
-            let stopping = Arc::clone(&stopped);
-            let authenticated_requests = Arc::new(AtomicUsize::new(0));
-            let requests = Arc::clone(&authenticated_requests);
-            let worker = std::thread::spawn(move || {
-                loop {
-                    let (mut stream, _) = listener.accept().expect("accept fixture request");
-                    if stopping.load(Ordering::Acquire) {
-                        break;
-                    }
-                    Self::serve(&mut stream, &git_dir, &requests);
-                }
-            });
-            Self {
-                address,
-                stopped,
-                authenticated_requests,
-                worker: Some(worker),
-            }
-        }
-
-        fn serve(stream: &mut TcpStream, git_dir: &Path, requests: &AtomicUsize) {
-            let mut reader = BufReader::new(&mut *stream);
-            let mut request = String::new();
-            reader
-                .read_line(&mut request)
-                .expect("read fixture request");
-            let mut authenticated = false;
-            loop {
-                let mut header = String::new();
-                reader.read_line(&mut header).expect("read fixture header");
-                if header.trim().is_empty() {
-                    break;
-                }
-                if let Some((name, value)) = header.split_once(':')
-                    && name.eq_ignore_ascii_case("authorization")
-                {
-                    authenticated =
-                        value.trim() == "Basic Zml4dHVyZS11c2VyOnRlc3Qtc3RvcmVkLXNlY3JldA==";
-                }
-            }
-            let (status, body) = if authenticated {
-                requests.fetch_add(1, Ordering::Relaxed);
-                let path = request.split_whitespace().nth(1).expect("fixture GET path");
-                let path = path.split('?').next().expect("fixture URL path");
-                let relative = path
-                    .strip_prefix("/repo.git/")
-                    .expect("fixture repository path");
-                assert!(relative.split('/').all(|part| part != ".."));
-                match fs::read(git_dir.join(relative)) {
-                    Ok(body) => ("200 OK", body),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                        ("404 Not Found", Vec::new())
-                    }
-                    Err(error) => panic!("read fixture response: {error}"),
-                }
-            } else {
-                ("401 Unauthorized", Vec::new())
-            };
-            write!(
-                stream,
-                "HTTP/1.1 {status}\r\nWWW-Authenticate: Basic realm=\"fixture\"\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len(),
-            )
-            .expect("write fixture response headers");
-            stream.write_all(&body).expect("write fixture response");
-        }
-
-        fn url(&self) -> String {
-            format!("http://{}/repo.git", self.address)
-        }
-    }
-
-    impl Drop for HttpRemote {
-        fn drop(&mut self) {
-            self.stopped.store(true, Ordering::Release);
-            let _ = TcpStream::connect(self.address);
-            self.worker
-                .take()
-                .expect("fixture worker")
-                .join()
-                .expect("fixture server stopped");
-        }
+    fn http_remote(repository: &Path) -> HttpRemote {
+        HttpRemote::start(repository, "fixture-user", "test-stored-secret")
     }
 
     fn shell_path(path: &Path) -> String {
@@ -424,7 +327,7 @@ mod transport {
         let remote = repository(root.path(), "remote");
         let latest = commit(&remote, "first");
         let local = repository(root.path(), "local");
-        let server = HttpRemote::start(&remote);
+        let server = http_remote(&remote);
         git_stdout(&local, &["remote", "add", "origin", &server.url()]);
         let popup = root.path().join("popup");
         let helper_called = root.path().join("helper-called");
@@ -453,14 +356,14 @@ mod transport {
             helper_called.exists(),
             "stored credentials were queried: {missing:?}"
         );
-        assert_eq!(server.authenticated_requests.load(Ordering::Acquire), 0);
+        assert_eq!(server.authorized_requests(), [] as [String; 0]);
 
         fs::write(&stored, "available").expect("install stored credential fixture");
         opened
             .fetch_all_background(false, &CancellationToken::new())
             .expect("stored credentials permit the background fetch");
 
-        assert!(server.authenticated_requests.load(Ordering::Acquire) > 0);
+        assert!(!server.authorized_requests().is_empty());
         assert!(!popup.exists());
         assert_eq!(git_stdout(&local, &["rev-parse", "origin/main"]), latest);
     }
@@ -477,7 +380,7 @@ mod transport {
         let remote = repository(root.path(), "remote");
         commit(&remote, "first");
         let local = repository(root.path(), "local");
-        let server = HttpRemote::start(&remote);
+        let server = http_remote(&remote);
         git_stdout(&local, &["remote", "add", "origin", &server.url()]);
         let popup = root.path().join("popup");
         let helper_called = root.path().join("helper-called");
@@ -501,7 +404,7 @@ mod transport {
             !popup.exists(),
             "the tag lookup must not open an interactive flow"
         );
-        assert_eq!(server.authenticated_requests.load(Ordering::Acquire), 0);
+        assert_eq!(server.authorized_requests(), [] as [String; 0]);
     }
 
     #[test]

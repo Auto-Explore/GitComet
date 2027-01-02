@@ -134,8 +134,11 @@ fn clone_repo_effect_abort_removes_partially_created_destination() {
         &mut repos,
         msg_tx.clone(),
         Effect::CloneRepo {
-            url,
-            dest: dest.clone(),
+            request: crate::model::CloneRequest {
+                url,
+                dest: dest.clone(),
+                options: Default::default(),
+            },
             remote_url_policy: Default::default(),
             auth: None,
         },

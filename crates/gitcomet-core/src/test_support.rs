@@ -23,8 +23,11 @@ use crate::services::{CommandOutput, GitRepository, PullMode, Result};
 use std::path::{Path, PathBuf};
 
 pub mod child_test;
+pub mod git_credentials;
 pub mod git_fixture;
+pub mod git_lfs;
 pub mod git_tool;
+pub mod http_remote;
 #[cfg(unix)]
 pub mod localized_git;
 pub mod script;

@@ -4,16 +4,7 @@ use crate::view::repository_views::RoutedArea;
 #[test]
 #[ignore = "renders sidebar previews using the native text backend and a GPU"]
 fn sidebar_header_visual_capture() {
-    let text_system = gpui_platform::current_platform(true).text_system();
-    let mut cx = gpui::HeadlessAppContext::with_platform(
-        text_system,
-        Arc::new(crate::assets::GitCometAssets::default()),
-        || {
-            Some(Box::new(
-                gpui_wgpu::WgpuHeadlessRenderer::new().expect("headless GPU renderer"),
-            ))
-        },
-    );
+    let mut cx = crate::view::test_support::capture_context();
     let registry = gitcomet_extension_api::Registry::build(vec![Box::new(
         super::super::extension_view_panels::Panels,
     )])

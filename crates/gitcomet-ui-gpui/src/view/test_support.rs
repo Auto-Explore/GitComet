@@ -795,3 +795,18 @@ export interface TranspileResult {
  * Compiles `input` with the plugin as an `after` transformer and returns the emitted code untouched,
  * the source map when compilerOptions.sourceMap is set, and the syntactic diagnostics of the input.
  */"#;
+
+/// The app a capture test draws in: the platform's own text system, the
+/// app's assets and a headless GPU renderer, which only Linux tests have.
+#[cfg(target_os = "linux")]
+pub(crate) fn capture_context() -> gpui::HeadlessAppContext {
+    gpui::HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(crate::assets::GitCometAssets::default()),
+        || {
+            Some(Box::new(
+                gpui_wgpu::WgpuHeadlessRenderer::new().expect("headless GPU renderer"),
+            ))
+        },
+    )
+}

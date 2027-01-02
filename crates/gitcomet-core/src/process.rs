@@ -364,6 +364,56 @@ pub fn git_command() -> Command {
     git_command_for_preference(&current_git_executable_preference())
 }
 
+/// Skips Git's global options and returns the subcommand with the arguments
+/// after it. `None` for a non-UTF-8 argument or no subcommand. `strict` also
+/// rejects global options outside a known side-effect-free set.
+pub fn git_subcommand(
+    cmd: &Command,
+    strict: bool,
+) -> Option<(&str, std::process::CommandArgs<'_>)> {
+    git_invocation(cmd, strict).map(|invocation| (invocation.subcommand, invocation.arguments))
+}
+
+pub struct GitInvocation<'a> {
+    pub directory: Option<&'a Path>,
+    pub subcommand: &'a str,
+    pub arguments: std::process::CommandArgs<'a>,
+}
+
+pub fn git_invocation(cmd: &Command, strict: bool) -> Option<GitInvocation<'_>> {
+    let mut arguments = cmd.get_args();
+    let mut directory = None;
+    while let Some(argument) = arguments.next() {
+        match argument.to_str()? {
+            "-C" => directory = Some(Path::new(arguments.next()?)),
+            "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
+                arguments.next()?;
+            }
+            "--no-optional-locks" | "--no-pager" => {}
+            value if value.starts_with('-') => {
+                if strict {
+                    return None;
+                }
+            }
+            subcommand => {
+                return Some(GitInvocation {
+                    directory,
+                    subcommand,
+                    arguments,
+                });
+            }
+        }
+    }
+    None
+}
+
+pub fn subcommand_reaches_a_server(subcommand: &str) -> bool {
+    matches!(
+        subcommand,
+        "clone" | "fetch" | "pull" | "push" | "ls-remote" | "submodule" | "lfs" | "annex"
+    )
+}
+
 pub fn current_git_runtime() -> GitRuntimeState {
     git_runtime_slot()
         .read()

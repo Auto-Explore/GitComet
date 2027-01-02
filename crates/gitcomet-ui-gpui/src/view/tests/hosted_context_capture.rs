@@ -160,11 +160,7 @@ impl Render for ThreadPreview {
 #[test]
 #[ignore = "renders hosted views with native fonts and a GPU"]
 fn hosted_views_visual_capture() {
-    let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
-        Arc::new(crate::assets::GitCometAssets::default()),
-        || Some(Box::new(gpui_wgpu::WgpuHeadlessRenderer::new().unwrap())),
-    );
+    let mut cx = crate::view::test_support::capture_context();
     cx.update(|app| {
         gitcomet_ui_kit::bundled_fonts::register(app).unwrap();
         crate::view::extension_host::install(

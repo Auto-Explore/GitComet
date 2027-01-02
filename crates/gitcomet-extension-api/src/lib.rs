@@ -52,6 +52,11 @@ pub use progress::{ProgressCard, ProgressCardSpec, ProgressDetail, ProgressUpdat
 #[cfg(feature = "test-support")]
 pub mod fake_host;
 pub mod registry;
+pub mod repository_source;
+pub use repository_source::{
+    AskRepositoryListing, ListedRepository, RepositoryListing, RepositoryListingBody,
+    RepositoryListingMenu, RepositoryListingShown, RepositoryMenu, RepositorySource, SetupStep,
+};
 pub mod services;
 pub mod storage;
 pub use services::{RepositoryReader, StoreView, SyntaxService};
@@ -80,11 +85,12 @@ pub use lifecycle::{HostNotifier, ShellEvent, Slot, SlotSignal, WindowExtension}
 pub use panes::{
     DiffAlign, DiffAnnotation, DiffAnnotations, DiffBar, DiffBarItem, DiffBarItemStyle, DiffBarRun,
     DiffChangeStops, DiffFile, DiffFileDecor, DiffFileDecorProvider, DiffFileNavigation,
-    DiffFilePosition, DiffGlyph, DiffGutterAction, DiffHeaderButton, DiffHeaderButtonProvider,
-    DiffHostedView, DiffInset, DiffLayout, DiffLegendItem, DiffLineRange, DiffLineSide, DiffPane,
-    DiffPaneEvent, DiffPaneEventHandler, DiffPaneOptions, DiffPanePolicy, DiffPlacement,
-    DiffRowDecor, DiffRowDecorProvider, DiffRowStyle, DiffScrollAnchor, DiffSelectionAction,
-    DiffSelectionRun, DiffSnapshot, FileList, FileListHeaderItem, FileListMode, FileSelected,
+    DiffFilePosition, DiffGlyph, DiffGutterAction, DiffHeaderButton, DiffHeaderButtonStyle,
+    DiffHeaderItem, DiffHeaderProvider, DiffHostedView, DiffInset, DiffLayout, DiffLegendItem,
+    DiffLineRange, DiffLineSide, DiffPane, DiffPaneEvent, DiffPaneEventHandler, DiffPaneOptions,
+    DiffPanePolicy, DiffPlacement, DiffRowDecor, DiffRowDecorProvider, DiffRowStyle,
+    DiffScrollAnchor, DiffSelectionAction, DiffSelectionRun, DiffSnapshot, FileList,
+    FileListHeaderItem, FileListMode, FileSelected,
 };
 pub use registry::{
     KeyBindingDeclaration, MenuItemDeclaration, Registrar, RegistrationError, Registry,
@@ -112,5 +118,9 @@ pub trait Extension: 'static {
 }
 
 mod startup;
+pub use gitcomet_core::auth::provided::{
+    GitCredentialAnswer, GitCredentialProvider, GitCredentialRequest, GitCredentialTarget,
+    InvalidGitCredential, ProvidedGitCredential,
+};
 pub use gitcomet_core::commit_identity::{CommitIdentity, CommitIdentityResolver};
 pub use startup::{StartupContinuation, StartupWorkflow};

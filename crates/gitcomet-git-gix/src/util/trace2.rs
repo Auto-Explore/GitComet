@@ -80,31 +80,6 @@ pub(super) fn command_is_known_hook_free(cmd: &Command) -> bool {
     }
 }
 
-/// Skips Git's global options and returns the subcommand with the arguments
-/// after it. `None` for a non-UTF-8 argument or no subcommand. `strict` also
-/// rejects global options outside a known side-effect-free set.
-pub(super) fn git_subcommand(
-    cmd: &Command,
-    strict: bool,
-) -> Option<(&str, std::process::CommandArgs<'_>)> {
-    let mut args = cmd.get_args();
-    while let Some(arg) = args.next() {
-        match arg.to_str()? {
-            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
-                args.next()?;
-            }
-            "--no-optional-locks" | "--no-pager" => {}
-            value if value.starts_with('-') => {
-                if strict {
-                    return None;
-                }
-            }
-            subcommand => return Some((subcommand, args)),
-        }
-    }
-    None
-}
-
 impl Drop for Trace2Monitor {
     fn drop(&mut self) {
         self.stop();
@@ -123,27 +98,12 @@ pub(super) struct LfsProgressMonitor {
 
 /// Subcommands that can upload, download or check out LFS content.
 pub(super) fn may_transfer_lfs_content(cmd: &Command) -> bool {
-    matches!(
-        git_subcommand(cmd, false).map(|(subcommand, _)| subcommand),
-        Some(
-            "lfs"
-                | "push"
-                | "pull"
-                | "fetch"
-                | "clone"
-                | "checkout"
-                | "switch"
-                | "restore"
-                | "reset"
-                | "merge"
-                | "rebase"
-                | "stash"
-                | "cherry-pick"
-                | "revert"
-                | "worktree"
-                | "submodule"
-        )
-    )
+    git_subcommand(cmd, false).is_some_and(|(subcommand, arguments)| {
+        matches!(
+            subcommand,
+            "lfs" | "push" | "pull" | "fetch" | "clone" | "submodule"
+        ) || gitcomet_core::auth::provided::writes_the_working_tree(subcommand, arguments)
+    })
 }
 
 impl LfsProgressMonitor {

@@ -6,14 +6,14 @@ use super::navigation::Destination;
 use super::util::{
     EffectAccumulator, SelectedConflictTarget, append_auto_background_metadata_effects,
     append_refresh_full_effects, append_refresh_primary_effects,
-    background_metadata_effect_capacity, format_failure_summary, push_diagnostic,
+    background_metadata_effect_capacity, failure_details, format_failure_summary, push_diagnostic,
     push_notification, refresh_full_effect_capacity, refresh_full_effects,
     refresh_primary_effect_capacity, selected_conflict_target, selected_diff_load_plan,
 };
 use crate::model::{
     AppNotificationKind, AppState, CloneOpState, CloneOpStatus, CloneProgressMeter,
-    CloneProgressStage, DiagnosticKind, GitLogSettings, LoadKind, Loadable, NavigationTarget,
-    RepoId, RepoState, SidebarMode,
+    CloneProgressStage, CloneRequest, DiagnosticKind, GitLogSettings, LoadKind, Loadable,
+    NavigationTarget, RepoId, RepoState, SidebarMode,
 };
 use crate::msg::Effect;
 use crate::msg::{ControlEffect, PersistenceEffect, ReferenceEffect};
@@ -22,7 +22,7 @@ use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repo_load_trace;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::RepoSpec;
-use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::error::{Error, ErrorKind, GitFailureId};
 use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{CommandOutput, GitRepository};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -598,6 +598,33 @@ pub(super) fn open_repo(
     path: PathBuf,
 ) -> Vec<Effect> {
     open_repo_with_mode(inputs, id_alloc, state, path, OpenRepoMode::Standard)
+}
+
+/// A tab may already hold the path, such as a folder deleted and cloned
+/// again or one opened while the clone ran. Where that repository is open
+/// the update starts at once; otherwise it starts when the repository opens,
+/// which for a parked tab is the reopening `open_repo` has just asked for.
+pub(super) fn open_repo_then_update_submodules(
+    inputs: &ReducerInputs,
+    id_alloc: &AtomicU64,
+    state: &mut AppState,
+    path: PathBuf,
+) -> Vec<Effect> {
+    let mut effects = open_repo(inputs, id_alloc, state, path.clone());
+    let Some(repo) = state
+        .repos
+        .iter_mut()
+        .find(|repo| repo.spec.workdir == path)
+    else {
+        return effects;
+    };
+    if matches!(repo.open, Loadable::Ready(())) {
+        let repo_id = repo.id;
+        effects.extend(super::submodule_trust::update_submodules(state, repo_id));
+    } else {
+        repo.pending.update_submodules = true;
+    }
+    effects
 }
 
 pub(super) fn open_worktree_after_command(
@@ -1480,18 +1507,17 @@ fn fill_set_active_repo_inline_impl(
     }
 }
 
-pub(super) fn clone_repo(state: &mut AppState, url: String, dest: PathBuf) -> Vec<Effect> {
+pub(super) fn clone_repo(state: &mut AppState, request: CloneRequest) -> Vec<Effect> {
     state.clone = Some(CloneOpState {
-        url: Arc::<str>::from(url.as_str()),
-        dest: Arc::new(dest.clone()),
+        url: Arc::<str>::from(request.url.as_str()),
+        dest: Arc::new(request.dest.clone()),
         status: CloneOpStatus::Running,
         progress: CloneProgressMeter::default(),
         seq: 0,
         output_tail: VecDeque::new(),
     });
     vec![Effect::CloneRepo {
-        url,
-        dest,
+        request,
         remote_url_policy: state.remote_url_policy,
         auth: None,
     }]
@@ -1578,6 +1604,33 @@ pub(super) fn clone_repo_progress(
     Vec::new()
 }
 
+/// What a failed clone's notice says. Once Git has fetched the repository
+/// it keeps it and it is opened, so the notice leads with that and with
+/// what is left to do, ahead of Git's own output.
+fn clone_failure_summary(error: &Error) -> String {
+    let kept = match error.kind() {
+        ErrorKind::Git(failure) => match failure.id() {
+            GitFailureId::CloneCheckoutFailed => Some((
+                "Repository cloned, but its files could not be checked out",
+                "It is open without its files. Fix what Git reports, then use Reset hard on its latest commit.",
+            )),
+            GitFailureId::CloneFailedAfterCheckout => Some((
+                "Repository cloned, but Git reported an error afterwards",
+                "It is open with its files. Git's report says what failed after the checkout.",
+            )),
+            _ => None,
+        },
+        _ => None,
+    };
+    match kept {
+        Some((what_happened, what_is_left)) => format!(
+            "{what_happened}\n\n{what_is_left}\n\n{}",
+            failure_details(error)
+        ),
+        None => format_failure_summary("Clone", error),
+    }
+}
+
 pub(super) fn clone_repo_finished(
     state: &mut AppState,
     url: String,
@@ -1598,7 +1651,7 @@ pub(super) fn clone_repo_finished(
                 CloneOpStatus::Cancelled
             }
             Err(_) if handled_by_auth_prompt => CloneOpStatus::WaitingForAuthentication,
-            Err(e) => CloneOpStatus::FinishedErr(format_failure_summary("Clone", &e)),
+            Err(e) => CloneOpStatus::FinishedErr(clone_failure_summary(&e)),
         };
         op.seq = op.seq.wrapping_add(1);
     } else {
@@ -1608,7 +1661,7 @@ pub(super) fn clone_repo_finished(
             status: match result {
                 Ok(_) => CloneOpStatus::FinishedOk,
                 Err(_) if handled_by_auth_prompt => CloneOpStatus::WaitingForAuthentication,
-                Err(e) => CloneOpStatus::FinishedErr(format_failure_summary("Clone", &e)),
+                Err(e) => CloneOpStatus::FinishedErr(clone_failure_summary(&e)),
             },
             progress: CloneProgressMeter::default(),
             seq: 1,
@@ -1616,6 +1669,33 @@ pub(super) fn clone_repo_finished(
         });
     }
     Vec::new()
+}
+
+/// What a repository was asked to do once it has opened.
+#[derive(Default)]
+struct AwaitedOpen {
+    git_flow_finish: Option<Box<crate::msg::GitFlowCommandKind>>,
+    update_submodules: bool,
+}
+
+impl AwaitedOpen {
+    fn take(pending: &mut crate::model::RepoPendingState) -> Self {
+        Self {
+            git_flow_finish: pending.git_flow_finish.take(),
+            update_submodules: std::mem::take(&mut pending.update_submodules),
+        }
+    }
+
+    fn effects(self, state: &mut AppState, repo_id: RepoId) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        if let Some(command) = self.git_flow_finish {
+            effects.extend(super::git_flow::command_effects(state, repo_id, *command));
+        }
+        if self.update_submodules {
+            effects.extend(super::submodule_trust::update_submodules(state, repo_id));
+        }
+        effects
+    }
 }
 
 pub(super) fn repo_opened_ok(
@@ -1644,7 +1724,7 @@ pub(super) fn repo_opened_ok(
     let maintenance_settings = state.maintenance_settings;
 
     let mut committed_external_drop = None;
-    let mut pending_finish = None;
+    let mut awaited = AwaitedOpen::default();
     let should_refresh_worktrees = state.active_repo == Some(repo_id) || resuming;
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.set_spec(spec);
@@ -1680,7 +1760,7 @@ pub(super) fn repo_opened_ok(
             ));
         }
         repo_state.set_open(Loadable::Ready(()));
-        pending_finish = repo_state.pending.git_flow_finish.take();
+        awaited = AwaitedOpen::take(&mut repo_state.pending);
         repo_state.backend_parked = false;
         repo_state.feedback_mut().missing_on_disk = false;
         if !should_refresh_worktrees || resuming {
@@ -1706,9 +1786,7 @@ pub(super) fn repo_opened_ok(
     }
 
     let mut effects = Vec::new();
-    if let Some(command) = pending_finish {
-        effects.extend(super::git_flow::command_effects(state, repo_id, *command));
-    }
+    effects.extend(awaited.effects(state, repo_id));
     if let Some((workdir, history_mode)) = committed_external_drop {
         effects.push(persist_session_effect(
             vec![RecentRepoChange::Promote(workdir.clone())],
