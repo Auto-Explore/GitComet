@@ -15,9 +15,9 @@ use std::process::Command;
 
 use crate::test_git_env;
 
-const PASSPHRASE: &str = "correct horse battery staple";
+pub(crate) const PASSPHRASE: &str = "correct horse battery staple";
 
-fn ssh_signing_available() -> bool {
+pub(crate) fn ssh_signing_available() -> bool {
     Command::new("ssh-keygen")
         .arg("-?")
         .output()
@@ -39,7 +39,7 @@ fn in_signing_child(name: &str) -> bool {
     true
 }
 
-fn init_signing_repo(dir: &Path) -> std::path::PathBuf {
+pub(crate) fn init_signing_repo(dir: &Path) -> std::path::PathBuf {
     let repo = dir.join("repo");
     fs::create_dir_all(&repo).expect("create repository directory");
     let key = dir.join("signing_key");

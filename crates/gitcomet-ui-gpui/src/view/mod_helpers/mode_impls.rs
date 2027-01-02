@@ -655,6 +655,14 @@ pub(crate) enum PopoverKind {
     ChangeTrackingSettings,
     /// The bottom bar's zoom menu for this window.
     UiScalePicker,
+    CommitRewriteConfirm {
+        repo_id: RepoId,
+        commit_id: CommitId,
+        /// HEAD when the user chose the action; a moved HEAD or another
+        /// branch refuses it.
+        expected_head: gitcomet_core::services::CheckedOutHead,
+        rewrite: gitcomet_core::services::CommitRewrite,
+    },
     RebaseOntoConfirm {
         repo_id: RepoId,
         onto: String,

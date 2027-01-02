@@ -11,12 +11,12 @@ use gitcomet_core::domain::{
 use gitcomet_core::git_ops_trace::{self, GitOpTraceKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
-    BlameLine, CancellationToken, CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome,
-    ConflictFileStages, ConflictSide, DifftoolOutcome, ForcePushLease, GitHooks, GitRepository,
-    InteractiveRebaseEntry, MergeOptions, MergetoolResult, PullFetchScope, PullMode, RemoteUrlKind,
-    ResetMode, Result, RewordCommitOutcome, SafePushAfterCommitContext,
-    SafePushAfterCommitDecision, SafePushAfterCommitTarget, SequencerState, SubmoduleTrustDecision,
-    SubmoduleTrustTarget, WorktreeCheckout,
+    BlameLine, CancellationToken, CheckedOutHead, CheckoutRemoteBranchMode, CommandOutput,
+    CommitOperationOutcome, CommitRewrite, ConflictFileStages, ConflictSide, DifftoolOutcome,
+    ForcePushLease, GitHooks, GitRepository, InteractiveRebaseEntry, MergeOptions, MergetoolResult,
+    PullFetchScope, PullMode, RemoteUrlKind, ResetMode, Result, RewordCommitOutcome,
+    SafePushAfterCommitContext, SafePushAfterCommitDecision, SafePushAfterCommitTarget,
+    SequencerState, SubmoduleTrustDecision, SubmoduleTrustTarget, WorktreeCheckout,
 };
 use gitcomet_core::submodule_checkout::{
     DiscardTarget, SubmoduleCheckoutPolicy, SubmoduleCheckoutReport, SubmoduleFollowReport,
@@ -62,6 +62,7 @@ mod bare_lifecycle;
 mod blame;
 mod branch_ops;
 mod commit_authors;
+mod commit_rewrite;
 mod comparison;
 mod config;
 mod conflict_stages;
@@ -2108,6 +2109,17 @@ impl GitRepository for GixRepo {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
         self.reword_commit_with_output_impl(commit_id, message)
+    }
+
+    fn rewrite_commit_with_output(
+        &self,
+        commit_id: &CommitId,
+        expected_head: &CheckedOutHead,
+        rewrite: CommitRewrite,
+    ) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.rewrite_commit_with_output_impl(commit_id, expected_head, rewrite)
     }
 
     fn continue_reword_commit_with_output(

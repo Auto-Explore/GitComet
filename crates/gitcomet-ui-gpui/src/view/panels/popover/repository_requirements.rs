@@ -51,6 +51,7 @@ impl PopoverKind {
             | Self::StageConflictMarkersConfirm { repo_id, .. }
             | Self::PullReconcilePrompt { repo_id, .. }
             | Self::DiscardFolderChangesConfirm { repo_id, .. }
+            | Self::CommitRewriteConfirm { repo_id, .. }
             | Self::RebaseOntoConfirm { repo_id, .. } => Some(*repo_id),
             Self::BranchPicker {
                 purpose: BranchPickerPurpose::Checkout | BranchPickerPurpose::RebaseOnto,

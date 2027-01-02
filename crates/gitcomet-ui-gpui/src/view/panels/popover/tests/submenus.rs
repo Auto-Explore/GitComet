@@ -391,8 +391,11 @@ fn a_replaced_rebase_target_requires_a_new_selection(cx: &mut gpui::TestAppConte
 fn losing_the_open_submenu_does_not_activate_a_root_action(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_rebase(cx);
     key(cx, "end");
+    // HEAD with a second commit selected has nothing to offer there.
     refresh_repo(&view, cx, |repo| {
         repo.detached_head_commit = Some(CommitId(TARGET.into()));
+        repo.history_state.multi_selection.commits =
+            Arc::new(vec![CommitId(TARGET.into()), CommitId("other".into())]);
     });
     assert!(cx.debug_bounds("context_menu_rebase").is_none());
     key(cx, "enter");
@@ -401,6 +404,45 @@ fn losing_the_open_submenu_does_not_activate_a_root_action(cx: &mut gpui::TestAp
         Some(PopoverKind::CommitMenu { .. })
     ));
     assert!(cx.debug_bounds("context_submenu_1").is_none());
+}
+
+#[gpui::test]
+fn a_rebase_row_replaced_under_the_cursor_does_not_become_a_drop(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_rebase(cx);
+    key(cx, "home");
+    key(cx, "down");
+    refresh_repo(&view, cx, |repo| {
+        let ids = [TARGET, "parent", "root"].map(|id| CommitId(id.into()));
+        let commit = |ix: usize| gitcomet_core::domain::Commit {
+            id: ids[ix].clone(),
+            parent_ids: ids.get(ix + 1).cloned().into_iter().collect(),
+            author: "Alice".into(),
+            summary: "Subject".into(),
+            time: SystemTime::UNIX_EPOCH,
+        };
+        repo.history_state.log = Loadable::Ready(Arc::new(gitcomet_core::domain::LogPage {
+            commits: (0..3).map(commit).collect(),
+            next_cursor: None,
+        }));
+        repo.head_branch = Loadable::Ready("HEAD".into());
+        repo.detached_head_commit = Some(ids[0].clone());
+        repo.status = Loadable::Ready(Default::default());
+        repo.history_state.selected_commit = Some(ids[0].clone());
+        repo.prepare_commit_reword_position_for_test();
+    });
+    assert!(cx.debug_bounds("context_menu_drop_commit").is_some());
+    key(cx, "enter");
+    assert!(matches!(
+        popover(&view, cx),
+        Some(PopoverKind::CommitMenu { .. })
+    ));
+    // Choosing it takes a key of its own.
+    key(cx, "end");
+    key(cx, "enter");
+    assert!(matches!(
+        popover(&view, cx),
+        Some(PopoverKind::CommitRewriteConfirm { .. })
+    ));
 }
 
 #[gpui::test]

@@ -468,7 +468,7 @@ Context-menu keyboard behavior is the same on every platform:
 | Return to the parent menu | `Left`, `Escape` | Left also collapses an expanded history group. |
 | Activate selected menu item | `Enter`, `Space` | Uses the first enabled item if nothing is selected. |
 | Close the menu | `Escape` | Closes the innermost submenu first. |
-| Activate an inline menu shortcut | Letter or digit shown beside the item | The commit menu accepts `B` and `I` for regular and interactive rebase and `M` and `N` for default and no-fast-forward merge, even before you open their submenus. |
+| Activate an inline menu shortcut | Letter or digit shown beside the item | The commit menu's letters work before you open a submenu. Rebase: `B` regular, `I` interactive, `F` fold into the previous commit, `X` drop. Merge: `M` default, `N` no fast-forward. |
 
 Additional note:
 - Some menus also show clipboard-style shortcuts such as `Ctrl+C`; those reflect the underlying view shortcut rather than the menu's generic single-letter dispatcher.

@@ -10,7 +10,7 @@ use super::{
 use crate::session;
 use gitcomet_core::domain::*;
 use gitcomet_core::git_operation::GitOperationId;
-use gitcomet_core::services::SequencerState;
+use gitcomet_core::services::{CheckedOutHead, SequencerState};
 use gitcomet_core::ssh_config::SshConfig;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::PathBuf;
@@ -1419,6 +1419,15 @@ impl RepoState {
         self.current_local_branch()
             .map(|branch| branch.target.clone())
             .or_else(|| self.detached_head_commit.clone())
+    }
+
+    /// HEAD's commit and branch, once both are known.
+    pub fn checked_out_head(&self) -> Option<CheckedOutHead> {
+        let branch = self.head_branch.ready()?;
+        Some(CheckedOutHead {
+            commit: self.head_commit_id()?,
+            branch: (branch != "HEAD").then(|| branch.clone()),
+        })
     }
 
     pub fn shows_uncommitted_changes_row(&self) -> bool {
