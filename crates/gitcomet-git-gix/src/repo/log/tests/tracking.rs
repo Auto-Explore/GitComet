@@ -320,8 +320,33 @@ fn graphless_divergence_does_not_count_a_long_repainted_common_tail() {
     check_graphless_skew(301);
 }
 
-fn check_graphless_skew(common_ancestors: usize) {
-    use gitcomet_core::domain::CommitId;
+#[test]
+fn graphless_divergence_stays_exact_when_the_shared_walk_exceeds_its_budget() {
+    use crate::repo::{DivergenceCache, divergence::Batch};
+    use crate::test_support::open_gix;
+
+    // The full reproducer has 200,002 shared commits. Lower the budget so
+    // nine commits exercise the same fallback in the regular test suite.
+    let dir = graphless_skew(0);
+    let repo = open_gix(dir.path());
+    let id = |name| {
+        gix::ObjectId::from_hex(git_stdout(dir.path(), &["rev-parse", name]).as_bytes()).unwrap()
+    };
+    let cache = DivergenceCache::default();
+    let mut batch = Batch::new(&repo, &cache, None);
+    let counts = batch
+        .between_with_limit(id("left"), id("right"), 2)
+        .unwrap();
+    assert_eq!(
+        counts,
+        UpstreamDivergence {
+            ahead: 1,
+            behind: 7
+        }
+    );
+}
+
+fn graphless_skew(common_ancestors: usize) -> tempfile::TempDir {
     use std::fmt::Write as _;
 
     let dir = tempfile::tempdir().unwrap();
@@ -356,6 +381,13 @@ fn check_graphless_skew(common_ancestors: usize) {
         ),
         "1\t7"
     );
+    dir
+}
+
+fn check_graphless_skew(common_ancestors: usize) {
+    use gitcomet_core::domain::CommitId;
+    let dir = graphless_skew(common_ancestors);
+    let root = dir.path();
     let id = |name| CommitId(git_stdout(root, &["rev-parse", name]).into());
     let counts = open_repo(root)
         .ref_divergence(&id("left"), &id("right"), &CancellationToken::new())

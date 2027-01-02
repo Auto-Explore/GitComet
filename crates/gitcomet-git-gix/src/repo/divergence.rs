@@ -42,6 +42,15 @@ impl<'r> Batch<'r> {
         local_tip: ObjectId,
         upstream_tip: ObjectId,
     ) -> Result<UpstreamDivergence> {
+        self.between_with_limit(local_tip, upstream_tip, DIVERGENCE_COUNT_CAP * 2)
+    }
+
+    pub(super) fn between_with_limit(
+        &mut self,
+        local_tip: ObjectId,
+        upstream_tip: ObjectId,
+        graph_limit: usize,
+    ) -> Result<UpstreamDivergence> {
         if let Some(token) = self.cancellation {
             token.check_cancelled()?;
         }
@@ -118,7 +127,13 @@ impl<'r> Batch<'r> {
                 ahead: counts.ahead,
                 behind: counts.behind,
             }
-        } else if let Some(counts) = paint(graph, local_tip, upstream_tip, self.cancellation)? {
+        } else if let Some(counts) = paint(
+            graph,
+            local_tip,
+            upstream_tip,
+            self.cancellation,
+            graph_limit,
+        )? {
             counts
         } else {
             // An unusually large union of commits.
@@ -152,6 +167,7 @@ fn paint(
     local: ObjectId,
     upstream: ObjectId,
     cancellation: Option<&CancellationToken>,
+    graph_limit: usize,
 ) -> Result<Option<UpstreamDivergence>> {
     const BOTH: Flags = Flags::COMMIT1.union(Flags::COMMIT2);
     graph.reset_commit_data(drop);
@@ -175,7 +191,7 @@ fn paint(
         if let Some(token) = cancellation {
             token.check_cancelled()?;
         }
-        if graph.len() > DIVERGENCE_COUNT_CAP * 2 {
+        if graph.len() > graph_limit {
             return Ok(None);
         }
         if check_boundary {
@@ -231,6 +247,7 @@ fn count_unique_commits<'r>(
     let walk = repo
         .rev_walk([tip])
         .with_hidden([hidden_tip])
+        .require_exact(true)
         .with_cache(cache)
         .all()
         .map_err(|e| Error::new(ErrorKind::Backend(format!("gix rev_walk: {e}"))))?;
