@@ -10,7 +10,7 @@ use gitcomet_core::conflict_session::{
 };
 use gitcomet_core::domain::{
     Diff, DiffArea, DiffPreviewTextFile, DiffPreviewTextSide, DiffSectionFormats, DiffTarget,
-    FileDiffImage, FileDiffText, FileDiffTextSource,
+    FileDiffImage, FileDiffText, FileDiffTextSource, SideLease,
 };
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::path_utils::strip_windows_verbatim_prefix;
@@ -24,7 +24,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
+use preview_cache::{lease_saved_preview, persist_worktree_git_cache_file, preview_cache_dir};
+
 mod external;
+pub(super) mod preview_cache;
 pub(super) mod text_conversion;
 mod unstaged;
 
@@ -125,9 +128,7 @@ impl GixRepo {
     /// Whether `path` is a file in the working tree that the index does not
     /// hold.
     fn is_untracked_worktree_file(&self, path: &Path) -> bool {
-        if !std::fs::symlink_metadata(self.spec.workdir.join(path))
-            .is_ok_and(|metadata| !metadata.is_dir())
-        {
+        if worktree_entry_optional(&self.spec.workdir, path).is_none() {
             return false;
         }
         let Ok(key) = gix::path::into_bstr(path) else {
@@ -560,9 +561,10 @@ impl GixRepo {
             }
             None => None,
         };
-        let path =
+        let (path, saved) =
             self.cached_preview_blob_file_path_cancellable(&blob, logical_path, cancellation)?;
-        let source = FileDiffTextSource::with_identity(path, format!("blob:{blob_id}"));
+        let source =
+            FileDiffTextSource::with_identity(path, format!("blob:{blob_id}")).with_lease(saved);
         Ok(Some(match lease {
             Some(unchanged) => source.with_lease(unchanged),
             None => source,
@@ -599,7 +601,7 @@ impl GixRepo {
             Some(AnnexWorktreeSide::EditedTooLarge { id, identity }) => {
                 return Ok(self
                     .file_diff_source_from_blob_id(id, path, None, cancellation)?
-                    .map(|source| FileDiffTextSource::with_identity(source.path, identity)));
+                    .map(|source| source.identified_as(identity)));
             }
             None => {}
         }
@@ -612,19 +614,42 @@ impl GixRepo {
         path: &Path,
         target: &[u8],
     ) -> Result<FileDiffTextSource> {
-        let mut tmp_file =
-            tempfile::NamedTempFile::new_in(std::env::temp_dir()).map_err(Error::from)?;
+        let mut tmp_file = tempfile::NamedTempFile::new_in(preview_cache_dir()?)?;
         tmp_file.write_all(target).map_err(Error::from)?;
         tmp_file.flush().map_err(Error::from)?;
         let mut content_hasher = FxHasher::default();
         target.hash(&mut content_hasher);
         let identity = worktree_source_identity(&self.spec.workdir, path, content_hasher.finish());
-        let cache_path = worktree_git_cache_path(path, &identity);
-        persist_worktree_git_cache_file(tmp_file, &cache_path)?;
-        Ok(FileDiffTextSource::with_identity(
-            cache_path,
-            format!("worktree-git:{identity}"),
-        ))
+        let cache_path = worktree_git_cache_path(path, &identity)?;
+        let saved = persist_worktree_git_cache_file(tmp_file, &cache_path)?;
+        Ok(
+            FileDiffTextSource::with_identity(cache_path, format!("worktree-git:{identity}"))
+                .with_lease(saved.lease),
+        )
+    }
+
+    pub(super) fn cache_worktree_preview_bytes(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+    ) -> Result<FileDiffTextSource> {
+        let directory = preview_cache_dir()?;
+        let mut temp = tempfile::NamedTempFile::new_in(&directory)?;
+        temp.write_all(bytes)?;
+        temp.flush()?;
+        let mut hasher = FxHasher::default();
+        bytes.hash(&mut hasher);
+        let identity = worktree_source_identity(&self.spec.workdir, path, hasher.finish());
+        let suffix = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+        let mut cache_path = directory.join(format!("worktree-raw-{identity}"));
+        if !suffix.is_empty() {
+            cache_path.set_extension(suffix);
+        }
+        let saved = persist_worktree_git_cache_file(temp, &cache_path)?;
+        Ok(
+            FileDiffTextSource::with_identity(cache_path, format!("worktree-raw:{identity}"))
+                .with_lease(saved.lease),
+        )
     }
 
     /// The file handed to "open this side": the worktree file itself, or for
@@ -720,14 +745,14 @@ impl GixRepo {
                 .filter(|entry| {
                     entry.file == file_stamp
                         && entry.attributes_fingerprint == attributes_fingerprint
-                        && DiskFileStamp::read(&entry.cache_path) == Some(entry.cache_file)
                 })
                 .cloned()
+            && let Some(saved) = lease_saved_preview(&hit.cache_path)
+            && DiskFileStamp::read(&hit.cache_path) == Some(hit.cache_file)
         {
-            return Ok(Some(FileDiffTextSource::with_identity(
-                hit.cache_path,
-                hit.identity,
-            )));
+            return Ok(Some(
+                FileDiffTextSource::with_identity(hit.cache_path, hit.identity).with_lease(saved),
+            ));
         }
 
         // Only a miss runs filters; the fingerprint above never hashes annex's.
@@ -753,10 +778,15 @@ impl GixRepo {
         let mut pipeline = super::read_filters::ReadFilters::new(pipeline);
         let converted;
         let normalized = if super::text_attributes::decodes_working_tree_encoding(&attributes) {
-            converted = worktree_encoding_to_git(repo, &index, path, &full, &attributes)?;
+            converted =
+                worktree_encoding_to_git(repo, &index, &self.spec.workdir, path, &attributes)?;
             gix::filter::plumbing::pipeline::convert::ToGitOutcome::Buffer(&converted)
         } else {
-            let file = std::fs::File::open(&full).map_err(Error::from)?;
+            let Some(file) =
+                gitcomet_core::path_utils::open_worktree_regular_file(&self.spec.workdir, path)?
+            else {
+                return Ok(None);
+            };
             pipeline.convert_to_git(file, path, &index).map_err(|e| {
                 Error::new(ErrorKind::Backend(format!(
                     "gix worktree-to-git conversion: {e}"
@@ -764,8 +794,7 @@ impl GixRepo {
             })?
         };
 
-        let mut tmp_file =
-            tempfile::NamedTempFile::new_in(std::env::temp_dir()).map_err(Error::from)?;
+        let mut tmp_file = tempfile::NamedTempFile::new_in(preview_cache_dir()?)?;
         let mut content_hasher = FxHasher::default();
         match normalized {
             gix::filter::plumbing::pipeline::convert::ToGitOutcome::Unchanged(mut file) => {
@@ -783,21 +812,19 @@ impl GixRepo {
         tmp_file.flush().map_err(Error::from)?;
 
         let identity = worktree_source_identity(&self.spec.workdir, path, content_hasher.finish());
-        let cache_path = worktree_git_cache_path(path, &identity);
+        let cache_path = worktree_git_cache_path(path, &identity)?;
         // Capture the identity before comparing an existing output's contents.
         let cache_file_stamp =
             file_stamp.and_then(|_| DiskFileStamp::read_for_verification_memo(&cache_path));
-        let created = persist_worktree_git_cache_file(tmp_file, &cache_path)?;
+        let saved = persist_worktree_git_cache_file(tmp_file, &cache_path)?;
         // A file this call created is private to it (0600, content-addressed,
         // never rewritten), so fresh timestamps cannot hide a later write.
         #[cfg(unix)]
         let cache_file_stamp = cache_file_stamp.or_else(|| {
-            (file_stamp.is_some() && created)
+            (file_stamp.is_some() && saved.created)
                 .then(|| DiskFileStamp::read(&cache_path))
                 .flatten()
         });
-        #[cfg(not(unix))]
-        let _ = created;
         let identity: Arc<str> = Arc::from(format!("worktree-git:{identity}"));
 
         if let (Some(file_stamp), Some(attributes_fingerprint), Some(cache_file)) = (
@@ -823,9 +850,9 @@ impl GixRepo {
                 },
             );
         }
-        Ok(Some(FileDiffTextSource::with_identity(
-            cache_path, identity,
-        )))
+        Ok(Some(
+            FileDiffTextSource::with_identity(cache_path, identity).with_lease(saved.lease),
+        ))
     }
 
     pub(super) fn diff_file_text_impl_cancellable(
@@ -844,11 +871,11 @@ impl GixRepo {
         };
         match target {
             DiffTarget::WorkingTree { path, area, .. } => {
-                if self.spec.workdir.join(path).is_dir() {
+                let repo_path = to_repo_path(path, &self.spec.workdir)?;
+                if worktree_path_is_directory(&self.spec.workdir, &repo_path) {
                     return Ok(None);
                 }
 
-                let repo_path = to_repo_path(path, &self.spec.workdir)?;
                 let blob = |id, conversion| {
                     self.file_diff_source_from_blob_id(id, &repo_path, conversion, cancellation)
                 };
@@ -1012,13 +1039,7 @@ impl GixRepo {
                 },
                 DiffPreviewTextSide::New,
             ) => {
-                if self
-                    .spec
-                    .workdir
-                    .join(&path)
-                    .symlink_metadata()
-                    .is_ok_and(|m| m.is_dir())
-                {
+                if worktree_path_is_directory(&self.spec.workdir, &path) {
                     return Ok(None);
                 }
                 (
@@ -1087,18 +1108,20 @@ impl GixRepo {
         blob: &PreviewBlob,
         logical_path: &Path,
         cancellation: &CancellationToken,
-    ) -> Result<PathBuf> {
+    ) -> Result<(PathBuf, SideLease)> {
         cancellation.check_cancelled()?;
-        let cache_path = preview_blob_cache_path(&self.spec.workdir, logical_path, &blob.id);
-        if self.cached_preview_blob_matches(&blob.repo, &cache_path, blob.id, cancellation) {
-            return Ok(cache_path);
+        let cache_path = preview_blob_cache_path(&self.spec.workdir, logical_path, &blob.id)?;
+        if let Some(saved) = lease_saved_preview(&cache_path)
+            && self.cached_preview_blob_matches(&blob.repo, &cache_path, blob.id, cancellation)
+        {
+            return Ok((cache_path, saved));
         }
 
         cancellation.check_cancelled()?;
         let tmp_file =
             if let Some(bytes) = try_read_preview_bytes(&blob.repo, blob.id, blob.header)? {
                 cancellation.check_cancelled()?;
-                let mut file = tempfile::NamedTempFile::new_in(std::env::temp_dir())?;
+                let mut file = tempfile::NamedTempFile::new_in(preview_cache_dir()?)?;
                 write_buffer_cancellable(&mut file, &bytes, cancellation)?;
                 file.flush()?;
                 file
@@ -1110,10 +1133,10 @@ impl GixRepo {
                 copy_git_stdout_to_temp_file(command, "git cat-file", cancellation)?
             };
         cancellation.check_cancelled()?;
-        let _ = persist_worktree_git_cache_file(tmp_file, &cache_path)?;
         // Do not memoize newly materialized files. They must be hashed again
         // outside the timestamp race window before their stamp can be trusted.
-        Ok(cache_path)
+        let saved = persist_worktree_git_cache_file(tmp_file, &cache_path)?;
+        Ok((cache_path, saved.lease))
     }
 
     pub(super) fn diff_file_image_impl_cancellable(
@@ -1150,17 +1173,12 @@ impl GixRepo {
         cancellation.check_cancelled()?;
         match target {
             DiffTarget::WorkingTree { path, area, .. } => {
-                let full_path = if path.is_absolute() {
-                    path.clone()
-                } else {
-                    self.spec.workdir.join(path)
-                };
-                if std::fs::metadata(&full_path).is_ok_and(|m| m.is_dir()) {
+                let repo_path = to_repo_path(path, &self.spec.workdir)?;
+                if worktree_path_is_directory(&self.spec.workdir, &repo_path) {
                     return Ok(None);
                 }
 
                 let repo = self.large_file_read_repo();
-                let repo_path = to_repo_path(path, &self.spec.workdir)?;
                 let (old, new) = match area {
                     DiffArea::Unstaged => {
                         let old = match gix_index_unconflicted_image_blob_bytes_optional(
@@ -1284,17 +1302,12 @@ impl GixRepo {
         &self,
         path: &Path,
     ) -> Result<Option<ConflictFileStages>> {
-        let full_path = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            self.spec.workdir.join(path)
-        };
-        if std::fs::symlink_metadata(&full_path).is_ok_and(|m| m.is_dir()) {
+        let repo_path = to_repo_path(path, &self.spec.workdir)?;
+        if worktree_path_is_directory(&self.spec.workdir, &repo_path) {
             return Ok(None);
         }
 
         let repo = self.large_file_read_repo();
-        let repo_path = to_repo_path(path, &self.spec.workdir)?;
         Ok(Some(conflict_file_stages_from_stage_data(
             &repo_path,
             gix_index_conflict_stage_data(&repo, &repo_path)?,
@@ -1331,13 +1344,14 @@ impl GixRepo {
             encoding,
         );
         let (mut current, current_format) =
-            match gitcomet_core::filesystem::read_worktree_file_if_present(
+            match gitcomet_core::path_utils::read_worktree_file_bounded(
                 &self.spec.workdir,
                 &repo_path,
+                gitcomet_core::path_utils::MAX_CONFLICT_WORKTREE_BYTES,
             ) {
-                Ok(bytes) => {
+                Ok(Some(bytes)) => {
                     let (payload, format) = ConflictPayload::decode(
-                        bytes.map(Arc::from),
+                        Some(Arc::from(bytes)),
                         None,
                         SideKind::Worktree,
                         &attributes,
@@ -1345,6 +1359,7 @@ impl GixRepo {
                     );
                     (Some(payload), format)
                 }
+                Ok(None) => (Some(ConflictPayload::Absent), None),
                 Err(_) => (None, None),
             };
 
@@ -1596,13 +1611,19 @@ fn conflict_file_stages_from_stage_data(
 pub(super) fn worktree_encoding_to_git(
     repo: &gix::Repository,
     index: &gix::index::State,
+    workdir: &Path,
     path: &Path,
-    full: &Path,
     attributes: &gitcomet_core::text_format::TextAttributes,
 ) -> Result<Vec<u8>> {
     use gix::filter::plumbing::eol;
 
-    let raw = std::fs::read(full).map_err(Error::from)?;
+    const MAX_ENCODED_WORKTREE_BYTES: u64 = 64 * 1024 * 1024;
+    let raw = gitcomet_core::path_utils::read_worktree_file_bounded(
+        workdir,
+        path,
+        MAX_ENCODED_WORKTREE_BYTES,
+    )?
+    .ok_or_else(|| Error::new(ErrorKind::Io(std::io::ErrorKind::NotFound)))?;
     // No override: resolving the attribute lets a UTF-16 label yield to the
     // file's BOM, as iconv does.
     let decoded = gitcomet_core::text_format::decode_bytes(
@@ -1711,8 +1732,7 @@ fn copy_git_stdout_to_temp_file(
     label: &str,
     cancellation: &CancellationToken,
 ) -> Result<tempfile::NamedTempFile> {
-    let mut tmp_file =
-        tempfile::NamedTempFile::new_in(std::env::temp_dir()).map_err(Error::from)?;
+    let mut tmp_file = tempfile::NamedTempFile::new_in(preview_cache_dir()?)?;
     let mut tmp_file = run_git_parsed_stdout_cancellable(
         command,
         label,
@@ -1749,16 +1769,14 @@ fn read_worktree_image_file_bytes_cancellable(
     cancellation: &CancellationToken,
 ) -> Result<Option<Vec<u8>>> {
     cancellation.check_cancelled()?;
-    let full = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        workdir.join(path)
+    let Some((full, metadata)) = gitcomet_core::path_utils::worktree_entry_metadata(workdir, path)?
+    else {
+        return Ok(None);
     };
-    let metadata = match std::fs::symlink_metadata(&full) {
-        Ok(metadata) if metadata.is_file() => metadata,
+    if !metadata.is_file() {
         // A git-annex locked file: its link text is the git form, which the
         // large-file side resolves to the content. Other links are not images.
-        Ok(metadata) if metadata.file_type().is_symlink() => {
+        if metadata.file_type().is_symlink() {
             let target = std::fs::read_link(&full).map_err(Error::from)?;
             let target = gix::path::into_bstr(target)
                 .map_err(|_| {
@@ -1771,16 +1789,13 @@ fn read_worktree_image_file_bytes_cancellable(
                     .then(|| target.into()),
             );
         }
-        Ok(_) => return Ok(None),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(Error::from(e)),
-    };
+        return Ok(None);
+    }
     ensure_image_diff_side_size(path, metadata.len())?;
 
-    let mut file = match std::fs::File::open(&full) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(Error::from(e)),
+    let Some(mut file) = gitcomet_core::path_utils::open_worktree_regular_file(workdir, path)?
+    else {
+        return Ok(None);
     };
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
     let mut chunk = [0u8; 64 * 1024];
@@ -2042,12 +2057,9 @@ enum WorktreeEntry {
 }
 
 fn worktree_entry_optional(workdir: &Path, path: &Path) -> Option<WorktreeEntry> {
-    let full = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        workdir.join(path)
-    };
-    let metadata = std::fs::symlink_metadata(&full).ok()?;
+    let (full, metadata) = gitcomet_core::path_utils::worktree_entry_metadata(workdir, path)
+        .ok()
+        .flatten()?;
     if metadata.file_type().is_symlink() {
         let mut target = Vec::new();
         target.extend_from_slice(
@@ -2058,6 +2070,15 @@ fn worktree_entry_optional(workdir: &Path, path: &Path) -> Option<WorktreeEntry>
         return Some(WorktreeEntry::Symlink { target });
     }
     metadata.is_file().then_some(WorktreeEntry::Regular(full))
+}
+
+/// Whether the worktree holds a folder at `path`. Below a folder that became a
+/// link it holds nothing: Git reports the files it tracks there as deleted.
+fn worktree_path_is_directory(workdir: &Path, path: &Path) -> bool {
+    matches!(
+        gitcomet_core::path_utils::worktree_entry_metadata(workdir, path),
+        Ok(Some((_, metadata))) if metadata.is_dir()
+    )
 }
 
 #[cfg(test)]
@@ -2118,11 +2139,7 @@ fn copy_and_hash(
 /// Whether `cache_path` is a regular file whose bytes hash to `blob_id` as a
 /// git blob.
 ///
-/// The cache lives in the shared temp directory under a name anyone can
-/// compute, so a pre-existing file only proves that *something* wrote it.
-/// Hashing is the check git itself would apply and needs no subprocess. A
-/// symlink is never trusted: the bytes it reaches are not ours to vouch for
-/// and can change after this check.
+/// Hashing detects changes made by tools that have opened the local preview.
 fn cached_preview_blob_matches(
     repo: &gix::Repository,
     cache_path: &Path,
@@ -2269,45 +2286,6 @@ fn worktree_attributes_fingerprint(
     Some(hasher.finish())
 }
 
-/// Move `tmp_file` to the content-addressed `cache_path`, keeping an existing
-/// regular file only when its bytes are identical. Shared by the worktree and
-/// preview caches, both of which live in the shared temp directory.
-/// Returns whether this call created the file at `cache_path`.
-pub(super) fn persist_worktree_git_cache_file(
-    tmp_file: tempfile::NamedTempFile,
-    cache_path: &Path,
-) -> Result<bool> {
-    if let Some(parent) = cache_path.parent() {
-        std::fs::create_dir_all(parent).map_err(Error::from)?;
-    }
-    match tmp_file.persist_noclobber(cache_path) {
-        Ok(_) => Ok(true),
-        Err(err) if err.error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let tmp_file = err.file;
-            // A symlink is replaced even when the bytes it reaches match: its
-            // target is outside our control and can change after the compare.
-            let existing_is_symlink = std::fs::symlink_metadata(cache_path)
-                .is_ok_and(|metadata| metadata.file_type().is_symlink());
-            if !existing_is_symlink && worktree_git_cache_files_match(&tmp_file, cache_path)? {
-                // The path is content-addressed. Keeping an identical winner is
-                // both cheaper and semantically important: replacing it changes
-                // filesystem metadata that open diff rows use as a freshness
-                // guard, despite the normalized bytes being unchanged.
-                return Ok(false);
-            }
-
-            // A corrupt file or the exceptionally unlikely hash collision must
-            // not make the cache return bytes that do not match its identity.
-            std::fs::remove_file(cache_path).map_err(Error::from)?;
-            tmp_file
-                .persist_noclobber(cache_path)
-                .map(|_| true)
-                .map_err(|err| Error::from(err.error))
-        }
-        Err(err) => Err(Error::from(err.error)),
-    }
-}
-
 fn worktree_git_cache_files_match(
     tmp_file: &tempfile::NamedTempFile,
     cache_path: &Path,
@@ -2360,21 +2338,21 @@ fn worktree_source_identity(
     format!("{:016x}", hasher.finish())
 }
 
-fn worktree_git_cache_path(logical_path: &Path, identity: &str) -> std::path::PathBuf {
+fn worktree_git_cache_path(logical_path: &Path, identity: &str) -> Result<PathBuf> {
     let suffix = logical_path
         .extension()
         .and_then(|ext| ext.to_str())
         .filter(|ext| !ext.is_empty())
         .map(|ext| format!(".{ext}"))
         .unwrap_or_default();
-    std::env::temp_dir().join(format!("gitcomet-diff-worktree-{identity}{suffix}"))
+    Ok(preview_cache_dir()?.join(format!("worktree-{identity}{suffix}")))
 }
 
 fn preview_blob_cache_path(
     workdir: &Path,
     logical_path: &Path,
     blob_id: &gix::ObjectId,
-) -> std::path::PathBuf {
+) -> Result<PathBuf> {
     let mut hasher = FxHasher::default();
     workdir.hash(&mut hasher);
     logical_path.hash(&mut hasher);
@@ -2386,7 +2364,7 @@ fn preview_blob_cache_path(
         .filter(|ext| !ext.is_empty())
         .map(|ext| format!(".{ext}"))
         .unwrap_or_default();
-    std::env::temp_dir().join(format!("gitcomet-diff-preview-{hash:016x}{suffix}"))
+    Ok(preview_cache_dir()?.join(format!("preview-{hash:016x}{suffix}")))
 }
 
 pub(super) fn gix_first_parent_optional(

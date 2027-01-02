@@ -343,7 +343,7 @@ fn lock_named(path: &Path, mut lock: impl FnMut(&File) -> Result<()>) -> Result<
 
 /// Whether `path` still names the open `file`.
 #[cfg(unix)]
-fn names(path: &Path, file: &File) -> bool {
+pub(super) fn names(path: &Path, file: &File) -> bool {
     use std::os::unix::fs::MetadataExt;
     match (path.metadata(), file.metadata()) {
         (Ok(named), Ok(held)) => named.dev() == held.dev() && named.ino() == held.ino(),
@@ -352,7 +352,7 @@ fn names(path: &Path, file: &File) -> bool {
 }
 
 #[cfg(windows)]
-fn names(path: &Path, file: &File) -> bool {
+pub(super) fn names(path: &Path, file: &File) -> bool {
     let identity = |file: &File| {
         winapi_util::file::information(file)
             .map(|file| (file.volume_serial_number(), file.file_index()))
@@ -368,7 +368,7 @@ fn names(path: &Path, file: &File) -> bool {
 
 /// Nothing is pruned where a file's identity cannot be read.
 #[cfg(not(any(unix, windows)))]
-fn names(_path: &Path, _file: &File) -> bool {
+pub(super) fn names(_path: &Path, _file: &File) -> bool {
     true
 }
 
