@@ -3,6 +3,7 @@ use super::{
     REPO, clean_repository_template, click, git, git_output, open_resolver_on, restore_repository,
     wait_for,
 };
+use gitcomet_core::domain::DiffTarget;
 use gitcomet_core::test_support::git_fixture::git_command;
 use std::fs;
 use std::path::Path;
@@ -17,14 +18,18 @@ fn stages(dir: &Path, sides: [Option<&[u8]>; 3]) {
 
 fn stages_with_mode(dir: &Path, sides: [Option<&[u8]>; 3], mode: &str) {
     restore_repository(dir, clean_repository_template());
-    git(dir, &["update-index", "--force-remove", "--", "a.txt"]);
+    conflict(dir, "a.txt", sides, mode);
+}
+
+fn conflict(dir: &Path, file: &str, sides: [Option<&[u8]>; 3], mode: &str) {
+    git(dir, &["update-index", "--force-remove", "--", file]);
     let mut entries = String::new();
     for (stage, contents) in (1..=3).zip(sides) {
         if let Some(contents) = contents {
-            fs::write(dir.join("a.txt"), contents).unwrap();
-            let hash = git_output(dir, &["hash-object", "-w", "--no-filters", "a.txt"]);
+            fs::write(dir.join(file), contents).unwrap();
+            let hash = git_output(dir, &["hash-object", "-w", "--no-filters", file]);
             let hash = std::str::from_utf8(&hash).unwrap().trim();
-            entries.push_str(&format!("{mode} {hash} {stage}\ta.txt\n"));
+            entries.push_str(&format!("{mode} {hash} {stage}\t{file}\n"));
         }
     }
     let input = dir.join(".git/test-stages");
@@ -40,7 +45,7 @@ fn stages_with_mode(dir: &Path, sides: [Option<&[u8]>; 3], mode: &str) {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    fs::write(dir.join("a.txt"), b"unresolved\n").unwrap();
+    fs::write(dir.join(file), b"unresolved\n").unwrap();
 }
 
 fn sides_loaded(repo: &super::RepoState) -> bool {
@@ -99,7 +104,7 @@ fn the_opening_summary_leaves_both_focused_file_choices_clickable(cx: &mut gpui:
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             pane.view_mode = GitCometViewMode::FocusedMergetool;
-            pane.focused_mergetool_exit_code = Some(exit.clone());
+            pane.merge_files = Some(super::merge_window("a.txt", &exit, cx));
             cx.notify();
         });
         view.update(app, |root, cx| {
@@ -219,4 +224,49 @@ fn decision_conflict_panel_restores_the_ancestor(cx: &mut gpui::TestAppContext) 
         "decision_restore_base",
         Some(BASE),
     );
+}
+
+/// The click that chooses a whole version stages it too, so that every one of
+/// them leads to the next file with conflicts.
+#[gpui::test]
+fn a_chosen_version_leads_to_the_next_conflict(cx: &mut gpui::TestAppContext) {
+    let binary = [
+        Some(b"\xff\0\x01".as_slice()),
+        Some(b"\xf1\0"),
+        Some(b"\xf2\0"),
+    ];
+    for (sides, buttons) in [
+        (
+            binary,
+            &["binary_use_base", "binary_use_ours", "binary_use_theirs"][..],
+        ),
+        (
+            [Some(BASE), None, Some(THEIRS)],
+            &["keep_delete_keep", "keep_delete_delete"],
+        ),
+        (
+            [Some(BASE), None, None],
+            &["decision_accept_delete", "decision_restore_base"],
+        ),
+    ] {
+        for button in buttons {
+            let mut app = cx.new_app();
+            let (dir, store, view, _, cx) = open_resolver_on(&mut app, |dir| {
+                stages(dir, sides);
+                let texts = [Some(BASE), Some(OURS), Some(THEIRS)];
+                conflict(dir, "b.txt", texts, "100644");
+            });
+            wait_for(cx, &view, &store, "full sides", sides_loaded);
+            click(cx, button);
+            wait_for(cx, &view, &store, button, |repo| {
+                let target = repo.diff_state.diff_target.as_ref();
+                matches!(target, Some(DiffTarget::WorkingTree { path, .. }) if path == Path::new("b.txt"))
+            });
+            let unmerged = git_output(dir.path(), &["diff", "--name-only", "--diff-filter=U"]);
+            assert_eq!(unmerged, b"b.txt\n", "{button}");
+            store.dispatch(gitcomet_state::msg::Msg::CloseRepo { repo_id: REPO });
+            crate::view::test_support::drain_store_worker(&view, cx);
+            app.quit();
+        }
+    }
 }

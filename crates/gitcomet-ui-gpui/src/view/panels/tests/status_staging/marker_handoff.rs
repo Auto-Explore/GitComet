@@ -193,6 +193,63 @@ fn a_status_menu_stage_survives_navigation_away_from_a_pending_diff_shortcut(
 }
 
 #[gpui::test]
+fn markers_of_the_size_in_the_attributes_are_found_before_staging(cx: &mut gpui::TestAppContext) {
+    find_markers_before_staging(cx, conflict_with_short_markers);
+}
+
+#[gpui::test]
+fn markers_from_before_the_attributes_changed_are_found_before_staging(
+    cx: &mut gpui::TestAppContext,
+) {
+    find_markers_before_staging(cx, conflict_with_markers_from_before);
+}
+
+/// Staging the conflict that `fixture` leaves in `a.txt` asks first, and is
+/// refused without a question.
+fn find_markers_before_staging(cx: &mut gpui::TestAppContext, fixture: fn(&Path)) {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let (view, store, cx) = open_conflict_window(cx, dir.path());
+    let unmerged = git_output(dir.path(), &["ls-files", "--unmerged"]);
+    let paths = vec![PathBuf::from("a.txt")];
+    cx.update(|window, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.context_menu_activate_action(
+                ContextMenuAction::StageSelectionOrPath {
+                    repo_id: REPO,
+                    area: DiffArea::Unstaged,
+                    path: "a.txt".into(),
+                },
+                window,
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        assert!(matches!(
+            crate::view::test_support::popover_kind(view.read(app), app),
+            Some(PopoverKind::StageConflictMarkersConfirm { unresolved, .. })
+                if *unresolved == paths
+        ));
+    });
+
+    // The file can be another one again by the time it is staged.
+    let guard = gitcomet_state::msg::StageGuard::Scanned(paths.clone().into());
+    let selection = StageSelection::Paths(paths.into());
+    crate::view::status_actions::stage_checked(&store, REPO, selection, Some(guard));
+    let after = wait_for(cx, &view, &store, "guarded staging completes", |repo| {
+        repo.ops_rev >= 2 && repo.local_actions_in_flight == 0
+    });
+    let error = after.repos[0].feedback.last_error.as_deref();
+    assert!(error.is_some_and(|error| error.contains("Stage again")));
+    assert_eq!(
+        git_output(dir.path(), &["ls-files", "--unmerged"]),
+        unmerged
+    );
+}
+
+#[gpui::test]
 fn staging_while_status_loads_checks_the_actual_index_and_honors_stage_anyway(
     cx: &mut gpui::TestAppContext,
 ) {

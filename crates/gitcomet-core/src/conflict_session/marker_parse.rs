@@ -1,13 +1,6 @@
-use super::{ConflictRegion, ConflictRegionResolution, ConflictRegionText};
+use super::MarkerSize;
+use std::collections::hash_map::Entry;
 use std::ops::Range;
-use std::sync::Arc;
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ParsedConflictBlock {
-    pub base: Option<String>,
-    pub ours: String,
-    pub theirs: String,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ParsedConflictBlockRanges {
@@ -19,82 +12,9 @@ pub struct ParsedConflictBlockRanges {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ParsedConflictSegment {
-    Text(String),
-    Conflict(ParsedConflictBlock),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ParsedConflictSegmentRanges {
     Text(Range<usize>),
     Conflict(ParsedConflictBlockRanges),
-}
-
-/// Reconstruct the contributor files represented by a marker document.
-///
-/// Ordinary context belongs to both contributors; each conflict contributes
-/// its corresponding side. This is useful for proving that provisional marker
-/// coordinates still describe the immutable stages loaded later.
-pub fn reconstruct_conflict_marker_sides(text: &str) -> (String, String) {
-    let mut ours = String::with_capacity(text.len());
-    let mut theirs = String::with_capacity(text.len());
-    for segment in parse_conflict_marker_ranges(text) {
-        match segment {
-            ParsedConflictSegmentRanges::Text(range) => {
-                let context = text_for_range(text, &range);
-                ours.push_str(context);
-                theirs.push_str(context);
-            }
-            ParsedConflictSegmentRanges::Conflict(block) => {
-                ours.push_str(text_for_range(text, &block.ours));
-                theirs.push_str(text_for_range(text, &block.theirs));
-            }
-        }
-    }
-    (ours, theirs)
-}
-
-pub(super) fn marker_region_source_ranges(text: &str) -> Vec<super::ConflictRegionSourceRanges> {
-    let mut ours_cursor = 0usize;
-    let mut theirs_cursor = 0usize;
-    let mut base_cursor = 0usize;
-    let mut ranges = Vec::new();
-    let line_count = |fragment: &str| fragment.lines().count();
-
-    for segment in parse_conflict_marker_ranges(text) {
-        match segment {
-            ParsedConflictSegmentRanges::Text(range) => {
-                let count = line_count(text_for_range(text, &range));
-                ours_cursor = ours_cursor.saturating_add(count);
-                theirs_cursor = theirs_cursor.saturating_add(count);
-                base_cursor = base_cursor.saturating_add(count);
-            }
-            ParsedConflictSegmentRanges::Conflict(block) => {
-                let ours_count = line_count(text_for_range(text, &block.ours));
-                let theirs_count = line_count(text_for_range(text, &block.theirs));
-                let base_count = block
-                    .base
-                    .as_ref()
-                    .map(|range| line_count(text_for_range(text, range)));
-                ranges.push(super::ConflictRegionSourceRanges {
-                    base: base_count.map(|count| base_cursor..base_cursor.saturating_add(count)),
-                    ours: ours_cursor..ours_cursor.saturating_add(ours_count),
-                    theirs: theirs_cursor..theirs_cursor.saturating_add(theirs_count),
-                });
-                ours_cursor = ours_cursor.saturating_add(ours_count);
-                theirs_cursor = theirs_cursor.saturating_add(theirs_count);
-                if let Some(base_count) = base_count {
-                    base_cursor = base_cursor.saturating_add(base_count);
-                }
-            }
-        }
-    }
-    ranges
-}
-
-fn text_for_range<'a>(text: &'a str, range: &Range<usize>) -> &'a str {
-    text.get(range.clone())
-        .expect("conflict marker parser produced invalid byte range")
 }
 
 struct LineCursor<'a> {
@@ -118,65 +38,68 @@ impl<'a> LineCursor<'a> {
     }
 }
 
-/// Git's default `conflict-marker-size`, and the shortest marker read back.
-const MIN_MARKER_SIZE: usize = 7;
-
-/// The length of the run of `marker` that starts `line`, when the run is a
-/// conflict marker: Git follows one with a space (and label) or ends the line.
-pub(crate) fn conflict_marker_run(line: &[u8], marker: u8) -> Option<usize> {
-    let run = line.iter().take_while(|&&byte| byte == marker).count();
-    (run > 0 && matches!(line.get(run), None | Some(b' ' | b'\t' | b'\r' | b'\n'))).then_some(run)
+/// A conflict block whose closing marker did not come yet.
+struct OpenBlock {
+    start: usize,
+    /// Where the lines of `theirs` start, below the separator.
+    theirs: Option<usize>,
 }
 
-/// The marker size of the conflicts in `text`: the longest marker length that
+/// How long the markers of the conflicts in `text` are: the longest length that
 /// closes a complete block.
 ///
-/// Git writes markers of exactly `conflict-marker-size` characters (7 unless
-/// configured). Content can hold marker-like lines of other lengths, such as
-/// a Markdown `=======` underline or a decorative `<<<<<<<<<<`, so a block is
-/// only read from lines of one length. GitComet's own marker projections use
-/// a size longer than any run in the content, which makes them win here.
+/// Git writes markers of exactly the file's size. Content can hold marker-like
+/// lines of other lengths, such as a Markdown `=======` underline or a
+/// decorative `<<<<<<<<<<`, so a block is only read from lines of one length.
+/// GitComet's own marker projections use a size longer than any run in the
+/// content, which makes them win here.
+///
+/// Blocks that are known to be content only count when there are no others.
 ///
 /// One pass with a state per length, so no input makes this quadratic.
-fn conflict_marker_size(text: &[u8]) -> Option<usize> {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Phase {
-        Opened,
-        Separated,
-    }
-    let mut phases = rustc_hash::FxHashMap::<usize, Phase>::default();
-    let mut longest = None;
+fn written_marker_length(
+    text: &[u8],
+    size: MarkerSize,
+    is_content: impl Fn(Range<usize>) -> bool,
+) -> Option<usize> {
+    let mut open = rustc_hash::FxHashMap::<usize, OpenBlock>::default();
+    let (mut longest, mut longest_content) = (None, None);
     let mut it = LineCursor::new(text);
-    while let Some((_, line)) = it.next() {
-        match line.first() {
-            Some(b'<') => {
-                if let Some(size) =
-                    conflict_marker_run(line, b'<').filter(|size| *size >= MIN_MARKER_SIZE)
-                {
-                    // An opener inside an open block is content, so keep its phase.
-                    phases.entry(size).or_insert(Phase::Opened);
+    while let Some((range, line)) = it.next() {
+        let Some(&marker @ (b'<' | b'=' | b'>')) = line.first() else {
+            continue;
+        };
+        let Some(length) = size.marker_in(line, marker) else {
+            continue;
+        };
+        match marker {
+            // An opener inside an open block is content, so keep its phase.
+            b'<' => {
+                open.entry(length).or_insert(OpenBlock {
+                    start: range.start,
+                    theirs: None,
+                });
+            }
+            b'=' => {
+                if let Some(block) = open.get_mut(&length) {
+                    block.theirs.get_or_insert(range.end);
                 }
             }
-            Some(b'=') => {
-                if let Some(phase) =
-                    conflict_marker_run(line, b'=').and_then(|size| phases.get_mut(&size))
-                    && *phase == Phase::Opened
+            _ => {
+                if let Entry::Occupied(block) = open.entry(length)
+                    && let Some(theirs) = block.get().theirs
                 {
-                    *phase = Phase::Separated;
+                    let longest = if is_content(block.remove().start..theirs) {
+                        &mut longest_content
+                    } else {
+                        &mut longest
+                    };
+                    *longest = (*longest).max(Some(length));
                 }
             }
-            Some(b'>') => {
-                if let Some(size) = conflict_marker_run(line, b'>')
-                    && phases.get(&size) == Some(&Phase::Separated)
-                {
-                    phases.remove(&size);
-                    longest = longest.max(Some(size));
-                }
-            }
-            _ => {}
         }
     }
-    longest
+    longest.or(longest_content)
 }
 
 /// Parse merged text into alternating context byte ranges and conflict block
@@ -184,30 +107,59 @@ fn conflict_marker_size(text: &[u8]) -> Option<usize> {
 ///
 /// Parsing is intentionally conservative. If a marker block is malformed, all
 /// consumed marker text is preserved as context and parsing continues.
-/// Marker lines are exactly as long as the text's marker size; see
-/// `conflict_marker_size`.
-pub fn parse_conflict_marker_ranges(text: &str) -> Vec<ParsedConflictSegmentRanges> {
-    parse_conflict_marker_ranges_bytes(text.as_bytes())
+/// `size` says which lines can be markers. Those of one text are all as long;
+/// see `written_marker_length`.
+pub fn parse_conflict_marker_ranges(
+    text: &str,
+    size: MarkerSize,
+) -> Vec<ParsedConflictSegmentRanges> {
+    parse_conflict_marker_ranges_bytes(text.as_bytes(), size)
+}
+
+/// The same for a merge whose versions are known. They can have conflicts of
+/// their own, which Git marks with other lengths: those of a merge of several
+/// merge bases, and those of a file whose name another one got. `is_content`
+/// says whether a version has a block, going by its text above `theirs`.
+///
+/// Such blocks do not say how long the markers are. If they are as long, they
+/// are among the conflicts all the same.
+pub fn parse_conflict_marker_ranges_of_versions(
+    text: &str,
+    size: MarkerSize,
+    is_content: impl Fn(&str) -> bool,
+) -> Vec<ParsedConflictSegmentRanges> {
+    let is_content = |block: Range<usize>| is_content(&text[block]);
+    parse_ranges(text.as_bytes(), size, is_content)
 }
 
 /// The same ASCII marker grammar over original bytes, before text decoding.
-pub fn parse_conflict_marker_ranges_bytes(text: &[u8]) -> Vec<ParsedConflictSegmentRanges> {
+pub fn parse_conflict_marker_ranges_bytes(
+    text: &[u8],
+    size: MarkerSize,
+) -> Vec<ParsedConflictSegmentRanges> {
+    parse_ranges(text, size, |_| false)
+}
+
+fn parse_ranges(
+    text: &[u8],
+    size: MarkerSize,
+    is_content: impl Fn(Range<usize>) -> bool,
+) -> Vec<ParsedConflictSegmentRanges> {
     // With no complete block, the first opener still marks where the
     // malformed text begins, as a segment of its own.
-    let first_opener_size = || {
+    let first_opener = || {
         let mut it = LineCursor::new(text);
-        std::iter::from_fn(|| it.next()).find_map(|(_, line)| {
-            conflict_marker_run(line, b'<').filter(|size| *size >= MIN_MARKER_SIZE)
-        })
+        std::iter::from_fn(|| it.next()).find_map(|(_, line)| size.marker_in(line, b'<'))
     };
-    let Some(size) = conflict_marker_size(text).or_else(first_opener_size) else {
+    let written = written_marker_length(text, size, is_content);
+    let Some(length) = written.or_else(first_opener) else {
         return if text.is_empty() {
             Vec::new()
         } else {
             vec![ParsedConflictSegmentRanges::Text(0..text.len())]
         };
     };
-    let is_marker = |line: &[u8], marker: u8| conflict_marker_run(line, marker) == Some(size);
+    let is_marker = |line: &[u8], marker: u8| size.marker_in(line, marker) == Some(length);
     let mut segments = Vec::new();
     let mut context_start = 0usize;
     let mut it = LineCursor::new(text);
@@ -299,10 +251,39 @@ pub fn parse_conflict_marker_ranges_bytes(text: &[u8]) -> Vec<ParsedConflictSegm
     segments
 }
 
-/// Parse merged text into alternating context text and conflict blocks.
-///
-/// Parsing is intentionally conservative. If a marker block is malformed,
-/// all consumed marker text is preserved as context and parsing continues.
+/// Finds the first line that completes a conflict block, given the marker lines
+/// of a text from top to bottom. Follows the same rules as
+/// [`parse_conflict_marker_ranges`].
+#[derive(Default)]
+pub struct ConflictBlocks {
+    /// The blocks that no marker closed yet, by how long theirs are: whether
+    /// their sides are separated.
+    open: rustc_hash::FxHashMap<usize, bool>,
+}
+
+impl ConflictBlocks {
+    /// Whether a line with this `marker`, so many characters long, closes a
+    /// block.
+    pub fn is_closed_by(&mut self, marker: u8, length: usize) -> bool {
+        match marker {
+            // Deliberately does not reset a separated block: past the separator
+            // the strict parser scans only for a closing marker, so an opener
+            // nested in the `theirs` side is content, not the start of a block.
+            b'<' => {
+                self.open.entry(length).or_insert(false);
+            }
+            b'=' => {
+                if let Some(is_separated) = self.open.get_mut(&length) {
+                    *is_separated = true;
+                }
+            }
+            b'>' => return self.open.get(&length) == Some(&true),
+            _ => {}
+        }
+        false
+    }
+}
+
 /// Whether `reader` yields a complete conflict block, following the same marker
 /// rules as [`parse_conflict_marker_ranges`] but streaming, so the answer comes
 /// as soon as the first block closes rather than after reading the whole file.
@@ -315,6 +296,7 @@ pub fn parse_conflict_marker_ranges_bytes(text: &[u8]) -> Vec<ParsedConflictSegm
 /// cannot be taken as resolved.
 pub fn reader_has_conflict_markers<R: std::io::BufRead>(
     reader: R,
+    size: MarkerSize,
     budget_bytes: u64,
 ) -> std::io::Result<bool> {
     use std::io::BufRead as _;
@@ -323,8 +305,7 @@ pub fn reader_has_conflict_markers<R: std::io::BufRead>(
     // Bytes, not `read_line`: the scan must not fail on a file that is not valid
     // UTF-8, and the markers are ASCII at the start of a line either way.
     let mut line = Vec::new();
-    // Per marker length, as in `conflict_marker_size`: `true` once separated.
-    let mut separated = rustc_hash::FxHashMap::<usize, bool>::default();
+    let mut blocks = ConflictBlocks::default();
 
     loop {
         line.clear();
@@ -333,28 +314,21 @@ pub fn reader_has_conflict_markers<R: std::io::BufRead>(
             // left open is malformed and the strict parser treats it as ordinary
             // text, or the budget running out, where an opener that never closed
             // cannot be called resolved.
-            return Ok(!separated.is_empty() && reader.limit() == 0);
+            return Ok(!blocks.open.is_empty() && reader.limit() == 0);
         }
-
-        if let Some(size) = conflict_marker_run(&line, b'<').filter(|size| *size >= MIN_MARKER_SIZE)
-        {
-            // Deliberately does not reset a separated block: past the separator
-            // the strict parser scans only for a closing marker, so an opener
-            // nested in the `theirs` side is content, not the start of a block.
-            separated.entry(size).or_insert(false);
-        } else if let Some(state) =
-            conflict_marker_run(&line, b'=').and_then(|size| separated.get_mut(&size))
-        {
-            *state = true;
-        } else if conflict_marker_run(&line, b'>')
-            .is_some_and(|size| separated.get(&size) == Some(&true))
+        if let Some(&marker) = line.first()
+            && let Some(length) = size.marker_in(&line, marker)
+            && blocks.is_closed_by(marker, length)
         {
             return Ok(true);
         }
     }
 }
 
-pub fn worktree_file_has_conflict_markers(path: &std::path::Path) -> std::io::Result<bool> {
+pub fn worktree_file_has_conflict_markers(
+    path: &std::path::Path,
+    size: MarkerSize,
+) -> std::io::Result<bool> {
     const MAX_SCANNED_BYTES: u64 = 16 * 1024 * 1024;
     const BUFFER_BYTES: usize = 64 * 1024;
     match std::fs::metadata(path) {
@@ -381,6 +355,7 @@ pub fn worktree_file_has_conflict_markers(path: &std::path::Path) -> std::io::Re
     };
     reader_has_conflict_markers(
         std::io::BufReader::with_capacity(BUFFER_BYTES, file),
+        size,
         MAX_SCANNED_BYTES,
     )
 }
@@ -389,67 +364,54 @@ pub fn worktree_file_has_conflict_markers(path: &std::path::Path) -> std::io::Re
 /// whose markers were never resolved — or were resolved by hand with the markers
 /// left behind. Uses the same conservative parse as the conflict session, so a
 /// malformed block reads as ordinary text rather than a false alarm.
+///
+/// For a text that no file and no `conflict-marker-size` is known of.
 pub fn text_has_conflict_markers(text: &str) -> bool {
-    parse_conflict_marker_ranges(text)
+    parse_conflict_marker_ranges(text, MarkerSize::default())
         .iter()
         .any(|segment| matches!(segment, ParsedConflictSegmentRanges::Conflict(_)))
 }
 
-pub fn parse_conflict_marker_segments(text: &str) -> Vec<ParsedConflictSegment> {
-    parse_conflict_marker_ranges(text)
-        .into_iter()
-        .map(|segment| match segment {
-            ParsedConflictSegmentRanges::Text(range) => {
-                ParsedConflictSegment::Text(text_for_range(text, &range).to_string())
-            }
-            ParsedConflictSegmentRanges::Conflict(block) => {
-                ParsedConflictSegment::Conflict(ParsedConflictBlock {
-                    base: block
-                        .base
-                        .as_ref()
-                        .map(|range| text_for_range(text, range).to_string()),
-                    ours: text_for_range(text, &block.ours).to_string(),
-                    theirs: text_for_range(text, &block.theirs).to_string(),
-                })
-            }
-        })
-        .collect()
-}
-
-/// Parse conflict marker blocks from merged text into conflict regions.
-///
-/// This is a thin wrapper over [`parse_conflict_marker_segments`] that
-/// discards context text and keeps only conflict blocks.
+/// Base, ours and theirs of every conflict in `text`.
 #[cfg(test)]
-pub(super) fn parse_conflict_regions_from_markers(text: &str) -> Vec<ConflictRegion> {
-    parse_conflict_regions_from_shared_text(Arc::<str>::from(text))
+pub(super) fn conflicts_in(text: &str) -> Vec<(Option<&str>, &str, &str)> {
+    conflicts_among(
+        text,
+        parse_conflict_marker_ranges(text, MarkerSize::default()),
+    )
 }
 
-pub(super) fn parse_conflict_regions_from_shared_text(text: Arc<str>) -> Vec<ConflictRegion> {
-    parse_conflict_marker_ranges(text.as_ref())
-        .into_iter()
+#[cfg(test)]
+fn conflicts_among(
+    text: &str,
+    segments: Vec<ParsedConflictSegmentRanges>,
+) -> Vec<(Option<&str>, &str, &str)> {
+    let conflicts = segments.into_iter();
+    conflicts
         .filter_map(|segment| match segment {
             ParsedConflictSegmentRanges::Text(_) => None,
-            ParsedConflictSegmentRanges::Conflict(block) => Some(ConflictRegion {
-                base: block
-                    .base
-                    .map(|range| ConflictRegionText::shared_slice(Arc::clone(&text), range)),
-                ours: ConflictRegionText::shared_slice(Arc::clone(&text), block.ours),
-                theirs: ConflictRegionText::shared_slice(Arc::clone(&text), block.theirs),
-                resolution: ConflictRegionResolution::Unresolved,
-            }),
+            ParsedConflictSegmentRanges::Conflict(block) => Some((
+                block.base.map(|base| &text[base]),
+                &text[block.ours],
+                &text[block.theirs],
+            )),
         })
         .collect()
 }
 
 #[cfg(test)]
 mod marker_detection_tests {
-    use super::{reader_has_conflict_markers, text_has_conflict_markers};
+    use super::*;
 
     const BUDGET: u64 = 128 * 1024 * 1024;
 
     fn scan(text: &str) -> bool {
-        reader_has_conflict_markers(std::io::BufReader::new(text.as_bytes()), BUDGET).expect("scan")
+        scan_for(text, MarkerSize::default())
+    }
+
+    fn scan_for(text: &str, size: MarkerSize) -> bool {
+        let reader = std::io::BufReader::new(text.as_bytes());
+        reader_has_conflict_markers(reader, size, BUDGET).expect("scan")
     }
 
     #[test]
@@ -474,53 +436,88 @@ mod marker_detection_tests {
             "<<<<<<<<<< decoration\ntext\n<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n",
             "<<<<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n",
             "<<<<<<<<<< a\nx\n==========\ny\n>>>>>>>>>> b\n",
+            "<<< a\nx\n===\ny\n>>> b\n",
+            "<<< a\nx\n====\ny\n>>> b\n",
         ] {
-            assert_eq!(
-                scan(text),
-                text_has_conflict_markers(text),
-                "streamed and strict scans disagree on {text:?}"
-            );
+            assert_eq!(scan(text), text_has_conflict_markers(text), "{text:?}");
+            for size in ["3", "4", "10"].map(MarkerSize::from_attribute) {
+                let segments = parse_conflict_marker_ranges(text, size);
+                assert_eq!(
+                    scan_for(text, size),
+                    !conflicts_among(text, segments).is_empty(),
+                    "streamed and strict scans disagree on {text:?} with {size:?}"
+                );
+            }
         }
+    }
+
+    /// `conflict-marker-size=3` in `.gitattributes`: Git writes three.
+    #[test]
+    fn markers_can_be_shorter_than_usual() {
+        let text = "<<< ours\na\n===\nb\n>>> theirs\n";
+        let conflicts = |size: &str| {
+            let segments = parse_conflict_marker_ranges(text, MarkerSize::from_attribute(size));
+            conflicts_among(text, segments)
+        };
+        assert_eq!(conflicts("3"), [(None, "a\n", "b\n")]);
+        for other in ["2", "4", "7"] {
+            assert_eq!(conflicts(other), [], "{other}");
+        }
+    }
+
+    /// `conflict-marker-size=32` is what a document about conflicts asks for.
+    #[test]
+    fn shorter_markers_than_those_of_the_file_are_text() {
+        let example = "<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n";
+        let size = MarkerSize::from_attribute("32");
+        assert!(scan(example));
+        assert!(!scan_for(example, size));
+        let [open, separator, close] = ["<", "=", ">"].map(|marker| marker.repeat(32));
+        let text = format!("{example}{open} ours\nx\n{separator}\ny\n{close} theirs\n");
+        assert!(scan_for(&text, size));
+        let segments = parse_conflict_marker_ranges(&text, size);
+        assert_eq!(conflicts_among(&text, segments), [(None, "x\n", "y\n")]);
+    }
+
+    /// Git leaves the conflicts of a merge of merge bases in the base, and those
+    /// of a renamed file in a side, with longer markers than its own.
+    #[test]
+    fn a_conflict_that_a_version_has_does_not_hide_the_one_around_it() {
+        let within = "<<<<<<<<< one\nx\n=========\ny\n>>>>>>>>> two\n";
+        let size = MarkerSize::default();
+        let conflicts = |text| {
+            let is_content = |block: &str| within.starts_with(block);
+            let segments = parse_conflict_marker_ranges_of_versions(text, size, is_content);
+            conflicts_among(text, segments)
+        };
+        let base = format!("<<<<<<< ours\na\n||||||| base\n{within}=======\nb\n>>>>>>> theirs\n");
+        assert_eq!(conflicts(&base), [(Some(within), "a\n", "b\n")]);
+        let side = format!("<<<<<<< ours\n{within}=======\nb\n>>>>>>> theirs\n");
+        assert_eq!(conflicts(&side), [(None, within, "b\n")]);
+        // It is there all the same without another one.
+        assert_eq!(conflicts(within), [(None, "x\n", "y\n")]);
+        // What only looks like it can be one that GitComet marked.
+        let other = side.replacen("\nx\n", "\nz\n", 1);
+        assert_eq!(conflicts(&other), [(None, "z\n", "y\n")]);
     }
 
     #[test]
     fn marker_lines_must_be_as_long_as_their_opener() {
         let text = "<<<<<<< a\nx\n========\ny\n=======\nz\n>>>>>>> b\n";
-        let segments = super::parse_conflict_marker_segments(text);
-        let [super::ParsedConflictSegment::Conflict(block)] = segments.as_slice() else {
-            panic!("expected one block: {segments:?}");
-        };
-        assert_eq!(block.ours, "x\n========\ny\n");
-        assert_eq!(block.theirs, "z\n");
+        assert_eq!(conflicts_in(text), [(None, "x\n========\ny\n", "z\n")]);
     }
 
     #[test]
     fn an_unclosed_longer_opener_does_not_hide_a_later_conflict() {
         let text = "<<<<<<<<<< decoration\ntext\n<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n";
-        let segments = super::parse_conflict_marker_segments(text);
-        assert_eq!(
-            segments,
-            vec![
-                super::ParsedConflictSegment::Text("<<<<<<<<<< decoration\ntext\n".into()),
-                super::ParsedConflictSegment::Conflict(super::ParsedConflictBlock {
-                    base: None,
-                    ours: "x\n".into(),
-                    theirs: "y\n".into(),
-                }),
-            ]
-        );
+        assert_eq!(conflicts_in(text), [(None, "x\n", "y\n")]);
     }
 
     /// `conflict-marker-size=10` in `.gitattributes`: Git writes ten.
     #[test]
     fn a_configured_marker_size_is_read_from_the_markers() {
         let text = "<<<<<<<<<< ours\na\n=======\n==========\nb\n>>>>>>>>>> theirs\n";
-        let segments = super::parse_conflict_marker_segments(text);
-        let [super::ParsedConflictSegment::Conflict(block)] = segments.as_slice() else {
-            panic!("expected one block: {segments:?}");
-        };
-        assert_eq!(block.ours, "a\n=======\n");
-        assert_eq!(block.theirs, "b\n");
+        assert_eq!(conflicts_in(text), [(None, "a\n=======\n", "b\n")]);
     }
 
     #[test]
@@ -557,6 +554,7 @@ mod marker_detection_tests {
         assert!(
             reader_has_conflict_markers(
                 std::io::BufReader::with_capacity(BUFFER_BYTES, &mut reader),
+                MarkerSize::default(),
                 BUDGET_BYTES,
             )
             .expect("scan")
@@ -585,18 +583,15 @@ mod marker_detection_tests {
 
     #[test]
     fn streamed_scan_warns_when_the_budget_runs_out_after_an_opener() {
-        let text = "<<<<<<< HEAD\nours\nmore\n";
+        let scan = |text: &str, budget| {
+            let reader = std::io::BufReader::new(text.as_bytes());
+            reader_has_conflict_markers(reader, MarkerSize::default(), budget).expect("scan")
+        };
         // Too small to reach a closing marker: an open block cannot be called
         // resolved, so the caller is warned.
-        assert!(
-            reader_has_conflict_markers(std::io::BufReader::new(text.as_bytes()), 16)
-                .expect("scan")
-        );
+        assert!(scan("<<<<<<< HEAD\nours\nmore\n", 16));
         // Nothing seen at all within the budget stays quiet.
-        assert!(
-            !reader_has_conflict_markers(std::io::BufReader::new("plain text\n".as_bytes()), 4)
-                .expect("scan")
-        );
+        assert!(!scan("plain text\n", 4));
     }
 
     #[test]

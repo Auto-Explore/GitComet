@@ -342,6 +342,58 @@ fn multiline_crlf_drag_selection_paints_each_row(test_cx: &mut gpui::TestAppCont
     }
 }
 
+#[gpui::test]
+fn what_is_behind_a_text_covers_only_its_own_part_of_a_line(test_cx: &mut gpui::TestAppContext) {
+    crate::test_support::use_real_text_backend(test_cx);
+    for soft_wrap in [false, true] {
+        let text = "first\nsecond line\nthird line\nfourth\n";
+        let at = |word: &str| {
+            let start = text.find(word).unwrap();
+            start..start + word.len()
+        };
+        let options = TextInputOptions {
+            multiline: true,
+            soft_wrap,
+            ..Default::default()
+        };
+        let (input, cx) = test_cx.add_window_view(|_, cx| TextInput::new(options, cx));
+        let marked = gpui::HighlightStyle {
+            background_color: Some(gpui::red()),
+            ..Default::default()
+        };
+        cx.update(|window, app| {
+            input.update(app, |input, cx| {
+                input.set_text(text, cx);
+                input.set_highlights(vec![(at("our"), marked)], cx);
+                let selected = at("line").start..at("third").end;
+                input.set_selected_range(selected, false, window, cx);
+            });
+        });
+        crate::test_support::refresh_and_draw(cx);
+        cx.update(|window, app| {
+            let input = input.read(app);
+            let selection = input.theme_for_test().colors.editor.selection_background;
+            for (color, words) in [
+                (selection.into(), &["line", "third"][..]),
+                (gpui::red().into(), &["our"]),
+            ] {
+                let quads = window.painted_quads().into_iter();
+                let painted: Vec<_> = quads.filter(|quad| quad.background == color).collect();
+                assert_eq!(painted.len(), words.len());
+                for (quad, word) in painted.into_iter().zip(words) {
+                    let place = input.hotspot_bounds(&at(word)).unwrap();
+                    let place = place.scale(window.scale_factor());
+                    // Quads start and end with a pixel of the screen.
+                    let is_near = |a: gpui::ScaledPixels, b| (a - b).0.abs() < 1.0;
+                    assert!(is_near(quad.bounds.top(), place.top()), "{word}");
+                    assert!(is_near(quad.bounds.left(), place.left()), "{word}");
+                    assert!(is_near(quad.bounds.right(), place.right()), "{word}");
+                }
+            }
+        });
+    }
+}
+
 /// A plain multiline input inside a fixed-height scrolling viewport, the way
 /// the merge tool hosts its resolved-output editor.
 pub(super) struct ScrolledPlainInputView {
@@ -579,8 +631,40 @@ fn line_display_columns_expands_tabs_to_tab_stops() {
     }
 }
 
+/// A rope hands out its text in chunks that end in the middle of a row.
+#[test]
+fn a_whole_text_is_measured_like_its_rows() {
+    let row = |at: usize| match at % 6 {
+        0 => "\n".to_string(),
+        1 => format!("\tlet row_{at} = \t{at};\r\n"),
+        2 => "äö🙂 ".repeat(at % 90) + "\n",
+        3 => "x".repeat(at * 7 % 1_500) + "\n",
+        _ => format!("row {at}\n"),
+    };
+    for last in ["", "\tthe end"] {
+        let text = (0..900).map(row).collect::<String>() + last;
+        let mut text = TextModel::from(text);
+        // Chunks that are not cut like those of a new text.
+        for at in (0..40).map(|edit| edit * 997) {
+            let at = text.clamp_to_char_boundary(at);
+            text.replace_range(at..at, "\ta\n");
+        }
+        let content = text.snapshot();
+        let rows = (0..content.line_count()).map(|row| content.line_range_with_terminator(row));
+        let units: Vec<usize> = rows
+            .map(|row| content_width_units(&content.slice(row), 4))
+            .collect();
+        let cache = ContentWidthCache::of(&content, 4);
+        assert!(cache.line_units == units);
+        assert_eq!(cache.max_units(), units.iter().copied().max().unwrap());
+        assert_eq!(cache.unit_counts.values().sum::<usize>(), units.len());
+    }
+}
+
 #[gpui::test]
 fn content_width_cache_updates_only_edited_lines(cx: &mut gpui::TestAppContext) {
+    use crate::text_input::element::content_width;
+
     let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
@@ -594,11 +678,32 @@ fn content_width_cache_updates_only_edited_lines(cx: &mut gpui::TestAppContext) 
     cx.update(|_window, app| {
         input.update(app, |input, cx| {
             input.set_text("short\nlongest-line\nmid", cx);
+            let size = px(10.0);
+            assert_eq!(
+                input.content_width_of(0..3, size),
+                content_width(0, size),
+                "nothing is known of a text that wraps"
+            );
             input.set_content_width_layout(true);
             assert_eq!(input.content_width_max_units(), "longest-line\n".len());
+            for (lines, widest) in [
+                (0..3, "longest-line\n"),
+                (1..2, "longest-line\n"),
+                (0..1, "short\n"),
+                (2..3, "mid"),
+                (1..1, ""),
+                (2..4, ""),
+            ] {
+                let width = input.content_width_of(lines.clone(), size);
+                assert_eq!(width, content_width(widest.len(), size), "{lines:?}");
+            }
 
             input.replace_utf8_range(6..18, "x", cx);
             assert_eq!(input.content_width_max_units(), "short\n".len());
+            assert_eq!(
+                input.content_width_of(1..2, size),
+                content_width("x\n".len(), size)
+            );
 
             input.replace_utf8_range(0..5, "\t\twide", cx);
             assert_eq!(
@@ -653,6 +758,73 @@ fn maintaining_the_content_width_cache_does_not_flatten_the_document(
                 !snapshot.is_line_index_built(),
                 "an edit must not build a document-sized line-start index"
             );
+        });
+    });
+}
+
+/// Nor must a new text that takes the place of the old one: both may be long.
+#[gpui::test]
+fn another_text_does_not_flatten_the_document(cx: &mut gpui::TestAppContext) {
+    let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(Default::default(), cx));
+    let text = "a line with some content\n".repeat(500);
+    let prepared = PreparedText::new(&(text.clone() + "more"), 4);
+    cx.update(|_window, app| {
+        input.update(app, |input, cx| {
+            input.set_text(&text, cx);
+            let before = input.text_snapshot();
+            input.set_text(text.clone() + "the end", cx);
+            let between = input.text_snapshot();
+            input.set_prepared_text(prepared, cx);
+            let after = input.text_snapshot();
+            for text in [before, between, after] {
+                assert!(!text.is_materialized());
+                assert!(!text.is_line_index_built());
+            }
+        });
+    });
+}
+
+/// The editor looks the same whether it read the text itself or not.
+#[gpui::test]
+fn a_text_that_was_read_already_is_shown_like_any_other(cx: &mut gpui::TestAppContext) {
+    let options = TextInputOptions {
+        multiline: true,
+        ..Default::default()
+    };
+    let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(options, cx));
+    cx.update(|window, app| {
+        input.update(app, |input, cx| {
+            input.set_content_width_layout(true);
+            input.set_text("one\ntwo", cx);
+            input.replace_utf8_range(0..3, "1", cx);
+            input.select_all_text(window, cx);
+            let text = "1\ntwo\n\tthree";
+            input.set_prepared_text(PreparedText::new(text, 8), cx);
+            assert_eq!(input.text(), text);
+            assert_eq!(input.selection.range, text.len()..text.len());
+            assert!(input.selection.undo_stack.is_empty());
+
+            // The same text again is no change, but its tabs can be others.
+            input.replace_utf8_range(0..1, "one", cx);
+            for tab_size in [8, 4] {
+                let edited = input.text_snapshot();
+                let shapes = input.layout.shape_style_epoch;
+                let has_other_tabs = input.tab_size() != tab_size;
+                input.set_prepared_text(PreparedText::new(&edited, tab_size), cx);
+                assert!(input.text_snapshot() == edited);
+                assert!(!input.selection.undo_stack.is_empty());
+                assert_eq!(input.tab_size(), tab_size);
+                let is_shaped_again = input.layout.shape_style_epoch != shapes;
+                assert_eq!(is_shaped_again, has_other_tabs);
+                let units = |input: &TextInput| {
+                    let cache = input.content_width_cache.as_ref().unwrap();
+                    (cache.line_units.clone(), cache.unit_counts.clone())
+                };
+                let taken = units(input);
+                assert_eq!(taken.0, [4, 4, tab_size + 5]);
+                input.rebuild_content_width_cache();
+                assert_eq!(taken, units(input));
+            }
         });
     });
 }
@@ -1285,7 +1457,7 @@ fn windowed_and_whole_row_text_agree_including_an_unterminated_final_row() {
             starts: starts.as_slice(),
         };
         let row_count = snapshot.line_count();
-        let window = LineTextSource::window(&snapshot, 0..row_count, None);
+        let window = LineTextSource::window(&snapshot, 0..row_count);
 
         for row in 0..row_count {
             assert_eq!(
@@ -1295,21 +1467,15 @@ fn windowed_and_whole_row_text_agree_including_an_unterminated_final_row() {
             );
         }
 
-        // The caret's row is stored separately when it falls outside the
-        // window, and has to agree with the in-window rendering of the same
-        // row — otherwise scrolling the caret in and out changes its width.
+        // The caret's row is read by itself when it falls outside the window,
+        // and has to agree with the in-window rendering of the same row —
+        // otherwise scrolling the caret in and out changes its width.
         for row in 0..row_count {
-            let elsewhere = if row == 0 {
-                row_count.saturating_sub(1)
-            } else {
-                0
-            };
-            let stray_window =
-                LineTextSource::window(&snapshot, elsewhere..elsewhere + 1, Some(row));
+            let single = LineTextSource::window(&snapshot, row..row + 1);
             assert_eq!(
-                stray_window.line_text(row),
+                single.line_text(row),
                 whole.line_text(row),
-                "stray row {row} of {document:?}"
+                "row {row} of {document:?} by itself"
             );
         }
     }

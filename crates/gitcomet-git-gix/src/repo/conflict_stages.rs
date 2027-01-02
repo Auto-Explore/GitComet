@@ -1,3 +1,4 @@
+use super::log::commit_stats_looks_binary;
 use gitcomet_core::domain::FileConflictKind;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::Result;
@@ -9,6 +10,17 @@ pub(super) struct ConflictStageData {
     pub(super) base_bytes: Option<Vec<u8>>,
     pub(super) ours_bytes: Option<Vec<u8>>,
     pub(super) theirs_bytes: Option<Vec<u8>>,
+}
+
+impl ConflictStageData {
+    /// Whether Git takes one of the versions for something else than a text,
+    /// although it can be one: UTF-16 is full of NUL bytes.
+    pub(super) fn is_binary_to_git(&self) -> bool {
+        [&self.base_bytes, &self.ours_bytes, &self.theirs_bytes]
+            .into_iter()
+            .flatten()
+            .any(|bytes| commit_stats_looks_binary(bytes))
+    }
 }
 
 fn gix_index_stage_from_u8(stage: u8) -> Option<gix::index::entry::Stage> {

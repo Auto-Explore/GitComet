@@ -12,6 +12,8 @@ pub(super) use details::{
 };
 pub(crate) use diff::DiffRenderer;
 pub(in crate::view) use diff::DiffRendererInit;
+#[cfg(feature = "benchmarks")]
+pub use diff::merge::{MergeToolFixture, MergeToolMetrics};
 pub(in crate::view) use diff::read_worktree_file_for_editing;
 pub(super) use history::HistoryView;
 #[allow(unused_imports)]

@@ -33,82 +33,8 @@ fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str
     cx.run_until_parked();
 }
 
-/// The view mode lives in the settings menu as a segmented control, so its
-/// segments have to render and act like buttons — the menu's own keyboard
-/// navigation skips them.
-#[gpui::test]
-fn view_mode_segments_render_and_switch_the_resolver_view(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = GitCometView::open_test_window(cx, store, events);
-    cx.update(|window, app| {
-        crate::app::bind_text_input_keys_for_test(app);
-        let _ = window.draw(app);
-    });
-
-    open_mergetool_settings_and_draw(&view, cx);
-    cx.debug_bounds("mergetool_view_two_way")
-        .expect("expected the 2-way segment");
-
-    click_debug_selector(cx, "mergetool_view_three_way");
-    let renderer = diff_renderer(cx, &view);
-    cx.update(|_window, app| {
-        assert_eq!(
-            renderer.read(app).conflict_resolver.view_mode,
-            ConflictResolverViewMode::ThreeWay,
-        );
-    });
-
-    // The menu stays open across a segment click, the way the checkable view
-    // options do, so the other segment is still clickable.
-    cx.update(|_window, app| {
-        assert!(view.read(app).popover_host.read(app).is_open());
-    });
-    click_debug_selector(cx, "mergetool_view_two_way");
-    let renderer = diff_renderer(cx, &view);
-    cx.update(|_window, app| {
-        assert_eq!(
-            renderer.read(app).conflict_resolver.view_mode,
-            ConflictResolverViewMode::TwoWayDiff,
-        );
-    });
-}
-
-#[gpui::test]
-fn the_marker_map_has_no_pairwise_overview_modes(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = GitCometView::open_test_window(cx, store, events);
-    cx.update(|window, app| {
-        crate::app::bind_text_input_keys_for_test(app);
-        let _ = window.draw(app);
-    });
-
-    // Seed enough resolver state that a mode row would have been shown.
-    diff_renderer(cx, &view).update(cx, |pane, _cx| {
-        pane.conflict_resolver.marker_segments =
-            crate::view::conflict_resolver::parse_conflict_markers(
-                "<<<<<<< ours\nalpha\n=======\nbeta\n>>>>>>> theirs\n",
-            );
-        pane.conflict_resolver.rebuild_two_way_visible_state();
-        pane.conflict_resolver.three_way_text.base = "alpha\nbeta\n".into();
-    });
-    open_mergetool_settings_and_draw(&view, cx);
-
-    for selector in [
-        "mergetool_overview_merge",
-        "mergetool_overview_ab",
-        "mergetool_overview_ac",
-        "mergetool_overview_bc",
-    ] {
-        assert!(
-            cx.debug_bounds(selector).is_none(),
-            "{selector} should be gone with the overview modes",
-        );
-    }
-    // The view row is still there, so this is not just an unopened menu.
-    assert!(cx.debug_bounds("mergetool_view_three_way").is_some());
-}
-
-fn italic_comments_entry_checked(view: &gpui::Entity<GitCometView>, app: &mut gpui::App) -> bool {
+/// Whether the entry of the open menu's model carries a check mark.
+fn is_checked(view: &gpui::Entity<GitCometView>, name: &str, app: &mut gpui::App) -> bool {
     let host = view.read(app).popover_host.clone();
     let model = host
         .update(app, |host, cx| {
@@ -119,14 +45,55 @@ fn italic_comments_entry_checked(view: &gpui::Entity<GitCometView>, app: &mut gp
         .items
         .iter()
         .find_map(|item| match item {
-            ContextMenuItem::Entry { label, icon, .. }
-                if label.as_ref() == "Render comments as italic" =>
-            {
+            ContextMenuItem::Entry { label, icon, .. } if label.as_ref() == name => {
                 Some(icon.is_some())
             }
             _ => None,
         })
-        .expect("the merge tool cog lists Render comments as italic")
+        .unwrap_or_else(|| panic!("the merge tool cog lists {name}"))
+}
+
+/// The menu stays open, so several options can be switched in one visit.
+#[gpui::test]
+fn view_options_switch_both_ways_from_the_menu(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    cx.update(|window, app| {
+        crate::app::bind_text_input_keys_for_test(app);
+        let _ = window.draw(app);
+    });
+    open_mergetool_settings_and_draw(&view, cx);
+    let renderer = diff_renderer(cx, &view);
+
+    let auto_advance = "Auto-advance to next unresolved after pick";
+    let line_numbers = "Show line numbers";
+    let preferences =
+        |cx: &mut gpui::VisualTestContext| cx.update(|_, app| renderer.read(app).merge_tool);
+    let before = preferences(cx);
+    for name in [auto_advance, line_numbers] {
+        let selector: &'static str =
+            super::context_menu::context_menu_entry_debug_selector(name).leak();
+        for _ in 0..2 {
+            let was_checked = cx.update(|_, app| is_checked(&view, name, app));
+            click_debug_selector(cx, selector);
+            cx.update(|window, app| {
+                let _ = window.draw(app);
+                assert_eq!(is_checked(&view, name, app), !was_checked, "{name}");
+                assert!(view.read(app).popover_host.read(app).is_open());
+            });
+            let mut expected = before;
+            if name == auto_advance {
+                expected.auto_advance = !was_checked;
+            } else {
+                expected.show_line_numbers = !was_checked;
+            }
+            assert_eq!(
+                preferences(cx),
+                expected,
+                "{name} reaches the merge tool and leaves the other option alone"
+            );
+        }
+    }
 }
 
 #[gpui::test]
@@ -147,7 +114,7 @@ fn italic_comments_entry_follows_and_sets_the_shared_appearance(cx: &mut gpui::T
             let _ = window.draw(app);
             crate::view::test_support::assert_italic_comments(view.read(app), app, enabled);
             assert!(view.read(app).popover_host.read(app).is_open());
-            assert_eq!(italic_comments_entry_checked(&view, app), enabled);
+            assert_eq!(is_checked(&view, "Render comments as italic", app), enabled);
         });
     }
 }

@@ -95,13 +95,14 @@ impl DiffRenderer {
             .into_any_element()
     }
 
+    /// How a conflicted file is resolved. Without Git's word on the kind of
+    /// conflict it is merged like one that both sides changed.
     pub(in crate::view) fn conflict_resolver_strategy(
         conflict: Option<gitcomet_core::domain::FileConflictKind>,
         is_binary: bool,
-    ) -> Option<gitcomet_core::conflict_session::ConflictResolverStrategy> {
-        conflict.map(|kind| {
-            gitcomet_core::conflict_session::ConflictResolverStrategy::for_conflict(kind, is_binary)
-        })
+    ) -> gitcomet_core::conflict_session::ConflictResolverStrategy {
+        let kind = conflict.unwrap_or(gitcomet_core::domain::FileConflictKind::BothModified);
+        gitcomet_core::conflict_session::ConflictResolverStrategy::for_conflict(kind, is_binary)
     }
 
     /// Metadata also travels through the image and single-side preview paths,

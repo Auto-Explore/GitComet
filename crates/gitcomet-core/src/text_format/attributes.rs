@@ -1,4 +1,5 @@
 use super::{LineEnding, TextEncoding};
+use crate::conflict_session::MarkerSize;
 use std::sync::Arc;
 
 /// The `text` attribute (or the legacy `crlf` one when `text` is unset).
@@ -155,6 +156,11 @@ pub struct TextAttributes {
     pub eol: Option<LineEnding>,
     /// `-diff` or `binary`: git shows no textual diff.
     pub diff_unset: bool,
+    /// `-merge`, `binary` or a merge driver: Git does not merge the lines
+    /// itself. For an unmerged file also when that was so before the merge.
+    pub has_own_merge: bool,
+    /// `conflict-marker-size`.
+    pub marker_size: MarkerSize,
     /// A `filter=<driver>` attribute is set (LFS, annex, …).
     pub has_filter: bool,
     /// The text view Git diffs a filtered file through.

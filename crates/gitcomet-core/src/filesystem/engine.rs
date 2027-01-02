@@ -412,6 +412,19 @@ impl Filesystem {
             .map(|(_, version)| version)
     }
 
+    /// Save a merge without leaving `worktree`: through no link, and not into
+    /// Git's own files.
+    pub fn save_merge_in(
+        &mut self,
+        worktree: &Path,
+        path: &Path,
+        bytes: &[u8],
+        expected: Option<&DiskVersion>,
+    ) -> io::Result<DiskVersion> {
+        let target = checked_conflict_target(worktree, path)?;
+        self.save_merge(&target, bytes, expected)
+    }
+
     fn save_with_identity(
         &mut self,
         path: &Path,

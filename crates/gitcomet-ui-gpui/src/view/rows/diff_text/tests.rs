@@ -1,3 +1,4 @@
+use super::prepared::PreparedDocumentLineStyledText;
 use super::*;
 use palette::IntoColor;
 

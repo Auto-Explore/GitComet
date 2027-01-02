@@ -326,31 +326,18 @@ type ConflictPreviewImagePayload = (gpui::ImageFormat, Vec<u8>);
 fn conflict_preview_side_bytes(
     file: Option<&gitcomet_state::model::ConflictFile>,
     side: ThreeWayColumn,
-    fallback_text: &SharedString,
 ) -> Option<Vec<u8>> {
-    let file_bytes = file.and_then(|file| match side {
-        ThreeWayColumn::Base => file.base_bytes.as_deref(),
-        ThreeWayColumn::Ours => file.ours_bytes.as_deref(),
-        ThreeWayColumn::Theirs => file.theirs_bytes.as_deref(),
-    });
-    if let Some(bytes) = file_bytes
-        && !bytes.is_empty()
-    {
-        return Some(bytes.to_vec());
-    }
-
-    let file_text = file.and_then(|file| match side {
-        ThreeWayColumn::Base => file.base.as_deref(),
-        ThreeWayColumn::Ours => file.ours.as_deref(),
-        ThreeWayColumn::Theirs => file.theirs.as_deref(),
-    });
-    if let Some(text) = file_text
-        && !text.is_empty()
-    {
-        return Some(text.as_bytes().to_vec());
-    }
-
-    (!fallback_text.is_empty()).then(|| fallback_text.as_ref().as_bytes().to_vec())
+    let file = file?;
+    let (bytes, text) = match side {
+        ThreeWayColumn::Base => (&file.base_bytes, &file.base),
+        ThreeWayColumn::Ours => (&file.ours_bytes, &file.ours),
+        ThreeWayColumn::Theirs => (&file.theirs_bytes, &file.theirs),
+    };
+    bytes
+        .as_deref()
+        .or(text.as_deref().map(str::as_bytes))
+        .filter(|bytes| !bytes.is_empty())
+        .map(<[u8]>::to_vec)
 }
 
 fn ready_conflict_preview_encoded_image_from_bytes(
@@ -716,11 +703,9 @@ impl DiffRenderer {
         self.diff_surface().markdown_preview
     }
 
-    /// Whether the merge tool is on screen with a resolver strategy, rather
-    /// than its compare view.
+    /// Whether the pane shows a conflicted file to resolve.
     pub(in crate::view) fn is_conflict_resolver_active(&self) -> bool {
-        self.active_conflict_target()
-            .is_some_and(|(_, kind)| Self::conflict_resolver_strategy(kind, false).is_some())
+        self.active_conflict_target().is_some()
     }
 
     /// Whether the merge tool is showing a rendered *markdown* preview.
@@ -738,7 +723,7 @@ impl DiffRenderer {
 
     /// The rendered preview the merge tool shows, only while it is loaded for
     /// the conflict on screen.
-    fn conflict_rendered_preview_kind(&self) -> Option<RenderedPreviewKind> {
+    pub(in crate::view) fn conflict_rendered_preview_kind(&self) -> Option<RenderedPreviewKind> {
         let (path, _) = self.active_conflict_target()?;
         let repo_id = self.active_repo_id()?;
         if !self.conflict_resolver.matches_target(repo_id, &path)
@@ -792,7 +777,15 @@ impl DiffRenderer {
             },
             columns: ThreeWaySides::default(),
         };
-        let sources = self.conflict_resolver.three_way_text.clone();
+        let file = self.conflict_resolver.loaded_file.as_ref();
+        let text = |side: fn(&gitcomet_state::model::ConflictFile) -> &Option<Arc<str>>| {
+            file.and_then(|file| side(file).clone())
+        };
+        let sources = ThreeWaySides {
+            base: text(|file| &file.base),
+            ours: text(|file| &file.ours),
+            theirs: text(|file| &file.theirs),
+        };
         cx.spawn(async move |view, cx| {
             let build = move || {
                 let _perf_scope = perf::span(ViewPerfSpan::MarkdownPreviewParse);
@@ -858,21 +851,9 @@ impl DiffRenderer {
         }
 
         let loaded_file = self.conflict_resolver.loaded_file.as_ref();
-        let base_bytes = conflict_preview_side_bytes(
-            loaded_file,
-            ThreeWayColumn::Base,
-            &self.conflict_resolver.three_way_text.base,
-        );
-        let ours_bytes = conflict_preview_side_bytes(
-            loaded_file,
-            ThreeWayColumn::Ours,
-            &self.conflict_resolver.three_way_text.ours,
-        );
-        let theirs_bytes = conflict_preview_side_bytes(
-            loaded_file,
-            ThreeWayColumn::Theirs,
-            &self.conflict_resolver.three_way_text.theirs,
-        );
+        let base_bytes = conflict_preview_side_bytes(loaded_file, ThreeWayColumn::Base);
+        let ours_bytes = conflict_preview_side_bytes(loaded_file, ThreeWayColumn::Ours);
+        let theirs_bytes = conflict_preview_side_bytes(loaded_file, ThreeWayColumn::Theirs);
 
         let base_has_source = base_bytes.is_some();
         let ours_has_source = ours_bytes.is_some();
@@ -2217,11 +2198,12 @@ impl DiffRenderer {
 }
 
 fn build_conflict_markdown_preview_documents(
-    sources: &ThreeWaySides<SharedString>,
+    sources: &ThreeWaySides<Option<Arc<str>>>,
 ) -> ThreeWaySides<LoadableMarkdownDoc> {
     use crate::view::markdown_preview;
 
-    let build = |source: &str| -> LoadableMarkdownDoc {
+    let build = |source: &Option<Arc<str>>| -> LoadableMarkdownDoc {
+        let source = source.as_deref().unwrap_or_default();
         match markdown_preview::parse_markdown(source) {
             Some(document) => Loadable::Ready(Arc::new(document)),
             None => Loadable::Error(
@@ -2230,9 +2212,9 @@ fn build_conflict_markdown_preview_documents(
         }
     };
     ThreeWaySides {
-        base: build(sources.base.as_ref()),
-        ours: build(sources.ours.as_ref()),
-        theirs: build(sources.theirs.as_ref()),
+        base: build(&sources.base),
+        ours: build(&sources.ours),
+        theirs: build(&sources.theirs),
     }
 }
 

@@ -303,7 +303,7 @@ pub(super) fn reduce(
             request,
             path,
             *result,
-            conflict_session.map(|session| *session),
+            conflict_session,
         ),
         InternalMsg::WorktreesLoaded {
             repo_id,

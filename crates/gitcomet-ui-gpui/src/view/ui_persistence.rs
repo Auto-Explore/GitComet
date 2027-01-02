@@ -75,7 +75,10 @@ impl GitCometView {
             size: window_dimensions(size),
             sidebar_width: ui_scale::stored_design_units(Some(self.sidebar_width_design)),
             details_width: ui_scale::stored_design_units(Some(self.details_width_design)),
-            sidebar_collapsed: self.sidebar_collapsed,
+            // A merge folds the sidebar only for as long as it is open.
+            sidebar_collapsed: self
+                .sidebar_collapsed_before_merge_view
+                .unwrap_or(self.sidebar_collapsed),
             change_tracking_height,
             untracked_height,
         }

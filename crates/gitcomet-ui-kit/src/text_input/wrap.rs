@@ -1,3 +1,4 @@
+use super::row_gaps::RowGaps;
 use super::shaping::*;
 use super::*;
 
@@ -45,6 +46,13 @@ impl WrapProjection {
         self.total
     }
 
+    pub(super) fn rows_of_line(&self, line: usize) -> usize {
+        let Some(&start) = self.starts.get(line) else {
+            return 1;
+        };
+        self.starts.get(line + 1).copied().unwrap_or(self.total) - start
+    }
+
     /// First visual row of each logical line. Empty for a one-to-one fallback.
     pub fn line_starts(&self) -> &[usize] {
         &self.starts
@@ -69,13 +77,20 @@ impl WrapProjection {
 pub(super) struct WrapGeometry {
     generation: u64,
     projection: std::cell::OnceCell<WrapProjection>,
-    offsets: Option<(Pixels, Pixels, Arc<[Pixels]>)>,
+    offsets: std::cell::RefCell<Option<MeasuredOffsets>>,
+}
+
+/// The offsets of one generation, with the metrics they were summed from.
+struct MeasuredOffsets {
+    line_height: Pixels,
+    first_gap: Pixels,
+    offsets: Arc<[Pixels]>,
 }
 
 impl super::state::WrapState {
     pub(super) fn invalidate_geometry(&mut self) {
         self.geometry.projection.take();
-        self.geometry.offsets = None;
+        self.geometry.offsets.take();
         self.geometry.generation = self.geometry.generation.wrapping_add(1);
     }
 
@@ -88,19 +103,40 @@ impl super::state::WrapState {
         })
     }
 
-    pub(super) fn offsets(&mut self, line_height: Pixels, first_gap: Pixels) -> Arc<[Pixels]> {
-        if let Some((height, gap, offsets)) = &self.geometry.offsets
-            && *height == line_height
-            && *gap == first_gap
+    /// The top of every line. `gaps` belong to the generation: a caller that
+    /// changes them invalidates it.
+    pub(super) fn offsets(
+        &self,
+        line_height: Pixels,
+        first_gap: Pixels,
+        gaps: &RowGaps,
+    ) -> Arc<[Pixels]> {
+        if let Some(measured) = &*self.geometry.offsets.borrow()
+            && measured.line_height == line_height
+            && measured.first_gap == first_gap
         {
-            return offsets.clone();
+            return measured.offsets.clone();
         }
         let mut y = Pixels::ZERO;
+        let mut gaps = gaps.iter().peekable();
+        // The lines a fold hides sit at its top.
+        let mut fold = 0..0;
+        let mut fold_top = y;
         let offsets: Arc<[Pixels]> = self
             .row_counts
             .iter()
             .enumerate()
             .map(|(index, &count)| {
+                while let Some(gap) = gaps.next_if(|gap| gap.line == index) {
+                    if gap.hidden > 0 {
+                        fold = index..index + gap.hidden;
+                        fold_top = y;
+                    }
+                    y += gap.height;
+                }
+                if fold.contains(&index) {
+                    return fold_top;
+                }
                 let start = y;
                 y += line_height * count.max(1) as f32;
                 if index == 0 {
@@ -109,7 +145,11 @@ impl super::state::WrapState {
                 start
             })
             .collect();
-        self.geometry.offsets = Some((line_height, first_gap, offsets.clone()));
+        *self.geometry.offsets.borrow_mut() = Some(MeasuredOffsets {
+            line_height,
+            first_gap,
+            offsets: offsets.clone(),
+        });
         offsets
     }
 }
@@ -216,24 +256,6 @@ pub(super) fn byte_range_for_line_range<S: LineStartLookup + ?Sized>(
         .unwrap_or(text_len)
         .min(text_len);
     start.min(end)..end.max(start)
-}
-
-pub(super) fn provider_prefetch_byte_range_for_visible_window<S: LineStartLookup + ?Sized>(
-    line_starts: &S,
-    text_len: usize,
-    line_count: usize,
-    line_height: Pixels,
-    visible_top: Pixels,
-    visible_bottom: Pixels,
-) -> Range<usize> {
-    let line_range = visible_plain_line_range(
-        line_count,
-        line_height,
-        visible_top,
-        visible_bottom,
-        TEXT_INPUT_PROVIDER_PREFETCH_GUARD_ROWS,
-    );
-    byte_range_for_line_range(line_starts, text_len, line_range)
 }
 
 pub(super) fn wrapped_line_index_for_y(y_offsets: &[Pixels], local_y: Pixels) -> usize {

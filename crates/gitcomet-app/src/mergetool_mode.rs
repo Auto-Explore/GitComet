@@ -40,23 +40,50 @@ fn run_mergetool_with_filesystem(
     filesystem: &mut Filesystem,
 ) -> Result<MergetoolRunResult, String> {
     let path = &config.merged;
-    crate::cli::validate_existing_merged_output_path(path)?;
-    let write_error = |error| {
-        format!(
-            "Failed to write merged output to {}: {error}",
-            path.display()
-        )
-    };
-    let expected = match DiskVersion::read_file(path, u64::MAX) {
-        Ok(version) => Some(version),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(write_error(error)),
-    };
+    let expected = merged_file_on_disk(path)?;
     let (bytes, result) = merge_output(config)?;
     filesystem
         .save_merge(path, &bytes, expected.as_ref())
-        .map_err(write_error)?;
+        .map_err(|error| write_error(path, &error))?;
     Ok(result)
+}
+
+/// Merge `file` of `worktree` without a window, as `--gui --auto` asks for. A
+/// merge that leaves conflicts is not written, since the window opens for it.
+/// Any other is written as the window writes its files, so never outside of the
+/// worktree.
+#[cfg(any(test, feature = "ui-gpui-runtime"))]
+pub(crate) fn merge_without_window(
+    config: &MergetoolConfig,
+    worktree: &Path,
+    file: &Path,
+) -> Result<MergetoolRunResult, String> {
+    let path = worktree.join(file);
+    let expected = merged_file_on_disk(&path)?;
+    let (bytes, result) = merge_output(config)?;
+    if result.exit_code == exit_code::SUCCESS {
+        Filesystem::default()
+            .save_merge_in(worktree, &path, &bytes, expected.as_ref())
+            .map_err(|error| write_error(&path, &error))?;
+    }
+    Ok(result)
+}
+
+/// The merged file as it is before the merge, if there is one.
+fn merged_file_on_disk(path: &Path) -> Result<Option<DiskVersion>, String> {
+    crate::cli::validate_existing_merged_output_path(path)?;
+    match DiskVersion::read_file(path, u64::MAX) {
+        Ok(version) => Ok(Some(version)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(write_error(path, &error)),
+    }
+}
+
+fn write_error(path: &Path, error: &std::io::Error) -> String {
+    format!(
+        "Failed to write merged output to {}: {error}",
+        path.display()
+    )
 }
 
 fn merge_output(config: &MergetoolConfig) -> Result<(Vec<u8>, MergetoolRunResult), String> {

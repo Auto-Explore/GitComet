@@ -350,21 +350,9 @@ impl PopoverHost {
                 },
                 cx,
             ),
-            PopoverKind::CommitShaLinkMenu {
-                repo_id,
-                commit_id,
-                edit_message,
-            } => self.context_menu_view(
-                PopoverKind::CommitShaLinkMenu {
-                    repo_id,
-                    commit_id,
-                    edit_message,
-                },
-                cx,
-            ),
-            PopoverKind::MergetoolSettingsMenu => {
-                self.context_menu_view(PopoverKind::MergetoolSettingsMenu, cx)
-            }
+            kind @ (PopoverKind::CommitShaLinkMenu { .. }
+            | PopoverKind::MergetoolSettingsMenu
+            | PopoverKind::MergeHeaderMenu(_)) => self.context_menu_view(kind, cx),
             PopoverKind::TerminalMenu {
                 repo_id,
                 session_seq,
@@ -381,6 +369,7 @@ impl PopoverHost {
                 self.context_menu_view(PopoverKind::HistoryBranchFilter { repo_id }, cx)
             }
             PopoverKind::HistoryAuthorFilter { repo_id } => author_filter::panel(self, repo_id, cx),
+            PopoverKind::MergeConflicts => merge_conflicts::panel(self, cx),
             PopoverKind::TextFormatMenu { section } => {
                 self.context_menu_view(PopoverKind::TextFormatMenu { section }, cx)
             }
@@ -447,67 +436,8 @@ impl PopoverHost {
             ),
             kind @ (PopoverKind::DiffHunkMenu { .. }
             | PopoverKind::DiffStructuralMenu { .. }
-            | PopoverKind::DiffEditorMenu { .. }) => self.context_menu_view(kind, cx),
-            PopoverKind::ConflictResolverInputRowMenu {
-                line_label,
-                line_target,
-                chunk_label,
-                chunk_target,
-            } => self.context_menu_view(
-                PopoverKind::ConflictResolverInputRowMenu {
-                    line_label,
-                    line_target,
-                    chunk_label,
-                    chunk_target,
-                },
-                cx,
-            ),
-            PopoverKind::ConflictResolverChunkMenu {
-                conflict_ix,
-                has_base,
-                is_three_way,
-                selected_choices,
-                output_line_ix,
-                split_selection_rows,
-                join_previous_region,
-                join_next_region,
-                alignment_marked_columns,
-                has_manual_alignments,
-                output_is_protected,
-            } => self.context_menu_view(
-                PopoverKind::ConflictResolverChunkMenu {
-                    conflict_ix,
-                    has_base,
-                    is_three_way,
-                    selected_choices,
-                    output_line_ix,
-                    split_selection_rows,
-                    join_previous_region,
-                    join_next_region,
-                    alignment_marked_columns,
-                    has_manual_alignments,
-                    output_is_protected,
-                },
-                cx,
-            ),
-            PopoverKind::ConflictResolverOutputMenu {
-                cursor_line,
-                selected_text,
-                has_source_a,
-                has_source_b,
-                has_source_c,
-                is_three_way,
-            } => self.context_menu_view(
-                PopoverKind::ConflictResolverOutputMenu {
-                    cursor_line,
-                    selected_text,
-                    has_source_a,
-                    has_source_b,
-                    has_source_c,
-                    is_three_way,
-                },
-                cx,
-            ),
+            | PopoverKind::DiffEditorMenu { .. }
+            | PopoverKind::MergeMenu { .. }) => self.context_menu_view(kind, cx),
             PopoverKind::StatusFileMenu {
                 repo_id,
                 area,

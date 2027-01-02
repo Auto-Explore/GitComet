@@ -885,15 +885,15 @@ fn commit_file_row_presentation_cache_handles_empty_file_lists() {
     assert!(Arc::ptr_eq(&first, &second));
 }
 
-/// The resolver's text is shaped from `window.rem_size()`, so its row box and
+/// An editor's text is shaped from `window.rem_size()`, so its row box and
 /// line-number cell have to grow with UI scale too -- a flat 20px row holds a
 /// 41px line box at 200% and spills into the row below.
 #[test]
-fn conflict_row_geometry_scales_with_ui_scale() {
+fn editor_row_geometry_scales_with_ui_scale() {
     for percent in [80, 100, 150, 200] {
         let factor = percent as f32 / 100.0;
         let height: f32 = AppTheme::gitcomet_dark().editor_row_height(percent).into();
-        let line_no: f32 = conflict_line_no_width(percent).into();
+        let line_no: f32 = documents::editor::line_number_width(1_234, percent).into();
         let base = crate::appearance::Appearance::default().editor_line_height();
         assert!(
             (height - base * factor).abs() < 0.01,
@@ -901,7 +901,7 @@ fn conflict_row_geometry_scales_with_ui_scale() {
             base * factor,
         );
         // Also measured at the editor font, so anchor it at 100%.
-        let line_no_base: f32 = conflict_line_no_width(100).into();
+        let line_no_base: f32 = documents::editor::line_number_width(1_234, 100).into();
         assert!(
             (line_no - line_no_base * factor).abs() < 0.01,
             "line-number width at {percent}% should be {}, got {line_no}",
@@ -921,16 +921,21 @@ fn conflict_row_geometry_scales_with_ui_scale() {
     );
 }
 
-/// The conflict rows and the diff rows are the same 20px design row; keeping the
-/// two helpers in agreement is what stops the resolver drifting away from the
-/// diff view it sits beside.
+/// A two-digit floor keeps a short file's numbers from sitting flush against
+/// the edge of the gutter, and it has to survive scaling.
 #[test]
-fn conflict_row_height_matches_the_diff_row_height() {
-    for percent in crate::ui_scale::UI_SCALE_PRESETS.iter().copied() {
+fn a_line_number_cell_keeps_room_for_two_digits_at_every_scale() {
+    use documents::editor::line_number_width;
+
+    for percent in [80, 100, 150, 200] {
         assert_eq!(
-            AppTheme::gitcomet_dark().editor_row_height(percent),
-            AppTheme::gitcomet_dark().editor_row_height(percent),
-            "conflict and diff rows disagree at {percent}%"
+            line_number_width(1, percent),
+            line_number_width(42, percent),
+            "one- and two-line files should share a cell width at {percent}%"
+        );
+        assert!(
+            line_number_width(100, percent) > line_number_width(42, percent),
+            "a three-digit file should widen the cell at {percent}%"
         );
     }
 }

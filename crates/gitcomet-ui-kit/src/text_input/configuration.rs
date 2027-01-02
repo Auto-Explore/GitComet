@@ -1,3 +1,4 @@
+use super::row_gaps::RowGaps;
 use super::state::*;
 use super::*;
 use palette::IntoColor as _;
@@ -47,6 +48,7 @@ impl TextInput {
             tab_size: TEXT_INPUT_WRAP_TAB_STOP_COLUMNS,
             hard_wrap_column: None,
             guide_column: None,
+            reveal_whitespace: false,
             style: TextInputStyle::from_theme(AppTheme::gitcomet_dark()),
             line_height_override: None,
             appearance_metrics: crate::appearance::current(cx),
@@ -57,6 +59,7 @@ impl TextInput {
             highlight: HighlightState::new(),
             layout: LayoutState::new(),
             wrap: WrapState::new(),
+            row_gaps: RowGaps::default(),
             content_width_cache: None,
             selection: SelectionState::new(),
             interaction: InteractionState::new(),
@@ -523,6 +526,15 @@ impl TextInput {
         cx.notify();
     }
 
+    /// Keep this much free at the end of every wrapped row, for what the host
+    /// draws there. It is still a part of the text to click in.
+    pub fn set_wrap_margin(&mut self, margin: Pixels, cx: &mut Context<Self>) {
+        if self.wrap.margin != margin {
+            self.wrap.margin = margin;
+            cx.notify();
+        }
+    }
+
     pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
         if self.masked == masked {
             return;
@@ -533,6 +545,11 @@ impl TextInput {
             self.request_wrap_recompute();
         }
         cx.notify();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn tab_size(&self) -> usize {
+        self.tab_size
     }
 
     /// Columns a tab advances to. Tabs stay tab characters in the text.
@@ -570,6 +587,21 @@ impl TextInput {
             return;
         }
         self.guide_column = column;
+        cx.notify();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reveals_whitespace(&self) -> bool {
+        self.reveal_whitespace
+    }
+
+    /// Mark spaces, tabs and the ends of lines.
+    pub fn set_reveal_whitespace(&mut self, reveal: bool, cx: &mut Context<Self>) {
+        if self.reveal_whitespace == reveal {
+            return;
+        }
+        self.reveal_whitespace = reveal;
+        self.bump_shape_style_epoch_preserving_wrap_rows();
         cx.notify();
     }
 

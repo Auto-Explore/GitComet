@@ -401,30 +401,6 @@ fn perf_budgets_include_open_repo_targets() {
 }
 
 #[test]
-fn perf_budgets_include_streamed_conflict_provider_targets() {
-    let labels = PERF_BUDGETS
-        .iter()
-        .map(|spec| spec.label)
-        .collect::<Vec<_>>();
-    assert!(labels.contains(&"conflict_streamed_provider/index_build"));
-    assert!(labels.contains(&"conflict_streamed_provider/first_page/200"));
-    assert!(labels.contains(&"conflict_streamed_provider/first_page_cache_hit/200"));
-    assert!(labels.contains(&"conflict_streamed_provider/deep_scroll_90pct/200"));
-    assert!(labels.contains(&"conflict_streamed_provider/search_rare_text"));
-}
-
-#[test]
-fn perf_budgets_include_streamed_resolved_output_targets() {
-    let labels = PERF_BUDGETS
-        .iter()
-        .map(|spec| spec.label)
-        .collect::<Vec<_>>();
-    assert!(labels.contains(&"conflict_streamed_resolved_output/projection_build"));
-    assert!(labels.contains(&"conflict_streamed_resolved_output/window/200"));
-    assert!(labels.contains(&"conflict_streamed_resolved_output/deep_window_90pct/200"));
-}
-
-#[test]
 fn perf_budgets_include_repo_switch_targets() {
     let labels = PERF_BUDGETS
         .iter()
@@ -497,14 +473,28 @@ fn perf_budgets_include_status_multi_select_targets() {
 }
 
 #[test]
-fn perf_budgets_include_merge_open_bootstrap_targets() {
+fn perf_budgets_include_merge_tool_targets() {
     let labels = PERF_BUDGETS
         .iter()
         .map(|spec| spec.label)
         .collect::<Vec<_>>();
-    assert!(labels.contains(&"merge_open_bootstrap/large_streamed"));
-    assert!(labels.contains(&"merge_open_bootstrap/many_conflicts"));
-    assert!(labels.contains(&"merge_open_bootstrap/50k_lines_500_conflicts_streamed"));
+    for step in [
+        "open",
+        "show",
+        "scroll",
+        "decide",
+        "type",
+        "fold",
+        "search",
+        "save",
+        "wrap",
+        "scroll_wrapped",
+    ] {
+        for size in ["small", "large"] {
+            let label = format!("merge_tool/{step}/{size}");
+            assert!(labels.contains(&label.as_str()), "{label}");
+        }
+    }
 }
 
 #[test]
@@ -764,49 +754,14 @@ fn structural_budgets_include_status_select_diff_open_targets() {
 }
 
 #[test]
-fn structural_budgets_include_merge_open_bootstrap_targets() {
+fn structural_budgets_include_merge_tool_targets() {
     let specs = STRUCTURAL_BUDGETS
         .iter()
         .map(|spec| (spec.bench, spec.metric))
         .collect::<Vec<_>>();
-    // large_streamed
-    assert!(specs.contains(&("merge_open_bootstrap/large_streamed", "trace_event_count")));
-    assert!(specs.contains(&(
-        "merge_open_bootstrap/large_streamed",
-        "rendering_mode_streamed"
-    )));
-    assert!(specs.contains(&(
-        "merge_open_bootstrap/large_streamed",
-        "full_output_generated"
-    )));
-    assert!(specs.contains(&("merge_open_bootstrap/large_streamed", "diff_row_count")));
-    assert!(specs.contains(&(
-        "merge_open_bootstrap/large_streamed",
-        "resolved_output_line_count"
-    )));
-    // many_conflicts
-    assert!(specs.contains(&("merge_open_bootstrap/many_conflicts", "trace_event_count")));
-    assert!(specs.contains(&(
-        "merge_open_bootstrap/many_conflicts",
-        "conflict_block_count"
-    )));
-    assert!(specs.contains(&(
-        "merge_open_bootstrap/many_conflicts",
-        "full_output_generated"
-    )));
-    // 50k_lines_500_conflicts_streamed
-    assert!(specs.contains(&(
-        "merge_open_bootstrap/50k_lines_500_conflicts_streamed",
-        "trace_event_count"
-    )));
-    assert!(specs.contains(&(
-        "merge_open_bootstrap/50k_lines_500_conflicts_streamed",
-        "conflict_block_count"
-    )));
-    assert!(specs.contains(&(
-        "merge_open_bootstrap/50k_lines_500_conflicts_streamed",
-        "resolved_output_line_count"
-    )));
+    for metric in ["lines", "changes", "conflicts"] {
+        assert!(specs.contains(&("merge_tool/open/large", metric)));
+    }
 }
 
 #[test]
@@ -1495,50 +1450,6 @@ fn structural_budgets_include_staging_targets() {
     assert!(specs.contains(&(
         "staging/stage_unstage_interleaved_1k_files",
         "ops_rev_delta"
-    )));
-}
-
-#[test]
-fn timing_budgets_include_undo_redo_targets() {
-    let labels: Vec<&str> = PERF_BUDGETS.iter().map(|spec| spec.label).collect();
-    assert!(labels.contains(&"undo_redo/conflict_resolution_deep_stack"));
-    assert!(labels.contains(&"undo_redo/conflict_resolution_undo_replay_50_steps"));
-}
-
-#[test]
-fn structural_budgets_include_undo_redo_targets() {
-    let specs = STRUCTURAL_BUDGETS
-        .iter()
-        .map(|spec| (spec.bench, spec.metric))
-        .collect::<Vec<_>>();
-    assert!(specs.contains(&("undo_redo/conflict_resolution_deep_stack", "region_count")));
-    assert!(specs.contains(&(
-        "undo_redo/conflict_resolution_deep_stack",
-        "apply_dispatches"
-    )));
-    assert!(specs.contains(&(
-        "undo_redo/conflict_resolution_deep_stack",
-        "conflict_rev_delta"
-    )));
-    assert!(specs.contains(&(
-        "undo_redo/conflict_resolution_undo_replay_50_steps",
-        "region_count"
-    )));
-    assert!(specs.contains(&(
-        "undo_redo/conflict_resolution_undo_replay_50_steps",
-        "apply_dispatches"
-    )));
-    assert!(specs.contains(&(
-        "undo_redo/conflict_resolution_undo_replay_50_steps",
-        "reset_dispatches"
-    )));
-    assert!(specs.contains(&(
-        "undo_redo/conflict_resolution_undo_replay_50_steps",
-        "replay_dispatches"
-    )));
-    assert!(specs.contains(&(
-        "undo_redo/conflict_resolution_undo_replay_50_steps",
-        "conflict_rev_delta"
     )));
 }
 
@@ -2448,65 +2359,12 @@ fn structural_budgets_include_text_model_fragmented_edits_targets() {
 }
 
 #[test]
-fn timing_budgets_include_pre_existing_resolved_output_targets() {
+fn timing_budgets_include_conflict_load_targets() {
     let labels: Vec<&str> = PERF_BUDGETS.iter().map(|spec| spec.label).collect();
-    assert!(labels.contains(&"resolved_output_recompute_incremental/full_recompute"));
-    assert!(labels.contains(&"resolved_output_recompute_incremental/incremental_recompute"));
-}
-
-#[test]
-fn structural_budgets_include_pre_existing_resolved_output_targets() {
-    let specs = STRUCTURAL_BUDGETS
-        .iter()
-        .map(|spec| (spec.bench, spec.metric))
-        .collect::<Vec<_>>();
-    assert!(specs.contains(&(
-        "resolved_output_recompute_incremental/full_recompute",
-        "outline_rows"
-    )));
-    assert!(specs.contains(&(
-        "resolved_output_recompute_incremental/full_recompute",
-        "recomputed_rows"
-    )));
-    assert!(specs.contains(&(
-        "resolved_output_recompute_incremental/full_recompute",
-        "manual_rows"
-    )));
-    assert!(specs.contains(&(
-        "resolved_output_recompute_incremental/incremental_recompute",
-        "dirty_rows"
-    )));
-    assert!(specs.contains(&(
-        "resolved_output_recompute_incremental/incremental_recompute",
-        "recomputed_rows"
-    )));
-    assert!(specs.contains(&(
-        "resolved_output_recompute_incremental/incremental_recompute",
-        "fallback_full_recompute"
-    )));
-}
-
-#[test]
-fn timing_budgets_include_pre_existing_conflict_extra_targets() {
-    let labels: Vec<&str> = PERF_BUDGETS.iter().map(|spec| spec.label).collect();
-    assert!(labels.contains(&"conflict_three_way_prepared_syntax_scroll/style_window/200"));
-    assert!(labels.contains(&"conflict_three_way_visible_map_build/linear_two_pointer"));
-    assert!(labels.contains(&"conflict_three_way_visible_map_build/legacy_find_scan"));
     assert!(labels.contains(&"conflict_load_duplication/shared_payload_forwarding/low_density"));
     assert!(labels.contains(&"conflict_load_duplication/duplicated_text_and_bytes/low_density"));
     assert!(labels.contains(&"conflict_load_duplication/shared_payload_forwarding/high_density"));
     assert!(labels.contains(&"conflict_load_duplication/duplicated_text_and_bytes/high_density"));
-    assert!(labels.contains(&"conflict_two_way_diff_build/full_file/low_density"));
-    assert!(labels.contains(&"conflict_two_way_diff_build/block_local/low_density"));
-    assert!(labels.contains(&"conflict_two_way_diff_build/full_file/high_density"));
-    assert!(labels.contains(&"conflict_two_way_diff_build/block_local/high_density"));
-    assert!(labels.contains(&"conflict_two_way_word_highlights/full_file/low_density"));
-    assert!(labels.contains(&"conflict_two_way_word_highlights/block_local/low_density"));
-    assert!(labels.contains(&"conflict_two_way_word_highlights/full_file/high_density"));
-    assert!(labels.contains(&"conflict_two_way_word_highlights/block_local/high_density"));
-    assert!(labels.contains(&"conflict_resolved_output_gutter_scroll/window_100"));
-    assert!(labels.contains(&"conflict_resolved_output_gutter_scroll/window_200"));
-    assert!(labels.contains(&"conflict_resolved_output_gutter_scroll/window_400"));
 }
 
 fn write_estimate_file(root: &Path, relative_path: &str, mean: f64, upper: f64) {

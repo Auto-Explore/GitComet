@@ -11,7 +11,6 @@ use gitcomet_core::domain::FileStatusKind;
 use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, RepoSpec};
 use gitcomet_core::error::{GitFailure, GitFailureId};
 use gitcomet_core::services::{MergeFastForward, PullMode, RemoteUrlKind, ResetMode};
-use std::path::Path;
 
 fn repo_state(id: u64) -> RepoState {
     RepoState::new_opening(
@@ -568,37 +567,6 @@ fn command_and_action_logs_use_expected_stderr_and_keep_history() {
     assert_eq!(repo.feedback.command_log.len(), 201);
     assert_eq!(repo.feedback.command_log_seq, 2);
     assert_eq!(repo.feedback.command_log[0].command, "cmd-0");
-}
-
-#[test]
-fn conflict_autosolve_summary_covers_mode_and_detail_variants() {
-    let history_summary = conflict_autosolve_telemetry_summary(
-        ConflictAutosolveMode::History,
-        Some(Path::new("conflict.txt")),
-        6,
-        3,
-        4,
-        1,
-        ConflictAutosolveStats {
-            history: 2,
-            ..ConflictAutosolveStats::default()
-        },
-    );
-    assert!(history_summary.contains("(history)"));
-    assert!(history_summary.contains("history=2"));
-    assert!(history_summary.contains("in conflict.txt"));
-
-    let safe_summary = conflict_autosolve_telemetry_summary(
-        ConflictAutosolveMode::Safe,
-        None,
-        1,
-        1,
-        1,
-        1,
-        ConflictAutosolveStats::default(),
-    );
-    assert!(safe_summary.contains("(safe)"));
-    assert!(safe_summary.contains("details=none"));
 }
 
 #[test]

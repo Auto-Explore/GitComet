@@ -1133,7 +1133,15 @@ fn merge_view_temporarily_collapses_and_restores_sidebar(cx: &mut gpui::TestAppC
         FileStatusKind::Conflicted,
     )));
     sync_view_snapshot(cx, &view);
+    let remembered = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            view.read(app)
+                .current_workspace_layout(app)
+                .sidebar_collapsed
+        })
+    };
     cx.update(|_window, app| assert!(view.read(app).sidebar_collapsed));
+    assert!(!remembered(cx), "the next window opens with the sidebar");
 
     store.replace_snapshot_for_test(Arc::new(state_with_active_diff(
         "src/normal.rs",
@@ -1145,6 +1153,7 @@ fn merge_view_temporarily_collapses_and_restores_sidebar(cx: &mut gpui::TestAppC
     cx.update(|_window, app| {
         view.update(app, |this, cx| this.set_sidebar_collapsed(true, cx));
     });
+    assert!(remembered(cx));
     store.replace_snapshot_for_test(Arc::new(state_with_active_diff(
         "src/conflict.rs",
         FileStatusKind::Conflicted,

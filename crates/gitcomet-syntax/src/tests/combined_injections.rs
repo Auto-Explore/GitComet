@@ -1115,7 +1115,6 @@ fn live_and_prepared_agree_on_a_pair_inside_a_combined_layer() {
     let live = LiveSyntaxDocument::new(
         DiffSyntaxLanguage::Jinja,
         gitcomet_text::rope::Rope::from_text(text),
-        Vec::new().into(),
         None,
     )
     .expect("jinja live document should build");

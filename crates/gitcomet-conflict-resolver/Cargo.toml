@@ -1,6 +1,6 @@
 [package]
 name = "gitcomet-conflict-resolver"
-description = "The conflict resolver's model: marker parsing, two- and three-way projections, navigation, provenance, autosolve summaries and word highlights."
+description = "The merge tool's model: a file with conflicts as changes that are decided one by one."
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -11,15 +11,9 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
-[features]
-test-support = []
-benchmarks = []
-
 [dependencies]
 gitcomet-core = { workspace = true }
 gitcomet-text = { workspace = true }
-gpui_shared_string = { workspace = true }
 gpui_sum_tree = { workspace = true }
 memchr = { workspace = true }
 rustc-hash = { workspace = true }
-smallvec = { workspace = true }

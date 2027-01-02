@@ -906,11 +906,10 @@ impl StandaloneBuffer {
         let source_len = snapshot.len();
         let heuristic_rope = rope.clone();
         let provider = crate::kit::HighlightProvider::with_pending(
-            move |range: std::ops::Range<usize>| {
-                crate::kit::HighlightProviderResult {
+            move |range: std::ops::Range<usize>| crate::kit::HighlightProviderResult {
                 highlights: language
                     .map(|language| {
-                        panes::diff::helpers::presentation::resolved_output_heuristic_highlights_for_range(
+                        panes::diff::helpers::editor_syntax::line_highlights_in_range(
                             theme,
                             &heuristic_rope,
                             language,
@@ -919,7 +918,6 @@ impl StandaloneBuffer {
                     })
                     .unwrap_or_default(),
                 pending: false,
-            }
             },
             || 0,
             || false,
@@ -933,7 +931,7 @@ impl StandaloneBuffer {
                     .timer(Duration::from_millis(120))
                     .await;
                 let syntax = crate::ui_runtime::background_compute(move || {
-                    rows::LiveSyntaxDocument::new(language, rope, Arc::default(), None)
+                    rows::LiveSyntaxDocument::new(language, rope, None)
                 })
                 .await;
                 let _ = view.update(cx, |this, cx| {

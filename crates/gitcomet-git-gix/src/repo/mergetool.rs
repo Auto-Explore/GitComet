@@ -122,7 +122,10 @@ impl GixRepo {
                 // Validate textual merged output and refuse staging if conflict
                 // markers are still present.
                 if let Ok(merged_text) = std::str::from_utf8(&bytes) {
-                    let validation = validate_conflict_resolution_text(merged_text);
+                    // Unreadable attributes read as none.
+                    let attributes = self.text_attributes_impl(path).unwrap_or_default();
+                    let validation =
+                        validate_conflict_resolution_text(merged_text, attributes.marker_size);
                     if validation.has_conflict_markers {
                         return Err(Error::new(ErrorKind::Backend(format!(
                             "Mergetool '{tool_name}' left unresolved conflict markers in {} ({} marker lines); refusing to stage",

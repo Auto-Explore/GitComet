@@ -440,14 +440,13 @@ fn focused_mergetool_bounds_persist_legacy_size(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let config = GitCometViewConfig {
         view_mode: GitCometViewMode::FocusedMergetool,
-        focused_mergetool: Some(FocusedMergetoolViewConfig {
+        focused_mergetool: Some(crate::FocusedMergetoolConfig {
             repo_path: PathBuf::from("/tmp/gitcomet-focused-bounds-repo"),
             conflicted_file_path: PathBuf::from("conflicted.txt"),
-            labels: FocusedMergetoolLabels {
-                local: "LOCAL".to_string(),
-                remote: "REMOTE".to_string(),
-                base: "BASE".to_string(),
-            },
+            label_local: "LOCAL".to_string(),
+            label_remote: "REMOTE".to_string(),
+            label_base: "BASE".to_string(),
+            loose_sides: None,
         }),
         ..GitCometViewConfig::default()
     };
@@ -741,14 +740,13 @@ fn focused_bootstrap(
     repo_path: PathBuf,
     conflicted_file_path: PathBuf,
 ) -> FocusedMergetoolBootstrap {
-    FocusedMergetoolBootstrap::from_view_config(FocusedMergetoolViewConfig {
+    FocusedMergetoolBootstrap::for_file(&crate::FocusedMergetoolConfig {
         repo_path,
         conflicted_file_path,
-        labels: FocusedMergetoolLabels {
-            local: "LOCAL".to_string(),
-            remote: "REMOTE".to_string(),
-            base: "BASE".to_string(),
-        },
+        label_local: "LOCAL".to_string(),
+        label_remote: "REMOTE".to_string(),
+        label_base: "BASE".to_string(),
+        loose_sides: None,
     })
 }
 
@@ -795,7 +793,10 @@ fn focused_mergetool_bootstrap_selects_worktree_diff_target() {
 #[test]
 fn focused_mergetool_bootstrap_loads_conflict_file_after_diff_target() {
     let repo = normalize_bootstrap_repo_path(PathBuf::from("/repo"));
-    let bootstrap = focused_bootstrap(repo.clone(), repo.join("src/conflict.txt"));
+    let bootstrap = FocusedMergetoolBootstrap {
+        is_selected: true,
+        ..focused_bootstrap(repo.clone(), repo.join("src/conflict.txt"))
+    };
     let mut state = AppState {
         active_repo: Some(RepoId(1)),
         ..AppState::test_default()
@@ -820,7 +821,7 @@ fn focused_mergetool_bootstrap_loads_conflict_file_after_diff_target() {
 #[test]
 fn focused_mergetool_bootstrap_completes_after_conflict_file_target_set() {
     let repo = normalize_bootstrap_repo_path(PathBuf::from("/repo"));
-    let bootstrap = focused_bootstrap(repo.clone(), repo.join("src/conflict.txt"));
+    let mut bootstrap = focused_bootstrap(repo.clone(), repo.join("src/conflict.txt"));
     let mut state = AppState {
         active_repo: Some(RepoId(1)),
         ..AppState::test_default()
@@ -835,6 +836,13 @@ fn focused_mergetool_bootstrap_completes_after_conflict_file_target_set() {
     repo_state.conflict_state.conflict_file = Loadable::Loading;
     state.repos.push(repo_state);
 
+    // The state can be from before another file was chosen.
+    let action = focused_mergetool_bootstrap_action(&state, &bootstrap);
+    assert!(matches!(
+        action,
+        Some(FocusedMergetoolBootstrapAction::SelectConflictDiff { .. })
+    ));
+    bootstrap.is_selected = true;
     assert_eq!(
         focused_mergetool_bootstrap_action(&state, &bootstrap),
         Some(FocusedMergetoolBootstrapAction::Complete)

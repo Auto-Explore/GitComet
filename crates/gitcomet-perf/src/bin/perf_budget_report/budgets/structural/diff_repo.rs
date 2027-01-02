@@ -227,19 +227,6 @@ pub(crate) const STRUCTURAL_BUDGETS: &[StructuralBudgetSpec] = &[
         comparator: StructuralBudgetComparator::Exactly,
         threshold: 0.0,
     },
-    // Conflict compare first window structural budgets.
-    StructuralBudgetSpec {
-        bench: "diff_open_conflict_compare_first_window/200",
-        metric: "rows_rendered",
-        comparator: StructuralBudgetComparator::AtLeast,
-        threshold: 200.0,
-    },
-    StructuralBudgetSpec {
-        bench: "diff_open_conflict_compare_first_window/200",
-        metric: "conflict_count",
-        comparator: StructuralBudgetComparator::AtLeast,
-        threshold: 1.0,
-    },
     StructuralBudgetSpec {
         bench: "open_repo/balanced",
         metric: "commit_count",

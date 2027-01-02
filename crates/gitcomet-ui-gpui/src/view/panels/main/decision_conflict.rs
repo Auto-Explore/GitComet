@@ -1,5 +1,4 @@
 use super::*;
-use gitcomet_core::services::ConflictSide;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct DecisionRestoreAvailability {
@@ -64,6 +63,7 @@ impl DiffRenderer {
         let restore_theirs_path = path.clone();
         let mergetool_path = path.clone();
         let focused_mergetool = self.view_mode == GitCometViewMode::FocusedMergetool;
+        let then = self.next_or_close(cx);
 
         let action_section = div()
             .flex()
@@ -73,21 +73,14 @@ impl DiffRenderer {
                 components::Button::new(
                     "decision_accept_delete",
                     if focused_mergetool {
-                        "Accept Deletion & close"
+                        format!("Accept Deletion & {then}")
                     } else {
-                        "Accept Deletion"
+                        "Accept Deletion".to_string()
                     },
                 )
                 .style(components::ButtonStyle::Filled)
                 .on_click(theme, cx, move |this, _e, _w, cx| {
-                    if focused_mergetool {
-                        this.focused_mergetool_delete_and_exit(repo_id, &accept_path, cx);
-                        return;
-                    }
-                    this.store.dispatch(Msg::AcceptConflictDeletion {
-                        repo_id,
-                        path: accept_path.clone(),
-                    });
+                    this.accept_deletion(repo_id, accept_path.clone(), cx);
                 }),
             )
             .when(restore.has_ours, |d| {
@@ -96,27 +89,14 @@ impl DiffRenderer {
                     components::Button::new(
                         "decision_restore_ours",
                         if focused_mergetool {
-                            "Restore Ours & close"
+                            format!("Restore Ours & {then}")
                         } else {
-                            "Restore Ours"
+                            "Restore Ours".to_string()
                         },
                     )
                     .style(components::ButtonStyle::Outlined)
                     .on_click(theme, cx, move |this, _e, _w, cx| {
-                        if focused_mergetool {
-                            this.focused_mergetool_write_side_and_exit(
-                                repo_id,
-                                &p,
-                                ThreeWayColumn::Ours,
-                                cx,
-                            );
-                            return;
-                        }
-                        this.store.dispatch(Msg::CheckoutConflictSide {
-                            repo_id,
-                            path: p.clone(),
-                            side: ConflictSide::Ours,
-                        });
+                        this.take_whole_version(repo_id, p.clone(), ThreeWayColumn::Ours, cx);
                     }),
                 )
             })
@@ -126,27 +106,14 @@ impl DiffRenderer {
                     components::Button::new(
                         "decision_restore_theirs",
                         if focused_mergetool {
-                            "Restore Theirs & close"
+                            format!("Restore Theirs & {then}")
                         } else {
-                            "Restore Theirs"
+                            "Restore Theirs".to_string()
                         },
                     )
                     .style(components::ButtonStyle::Outlined)
                     .on_click(theme, cx, move |this, _e, _w, cx| {
-                        if focused_mergetool {
-                            this.focused_mergetool_write_side_and_exit(
-                                repo_id,
-                                &p,
-                                ThreeWayColumn::Theirs,
-                                cx,
-                            );
-                            return;
-                        }
-                        this.store.dispatch(Msg::CheckoutConflictSide {
-                            repo_id,
-                            path: p.clone(),
-                            side: ConflictSide::Theirs,
-                        });
+                        this.take_whole_version(repo_id, p.clone(), ThreeWayColumn::Theirs, cx);
                     }),
                 )
             })
@@ -156,26 +123,14 @@ impl DiffRenderer {
                     components::Button::new(
                         "decision_restore_base",
                         if focused_mergetool {
-                            "Restore Base & close"
+                            format!("Restore Base & {then}")
                         } else {
-                            "Restore from Base"
+                            "Restore from Base".to_string()
                         },
                     )
                     .style(components::ButtonStyle::Outlined)
                     .on_click(theme, cx, move |this, _e, _w, cx| {
-                        if focused_mergetool {
-                            this.focused_mergetool_write_side_and_exit(
-                                repo_id,
-                                &p,
-                                ThreeWayColumn::Base,
-                                cx,
-                            );
-                            return;
-                        }
-                        this.store.dispatch(Msg::CheckoutConflictBase {
-                            repo_id,
-                            path: p.clone(),
-                        });
+                        this.take_whole_version(repo_id, p.clone(), ThreeWayColumn::Base, cx);
                     }),
                 )
             })

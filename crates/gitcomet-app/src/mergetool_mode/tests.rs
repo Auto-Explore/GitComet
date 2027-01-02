@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_core::path_utils::canonicalize_or_original;
 
 fn write_file(path: &std::path::Path, content: &str) {
     fs::write(path, content).expect("write fixture file");
@@ -1172,6 +1173,52 @@ fn auto_mode_true_conflict_still_exits_one() {
     );
     let merged = fs::read_to_string(&config.merged).unwrap();
     assert!(merged.contains("<<<<<<<"), "output should contain markers");
+}
+
+#[test]
+fn auto_mode_leaves_a_true_conflict_to_the_window() {
+    let base = "aaa\nbbb\nccc\n";
+    let theirs = "aaa\nbbb\t\nccc\n";
+    for (ours, code, expected) in [
+        ("aaa\nbbb  \nccc\n", exit_code::SUCCESS, "aaa\nbbb  \nccc\n"),
+        ("aaa\nXXX\nccc\n", exit_code::CANCELED, "as Git left it"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut config = make_config(tmp.path(), Some(base), ours, theirs, "as Git left it");
+        config.auto = true;
+        let worktree = canonicalize_or_original(tmp.path().to_path_buf());
+        let result = merge_without_window(&config, &worktree, Path::new("merged.txt"));
+        assert_eq!(result.expect("mergetool run").exit_code, code);
+        assert_eq!(fs::read_to_string(&config.merged).unwrap(), expected);
+    }
+}
+
+/// Something can take the place of a folder after it was looked at.
+#[cfg(unix)]
+#[test]
+fn a_merge_without_a_window_stays_in_its_worktree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = canonicalize_or_original(tmp.path().to_path_buf());
+    let (worktree, outside) = (root.join("worktree"), root.join("outside"));
+    for folder in [&worktree, &outside] {
+        fs::create_dir(folder).unwrap();
+    }
+    let config = make_config(&outside, Some("base"), "both", "both", "untouched");
+    std::os::unix::fs::symlink(&outside, worktree.join("folder")).unwrap();
+    std::os::unix::fs::symlink(&worktree, root.join("link")).unwrap();
+    for (worktree, file) in [
+        (&worktree, "folder/merged.txt"),
+        (&worktree, "folder/new.txt"),
+        (&worktree, "../outside/merged.txt"),
+        (&worktree, ".git/config"),
+        (&root.join("link"), "merged.txt"),
+    ] {
+        let result = merge_without_window(&config, worktree, Path::new(file));
+        assert!(result.is_err(), "{file}");
+    }
+    assert_eq!(fs::read(&config.merged).unwrap(), b"untouched");
+    assert!(!outside.join("new.txt").exists());
+    assert_eq!(fs::read_dir(&worktree).unwrap().count(), 1);
 }
 
 #[test]

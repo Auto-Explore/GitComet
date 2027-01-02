@@ -14,6 +14,7 @@ pub(super) struct SettingsRuntimeInfo {
     pub(super) signing_tools: Option<SigningToolsState>,
     /// `None` while the `git lfs` / `git annex` probe runs.
     pub(super) large_file_tools: Option<gitcomet_core::large_file_tools::LargeFileToolsState>,
+    pub(super) git_tools: super::git_tools::GitToolsInfo,
     pub(super) environment: gitcomet_core::environment::EnvironmentSnapshot,
 }
 
@@ -275,6 +276,7 @@ impl SettingsRuntimeInfo {
             git: git_runtime_info_from_state(runtime),
             signing_tools: Some(SigningToolsState::default()),
             large_file_tools: Some(Default::default()),
+            git_tools: Default::default(),
             environment,
         }
     }

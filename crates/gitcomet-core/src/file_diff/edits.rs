@@ -375,34 +375,57 @@ pub(super) fn positional_fallback_edits<'a>(old: &[&'a str], new: &[&'a str]) ->
 }
 
 pub(crate) fn myers_edits<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Edit<'a>> {
+    myers_edits_within(old, new, usize::MAX).unwrap_or_else(|| myers_fallback_edits(old, new))
+}
+
+/// As [`myers_edits`], but `None` when the inputs differ by more than
+/// `max_edits` added and removed lines.
+///
+/// The search stores a trace that grows with the square of that number, so a
+/// caller with a cheaper alternative can bound the memory and time it spends.
+pub(crate) fn myers_edits_within<'a>(
+    old: &[&'a str],
+    new: &[&'a str],
+    max_edits: usize,
+) -> Option<Vec<Edit<'a>>> {
     // An empty side has a fully determined edit script, so take GNU diff's
     // "handle simple cases" branch instead of searching for it. The search
     // would find the same answer at depth D = max(n, m) while storing a
     // D*(D+1)/2 trace, which is gigabytes for a file-sized deletion.
     if old.is_empty() || new.is_empty() {
-        return myers_fallback_edits(old, new);
+        return Some(myers_fallback_edits(old, new));
     }
 
     // Guard against overflow: if n + m exceeds isize::MAX, use linear fallback.
     let Some(sum) = old.len().checked_add(new.len()) else {
-        return myers_fallback_edits(old, new);
+        return Some(myers_fallback_edits(old, new));
     };
     if sum > isize::MAX as usize {
-        return myers_fallback_edits(old, new);
+        return Some(myers_fallback_edits(old, new));
     }
     if sum > u32::MAX as usize {
-        return myers_fallback_edits(old, new);
+        return Some(myers_fallback_edits(old, new));
     }
 
+    let Some(v_size) = sum.checked_mul(2).and_then(|v| v.checked_add(1)) else {
+        return Some(myers_fallback_edits(old, new));
+    };
+    let (trace, last_d) = myers_trace(old, new, vec![0u32; v_size], max_edits)?;
+    Some(myers_backtrack(old, new, &trace, last_d))
+}
+
+/// The furthest reach on every diagonal at every depth of the search, and the
+/// depth that reached the end of both sides. `None` past `max_edits`.
+fn myers_trace(
+    old: &[&str],
+    new: &[&str],
+    mut v: Vec<u32>,
+    max_edits: usize,
+) -> Option<(Vec<u32>, usize)> {
     let n = old.len() as isize;
     let m = new.len() as isize;
     let max = (n + m) as usize;
     let offset = max as isize;
-
-    let Some(v_size) = max.checked_mul(2).and_then(|v| v.checked_add(1)) else {
-        return myers_fallback_edits(old, new);
-    };
-    let mut v = vec![0u32; v_size];
 
     // Compact trace: store only active diagonals per depth.
     // At depth d, active diagonals are -d, -d+2, ..., d (d+1 values).
@@ -428,6 +451,9 @@ pub(crate) fn myers_edits<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Edit<'a>>
         last_d = 0;
     } else {
         'outer: for d in 1..=max {
+            if d > max_edits {
+                return None;
+            }
             let d_isize = d as isize;
 
             // Update v in-place: at depth d, writes go to diagonals with
@@ -467,21 +493,18 @@ pub(crate) fn myers_edits<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Edit<'a>>
         }
     }
 
-    if n == 0 && m == 0 {
-        return Vec::new();
-    }
+    Some((trace, last_d))
+}
 
-    if last_d == 0 && n == m && v[offset as usize] == n as u32 {
-        return old
-            .iter()
-            .map(|&s| Edit {
-                kind: EditKind::Equal,
-                old: Some(s),
-                new: Some(s),
-            })
-            .collect();
-    }
-
+/// Follow a trace from the end of both sides back to their start.
+fn myers_backtrack<'a>(
+    old: &[&'a str],
+    new: &[&'a str],
+    trace: &[u32],
+    last_d: usize,
+) -> Vec<Edit<'a>> {
+    let n = old.len() as isize;
+    let m = new.len() as isize;
     let mut x = n;
     let mut y = m;
     let mut rev: Vec<Edit<'a>> = Vec::with_capacity(last_d + (n + m) as usize);
@@ -493,15 +516,15 @@ pub(crate) fn myers_edits<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Edit<'a>>
 
         let prev_k = if k == -d_isize
             || (k != d_isize
-                && compact_trace_get(&trace, prev_depth, k - 1)
-                    < compact_trace_get(&trace, prev_depth, k + 1))
+                && compact_trace_get(trace, prev_depth, k - 1)
+                    < compact_trace_get(trace, prev_depth, k + 1))
         {
             k + 1
         } else {
             k - 1
         };
 
-        let prev_x = compact_trace_get(&trace, prev_depth, prev_k) as isize;
+        let prev_x = compact_trace_get(trace, prev_depth, prev_k) as isize;
         let prev_y = prev_x - prev_k;
 
         while x > prev_x && y > prev_y {

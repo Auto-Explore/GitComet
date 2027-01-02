@@ -15,16 +15,12 @@ fn line_starts_for(text: &str) -> Arc<[usize]> {
     starts.into()
 }
 
-fn document(text: &str, mask: Vec<Range<usize>>) -> LiveSyntaxDocument {
-    document_in(DiffSyntaxLanguage::Rust, text, mask)
+fn document(text: &str) -> LiveSyntaxDocument {
+    document_in(DiffSyntaxLanguage::Rust, text)
 }
 
-pub(super) fn document_in(
-    language: DiffSyntaxLanguage,
-    text: &str,
-    mask: Vec<Range<usize>>,
-) -> LiveSyntaxDocument {
-    LiveSyntaxDocument::new(language, Rope::from_text(text), mask.into(), None)
+pub(super) fn document_in(language: DiffSyntaxLanguage, text: &str) -> LiveSyntaxDocument {
+    LiveSyntaxDocument::new(language, Rope::from_text(text), None)
         .unwrap_or_else(|| panic!("{language:?} live document should build"))
 }
 
@@ -41,7 +37,7 @@ pub(super) fn styles_at(
 #[test]
 fn runs_are_sorted_disjoint_and_clipped() {
     let text = "fn main() {\n    let value = 1;\n}\n";
-    let doc = document(text, Vec::new());
+    let doc = document(text);
     let snapshot = doc.snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
     let highlights = snapshot.highlights_for_byte_range(0..text.len());
 
@@ -61,7 +57,7 @@ fn runs_are_sorted_disjoint_and_clipped() {
 #[test]
 fn window_query_matches_the_same_span_of_a_full_query() {
     let text = "fn main() {\n    let value = 1;\n    let other = 2;\n}\n";
-    let doc = document(text, Vec::new());
+    let doc = document(text);
     let snapshot = doc.snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
 
     let window = 12..47;
@@ -88,7 +84,7 @@ fn occurrence_scan_crosses_rope_chunk_boundaries_without_flattening() {
         "the first name must straddle two rope chunks"
     );
 
-    let doc = document(&text, Vec::new());
+    let doc = document(&text);
     let occurrences = doc
         .snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()))
         .occurrences_at(name_start + 1);
@@ -124,7 +120,7 @@ fn occurrences_share_the_full_document_syntax_ceiling() {
 
     let first = text.find("shared_name").expect("fixture declaration");
     let second = text.rfind("shared_name").expect("fixture call");
-    let doc = document(&text, Vec::new());
+    let doc = document(&text);
     assert_eq!(
         doc.snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()))
             .occurrences_at(first + 1),
@@ -136,61 +132,9 @@ fn occurrences_share_the_full_document_syntax_ceiling() {
 }
 
 #[test]
-fn masked_placeholder_does_not_poison_following_lines() {
-    // Same document twice: once with the placeholder row masked, once with
-    // the row already replaced by spaces. Masking should make these agree.
-    let with_placeholder = "fn a() {}\n<Merge Conflict>\nfn b() -> u32 { 7 }\n";
-    let with_spaces = "fn a() {}\n                \nfn b() -> u32 { 7 }\n";
-    assert_eq!(with_placeholder.len(), with_spaces.len());
-
-    let placeholder_span = 10..26;
-    assert_eq!(
-        &with_placeholder[placeholder_span.clone()],
-        "<Merge Conflict>"
-    );
-
-    let masked = document(with_placeholder, vec![placeholder_span]);
-    let masked = masked.snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
-    let spaced = document(with_spaces, Vec::new());
-    let spaced = spaced.snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
-
-    let tail = 27..with_placeholder.len();
-    for offset in tail {
-        assert_eq!(
-            styles_at(
-                &masked.highlights_for_byte_range(0..with_placeholder.len()),
-                offset
-            ),
-            styles_at(
-                &spaced.highlights_for_byte_range(0..with_spaces.len()),
-                offset
-            ),
-            "byte {offset} after a masked placeholder should match the spaces-only parse"
-        );
-    }
-}
-
-#[test]
-fn unmasked_placeholder_is_what_masking_protects_against() {
-    // Guards the premise: without the mask the tail really does change.
-    let text = "fn a() {}\n<Merge Conflict>\nfn b() -> u32 { 7 }\n";
-    let masked = document(text, Vec::from([10..26usize; 1]))
-        .snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
-    let unmasked =
-        document(text, Vec::new()).snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
-
-    let full = 0..text.len();
-    assert_ne!(
-        masked.highlights_for_byte_range(full.clone()),
-        unmasked.highlights_for_byte_range(full),
-        "masking should change the parse; if not, the fixture stopped exercising it"
-    );
-}
-
-#[test]
 fn edit_keeps_the_document_exact() {
     let before = "fn main() {\n    let value = 1;\n}\n";
-    let mut doc = document(before, Vec::new());
+    let mut doc = document(before);
     let first_version = doc.version();
 
     // Insert "let extra = 2;\n    " at the start of the body line.
@@ -201,7 +145,6 @@ fn edit_keeps_the_document_exact() {
 
     let outcome = doc.sync(
         Rope::from_text(after),
-        Vec::new().into(),
         Some((at..at, at..at + inserted_text.len())),
         None,
     );
@@ -217,8 +160,7 @@ fn edit_keeps_the_document_exact() {
     );
 
     let incremental = doc.snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
-    let scratch = document(after, Vec::new())
-        .snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
+    let scratch = document(after).snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
     assert_eq!(
         incremental.highlights_for_byte_range(0..after.len()),
         scratch.highlights_for_byte_range(0..after.len()),
@@ -232,7 +174,7 @@ fn an_edit_past_the_size_ceiling_abandons_the_document() {
     // has to refuse too — otherwise one paste buys a full parse now and an
     // unbounded background reparse for the rest of the session.
     let before = "fn main() {}\n";
-    let mut doc = document(before, Vec::new());
+    let mut doc = document(before);
     let version_before = doc.version();
 
     let at = before.len();
@@ -244,7 +186,6 @@ fn an_edit_past_the_size_ceiling_abandons_the_document() {
         LiveSyntaxDocument::new(
             DiffSyntaxLanguage::Rust,
             Rope::from_text(after.as_str()),
-            Vec::new().into(),
             None,
         )
         .is_none(),
@@ -253,7 +194,6 @@ fn an_edit_past_the_size_ceiling_abandons_the_document() {
 
     let outcome = doc.sync(
         Rope::from_text(after.as_str()),
-        Vec::new().into(),
         Some((at..at, at..at + padding.len())),
         None,
     );
@@ -273,7 +213,7 @@ fn an_edit_past_the_size_ceiling_abandons_the_document() {
 #[test]
 fn an_edit_that_outruns_the_budget_defers_and_the_background_pass_catches_up() {
     let before = "fn main() {\n    let value = 1;\n}\n".repeat(400);
-    let mut doc = document(&before, Vec::new());
+    let mut doc = document(&before);
 
     let at = 11usize; // just inside the first body
     let inserted = "\n    let extra = 2;";
@@ -282,7 +222,6 @@ fn an_edit_that_outruns_the_budget_defers_and_the_background_pass_catches_up() {
 
     let outcome = doc.sync(
         Rope::from_text(after.as_str()),
-        Vec::new().into(),
         Some((at..at, at..at + inserted.len())),
         Some(Duration::ZERO),
     );
@@ -312,8 +251,7 @@ fn an_edit_that_outruns_the_budget_defers_and_the_background_pass_catches_up() {
     assert!(doc.background_reparse_request().is_none());
 
     let caught_up = doc.snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
-    let scratch = document(&after, Vec::new())
-        .snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
+    let scratch = document(&after).snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
     assert_eq!(
         caught_up.highlights_for_byte_range(0..400),
         scratch.highlights_for_byte_range(0..400),
@@ -334,7 +272,7 @@ fn an_edit_that_outruns_the_budget_defers_and_the_background_pass_catches_up() {
 #[test]
 fn a_wholesale_replacement_that_outruns_the_budget_is_abandoned() {
     // The empty buffer the editor blanks to before a file lands.
-    let mut doc = document("", Vec::new());
+    let mut doc = document("");
     assert!(
         doc.snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()))
             .0
@@ -348,7 +286,6 @@ fn a_wholesale_replacement_that_outruns_the_budget_is_abandoned() {
     let landed = "fn main() {\n    let value = 1;\n}\n".repeat(400);
     let outcome = doc.sync(
         Rope::from_text(landed.as_str()),
-        Vec::new().into(),
         // `None` -- the text was replaced, not edited.
         None,
         Some(Duration::ZERO),
@@ -367,7 +304,7 @@ fn a_wholesale_replacement_that_outruns_the_budget_is_abandoned() {
 #[test]
 fn a_seeded_edit_that_outruns_the_budget_still_defers() {
     let before = "fn main() {\n    let value = 1;\n}\n".repeat(400);
-    let mut doc = document(&before, Vec::new());
+    let mut doc = document(&before);
     let inserted = "\n    let extra = 2;";
     let at = 11usize;
     let mut after = before.clone();
@@ -376,7 +313,6 @@ fn a_seeded_edit_that_outruns_the_budget_still_defers() {
     assert_eq!(
         doc.sync(
             Rope::from_text(after.as_str()),
-            Vec::new().into(),
             Some((at..at, at..at + inserted.len())),
             Some(Duration::ZERO),
         ),
@@ -387,7 +323,7 @@ fn a_seeded_edit_that_outruns_the_budget_still_defers() {
 #[test]
 fn a_background_tree_for_a_superseded_version_is_rejected() {
     let before = "fn main() {}\n";
-    let mut doc = document(before, Vec::new());
+    let mut doc = document(before);
     let stale_version = doc.version();
     let tree = doc
         .snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()))
@@ -396,7 +332,7 @@ fn a_background_tree_for_a_superseded_version_is_rejected() {
         .clone();
 
     let after = "fn main() { let x = 1; }\n";
-    doc.sync(Rope::from_text(after), Vec::new().into(), None, None);
+    doc.sync(Rope::from_text(after), None, None);
 
     assert!(
         !doc.adopt_background_tree(stale_version, tree, Vec::new()),
@@ -406,15 +342,14 @@ fn a_background_tree_for_a_superseded_version_is_rejected() {
 
 #[test]
 fn wholesale_replacement_reparses_from_scratch() {
-    let mut doc = document("fn main() {}\n", Vec::new());
+    let mut doc = document("fn main() {}\n");
     let after = "struct Point { x: u32, y: u32 }\n";
 
-    let outcome = doc.sync(Rope::from_text(after), Vec::new().into(), None, None);
+    let outcome = doc.sync(Rope::from_text(after), None, None);
     assert_eq!(outcome, LiveSyntaxSyncOutcome::Reparsed);
 
     let replaced = doc.snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
-    let scratch = document(after, Vec::new())
-        .snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
+    let scratch = document(after).snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()));
     assert_eq!(
         replaced.highlights_for_byte_range(0..after.len()),
         scratch.highlights_for_byte_range(0..after.len()),
@@ -422,45 +357,11 @@ fn wholesale_replacement_reparses_from_scratch() {
 }
 
 #[test]
-fn masked_read_serves_blanks_then_real_text() {
-    let rope = Rope::from_text("abcdefghij");
-    let mask = [2..5usize; 1];
-    let mut read = masked_read(&rope, &mask);
-
-    assert_eq!(read(0, tree_sitter::Point::new(0, 0)), b"ab");
-    assert_eq!(read(2, tree_sitter::Point::new(0, 2)), b"   ");
-    assert_eq!(read(5, tree_sitter::Point::new(0, 5)), b"fghij");
-    assert_eq!(read(10, tree_sitter::Point::new(0, 10)), b"");
-}
-
-#[test]
-fn masked_read_spans_longer_than_the_blank_buffer_are_served_in_pieces() {
-    let rope = Rope::from_text(&"x".repeat(200));
-    let mask = [0..200usize; 1];
-    let mut read = masked_read(&rope, &mask);
-
-    let mut served = 0usize;
-    while served < 200 {
-        let chunk = read(served, tree_sitter::Point::new(0, served));
-        assert!(!chunk.is_empty(), "reader must always make progress");
-        assert!(chunk.iter().all(|byte| *byte == b' '));
-        served += chunk.len();
-    }
-    assert_eq!(served, 200);
-}
-
-#[test]
 fn oversized_text_has_no_live_document() {
     let huge: Arc<str> =
         Arc::from("fn a() {}\n".repeat(PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES / 5));
     assert!(
-        LiveSyntaxDocument::new(
-            DiffSyntaxLanguage::Rust,
-            Rope::from_text(&huge),
-            Vec::new().into(),
-            None,
-        )
-        .is_none(),
+        LiveSyntaxDocument::new(DiffSyntaxLanguage::Rust, Rope::from_text(&huge), None,).is_none(),
         "text past the ceiling should not get a live document"
     );
 }
@@ -472,7 +373,6 @@ fn language_without_a_grammar_has_no_live_document() {
         LiveSyntaxDocument::new(
             DiffSyntaxLanguage::VisualBasic,
             Rope::from_text(&text),
-            Vec::new().into(),
             None,
         )
         .is_none(),
@@ -504,7 +404,7 @@ pub(super) fn assert_engines_agree(
     probes: &[(&str, SyntaxTokenKind)],
 ) {
     // A fixture inside one rope chunk never exercises the chunked feed this
-    // engine parses through (`masked_read` hands the parser one chunk at a
+    // engine parses through (`read_chunks` hands the parser one chunk at a
     // time, `prepared` hands it a contiguous slice), so it compares the two
     // engines on the one input where they cannot differ. Every fixture here
     // used to be under 512 bytes, which is why several rounds of "the
@@ -518,8 +418,7 @@ pub(super) fn assert_engines_agree(
     );
     let theme = AppTheme::gitcomet_dark();
     let palette = syntax_highlight_palette(theme);
-    let snapshot =
-        document_in(language, text, Vec::new()).snapshot(SyntaxHighlightPalette::new(theme));
+    let snapshot = document_in(language, text).snapshot(SyntaxHighlightPalette::new(theme));
 
     let mut live_by_byte = vec![None; text.len()];
     for (range, style) in snapshot.highlights_for_byte_range(0..text.len()) {
@@ -763,7 +662,7 @@ fn syntax_pair_text<'a>(
 #[test]
 fn syntax_pair_matches_a_delimiter_the_caret_sits_on() {
     let text = "fn main() {\n    let value = compute(1, 2);\n}\n";
-    let document = document(text, Vec::new());
+    let document = document(text);
 
     let open_paren = text.find("(1").expect("call paren");
     assert_eq!(
@@ -784,7 +683,7 @@ fn syntax_pair_matches_a_delimiter_the_caret_sits_on() {
 #[test]
 fn syntax_pair_matches_the_innermost_block_around_the_caret() {
     let text = "fn main() {\n    let value = compute(1, 2);\n}\n";
-    let document = document(text, Vec::new());
+    let document = document(text);
 
     let inside_call = text.find("1, 2").expect("call args") + 2;
     assert_eq!(
@@ -809,7 +708,7 @@ fn syntax_pair_matches_the_innermost_block_around_the_caret() {
 #[test]
 fn syntax_pair_ignores_braces_inside_strings_and_comments() {
     let text = "fn main() {\n    let s = \"a } b\";\n    // ) not a paren\n}\n";
-    let document = document(text, Vec::new());
+    let document = document(text);
 
     // Sitting on the brace inside the string literal: it is a byte of the
     // string node, not a delimiter, so it pairs with nothing and the answer
@@ -838,7 +737,7 @@ fn syntax_pair_ignores_braces_inside_strings_and_comments() {
 #[test]
 fn syntax_pair_distinguishes_sibling_pairs_of_the_same_kind() {
     let text = "fn main() {\n    f((1), (2));\n}\n";
-    let document = document(text, Vec::new());
+    let document = document(text);
 
     let first_open = text.find("(1").expect("first inner");
     let first = document
@@ -864,7 +763,7 @@ fn syntax_pair_is_correct_after_an_incremental_edit() {
     // The case the feature exists for: typing into the middle of the file
     // must not leave the pair pointing at pre-edit offsets.
     let before = "fn main() {\n    let value = 1;\n}\n";
-    let mut document = document(before, Vec::new());
+    let mut document = document(before);
 
     let insert_at = before.find("let").expect("statement");
     let inserted = "if x { }\n    ";
@@ -876,7 +775,6 @@ fn syntax_pair_is_correct_after_an_incremental_edit() {
     );
     let outcome = document.sync(
         Rope::from_text(&after),
-        Arc::default(),
         Some((insert_at..insert_at, insert_at..insert_at + inserted.len())),
         None,
     );
@@ -901,12 +799,12 @@ fn syntax_pair_is_correct_after_an_incremental_edit() {
 
 /// `(open, close)` in `language`, as `&str` slices.
 fn pair_text_in(language: DiffSyntaxLanguage, text: &str, offset: usize) -> Option<(&str, &str)> {
-    let document = document_in(language, text, Vec::new());
+    let document = document_in(language, text);
     syntax_pair_text(&document, text, offset)
 }
 
 fn pair_kind_in(language: DiffSyntaxLanguage, text: &str, offset: usize) -> Option<SyntaxPairKind> {
-    document_in(language, text, Vec::new())
+    document_in(language, text)
         .snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()))
         .syntax_pair_at(offset)
         .map(|pair| pair.kind)
@@ -1058,7 +956,7 @@ fn syntax_pair_matches_quote_delimiters() {
         pair_kind_in(DiffSyntaxLanguage::Json, json, in_value),
         Some(SyntaxPairKind::Quote)
     );
-    let document = document_in(DiffSyntaxLanguage::Json, json, Vec::new());
+    let document = document_in(DiffSyntaxLanguage::Json, json);
     let pair = document
         .snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()))
         .syntax_pair_at(in_value)
@@ -1152,7 +1050,7 @@ fn syntax_pair_takes_the_innermost_enclosing_kind() {
 #[test]
 fn syntax_pair_is_none_outside_any_pair() {
     let text = "fn main() {\n    let value = 1;\n}\n";
-    let document = document(text, Vec::new());
+    let document = document(text);
     assert_eq!(
         document
             .snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()))
@@ -1175,14 +1073,14 @@ fn timing_live_markdown_keystroke() {
                 "Paragraph {ix} has *emphasis*, `code` and a [link](https://example.com/{ix}).\n\n"
             ));
         }
-        let mut doc = document_in(DiffSyntaxLanguage::Markdown, &text, Vec::new());
+        let mut doc = document_in(DiffSyntaxLanguage::Markdown, &text);
         let mut samples = Vec::new();
         for key in 0..21 {
             let at = text.len() / 2 + key;
             text.insert(at, 'x');
             let rope = Rope::from_text(&text);
             let started = std::time::Instant::now();
-            let outcome = doc.sync(rope, Vec::new().into(), Some((at..at, at..at + 1)), None);
+            let outcome = doc.sync(rope, Some((at..at, at..at + 1)), None);
             samples.push(started.elapsed());
             assert_eq!(outcome, LiveSyntaxSyncOutcome::Reparsed);
         }

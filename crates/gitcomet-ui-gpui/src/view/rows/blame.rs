@@ -76,6 +76,30 @@ pub(in crate::view) fn blame_recency_t(ts: i64, range: (i64, i64)) -> f32 {
     (offset as f32 / span as f32).clamp(0.0, 1.0)
 }
 
+/// The color for the age of a committed line, given the file's `(min, max)`
+/// range of timestamps. A line without a timestamp counts as new.
+pub(in crate::view) fn blame_age_color(
+    line: &BlameLine,
+    range: Option<(i64, i64)>,
+    is_dark: bool,
+) -> gpui::Rgba {
+    let t = line
+        .author_time_unix
+        .zip(range)
+        .map_or(1.0, |(ts, range)| blame_recency_t(ts, range));
+    crate::theme::blame_heat_color(is_dark, t)
+}
+
+/// The moment that a blame counts back from to say how old a line is.
+pub(in crate::view) fn blame_now() -> std::time::SystemTime {
+    std::time::SystemTime::now()
+}
+
+/// What there is to say about a blame that failed.
+pub(in crate::view) fn blame_failed_tooltip(message: &str) -> String {
+    format!("Blame failed: {message}\nToggle off and on to retry")
+}
+
 /// Up to two uppercase initials derived from an author string. Handles
 /// `"Jane Doe"`, `"Jane Doe <jane@x>"`, and single-token authors.
 pub(in crate::view) fn author_initials(author: &str) -> String {

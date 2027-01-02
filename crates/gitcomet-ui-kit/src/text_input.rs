@@ -103,6 +103,7 @@ mod commit_message;
 mod configuration;
 mod editing;
 mod element;
+mod folds;
 mod hard_wrap;
 mod highlight;
 mod highlight_provider;
@@ -111,18 +112,22 @@ mod line_starts;
 use line_starts::{LineStartLookup, LineStarts};
 mod platform_input;
 mod render;
+mod row_gaps;
 mod selection;
 mod shaping;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use shaping::take_wrapped_lines_shaped_for_tests;
 mod state;
+mod whitespace;
 mod wrap;
 
 pub use editing::utf8_edit_delta_between_texts;
+pub use row_gaps::{LineGeometry, RowGap};
 pub use selection::{past_within_line, scrolled_since};
 pub use state::{
-    HighlightProvider, HighlightProviderResult, TEXT_INPUT_FIELD_TEXT_INSET_PX, TextInput,
-    TextInputChanged, TextInputChrome, TextInputFont, TextInputOptions, TextInputTab,
+    HighlightProvider, HighlightProviderResult, PreparedText, TEXT_INPUT_FIELD_TEXT_INSET_PX,
+    TextInput, TextInputChanged, TextInputChrome, TextInputFont, TextInputOptions, TextInputTab,
+    UndoCompanion,
 };
 pub use wrap::WrapProjection;
 

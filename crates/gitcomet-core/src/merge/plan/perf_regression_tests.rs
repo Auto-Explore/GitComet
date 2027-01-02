@@ -79,20 +79,6 @@ fn line_count_matches_split_lines() {
 }
 
 #[test]
-fn block_ancestor_ranges_match_per_block_lookup() {
-    let (base, local, remote) = three_way_fixture(2_000);
-    let plan = build_merge_plan(&base, &local, &remote, &MergeOptions::default());
-    let all = plan.block_ancestor_ranges();
-    assert_eq!(all.len(), plan.blocks.len());
-    for (block, range) in plan.blocks.iter().zip(&all) {
-        assert_eq!(range, &plan.block_ancestor_range(block));
-    }
-    let two_way =
-        build_merge_plan_with_optional_base(None, &local, &remote, &MergeOptions::default());
-    assert!(two_way.block_ancestor_ranges().iter().all(Option::is_none));
-}
-
-#[test]
 fn base_anchor_subset_walk_matches_set_comparison() {
     let (base, local, remote) = three_way_fixture(1_000);
     let plan = build_merge_plan(&base, &local, &remote, &MergeOptions::default());

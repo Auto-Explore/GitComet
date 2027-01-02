@@ -21,8 +21,8 @@ impl DiffRenderer {
         }
     }
 
-    /// Sends a Stage, Unstage or Discard, and arms the next-file advance when
-    /// it changes the open working-tree file.
+    /// Sends a Stage, Unstage, Discard or resolution, and arms the next-file
+    /// advance when it changes the open working-tree file.
     pub(in crate::view) fn dispatch_open_file_change(
         &mut self,
         msg: Msg,
@@ -67,6 +67,17 @@ impl DiffRenderer {
             Msg::DiscardWorktreeChangesPaths { repo_id, paths, .. } => {
                 (*repo_id == repo.id && paths.contains(open)).then_some(OpenFileChange::WholeFile)
             }
+            Msg::SaveWorktreeFile {
+                repo_id,
+                path,
+                stage: true,
+                ..
+            }
+            | Msg::CheckoutConflictSide { repo_id, path, .. }
+            | Msg::CheckoutConflictBase { repo_id, path }
+            | Msg::AcceptConflictDeletion { repo_id, path } => {
+                (*repo_id == repo.id && path == open).then_some(OpenFileChange::Resolution)
+            }
             _ => None,
         }?;
         Some(ArmedChange {
@@ -86,13 +97,21 @@ impl DiffRenderer {
             return;
         };
         let target = DiffTarget::working_tree(armed.path.clone(), armed.area);
-        let Some((section, next)) =
-            status_navigation_context_for_repo(repo, &target, view, order.as_deref()).and_then(
-                |navigation| Some((navigation.section(), navigation.next_or_prev_path()?)),
-            )
+        let Some(navigation) =
+            status_navigation_context_for_repo(repo, &target, view, order.as_deref())
         else {
             return;
         };
+        let is_resolution = armed.change == OpenFileChange::Resolution;
+        let next = if is_resolution {
+            navigation.next_to_resolve()
+        } else {
+            navigation.next_or_prev_path()
+        };
+        if next.is_none() && !is_resolution {
+            return;
+        }
+        let section = navigation.section();
         self.next_file_advance = Some(NextFileAdvance {
             repo_id: armed.repo_id,
             path: armed.path,
@@ -126,7 +145,13 @@ impl DiffRenderer {
         }
         let status_loading = repo.loads_in_flight.is_in_flight(LoadKind::WorktreeStatus)
             || repo.loads_in_flight.is_in_flight(LoadKind::StagedStatus);
-        if repo.ops_rev == advance.ops_rev || repo.local_actions_in_flight > 0 || status_loading {
+        // A save says itself how it went, and what was typed since.
+        let saving = advance.change == OpenFileChange::Resolution && self.conflict_save_pending();
+        if repo.ops_rev == advance.ops_rev
+            || repo.local_actions_in_flight > 0
+            || status_loading
+            || saving
+        {
             self.next_file_advance = Some(advance);
             return;
         }
@@ -136,22 +161,44 @@ impl DiffRenderer {
         {
             return;
         }
-        let Some(next) = repo.status_entry_for_path(advance.area, &advance.next) else {
-            return;
+        self.open_next_file(advance, cx);
+    }
+
+    /// The merge on screen was saved and staged. That is certain before the
+    /// status says so, which can take a while in a large repository.
+    pub(in crate::view) fn advance_after_resolution(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some(advance) = self.next_file_advance.take() {
+            self.open_next_file(advance, cx);
+        }
+    }
+
+    fn open_next_file(&self, advance: NextFileAdvance, cx: &mut gpui::Context<Self>) {
+        let next = match advance.next {
+            Some(next) => {
+                let repo = self.active_repo().filter(|repo| repo.id == advance.repo_id);
+                let Some(entry) =
+                    repo.and_then(|repo| repo.status_entry_for_path(advance.area, &next))
+                else {
+                    return;
+                };
+                let kind = gitcomet_core::domain::FileStatusKind::Conflicted;
+                Some((next, entry.kind == kind))
+            }
+            None => None,
         };
-        let is_conflicted = next.kind == gitcomet_core::domain::FileStatusKind::Conflicted;
         // Deferred: this runs while the window applies a new state.
         let pane = cx.weak_entity();
         cx.defer(move |cx| {
-            let _ = pane.update(cx, |pane, cx| {
-                pane.open_status_file(
+            let _ = pane.update(cx, |pane, cx| match next {
+                Some((next, is_conflicted)) => pane.open_status_file(
                     advance.repo_id,
                     advance.section,
                     advance.area,
-                    advance.next,
+                    next,
                     is_conflicted,
                     cx,
-                );
+                ),
+                None => pane.clear_diff_selection_or_exit(advance.repo_id, cx),
             });
         });
     }

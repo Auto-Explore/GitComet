@@ -1,6 +1,4 @@
 mod class;
-mod conflict_plan_origin;
-mod conflict_region_origin;
 mod control;
 mod effect;
 mod git_flow;
@@ -80,8 +78,6 @@ pub enum StashSubmission {
 }
 
 pub(crate) use class::ViewNavigation;
-pub use conflict_plan_origin::ConflictPlanOrigin;
-pub use conflict_region_origin::ConflictRegionOrigin;
 pub use control::ControlEffect;
 pub use effect::{Effect, FileHistoryPageRequest};
 pub use git_flow::{GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg};
@@ -92,10 +88,9 @@ pub use repo_command::{GitFlowRun, RepoCommandEffect, WorktreeRemoval};
 pub use status::StatusEffect;
 
 pub use message::{
-    BranchExistsChoice, CommitSelectMode, ConflictAutosolveMode, ConflictAutosolveStats,
-    ConflictBulkChoice, ConflictBulkScope, ConflictRegionChoice, ConflictRegionResolutionUpdate,
-    ContentBytes, InternalMsg, LoadedRemotes, Msg, RepoActionKind, RepoWatchDegradedReason,
-    WatchReport, WatchWarning, WorktreeListRead, WorktreeSaveBaseline, WorktreeSaveOutcome,
+    BranchExistsChoice, CommitSelectMode, ContentBytes, InternalMsg, LoadedRemotes, Msg,
+    RepoActionKind, RepoWatchDegradedReason, WatchReport, WatchWarning, WorktreeListRead,
+    WorktreeSaveBaseline, WorktreeSaveOutcome,
 };
 pub(crate) use repo_command_kind::SubmodulePushCheck;
 pub(crate) use repo_command_kind::worktree_checkout_label;

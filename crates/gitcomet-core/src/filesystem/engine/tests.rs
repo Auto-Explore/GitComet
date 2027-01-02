@@ -963,6 +963,41 @@ fn a_merge_can_create_missing_parents_without_authorizing_replacement() {
 }
 
 #[test]
+fn a_merge_stays_in_its_worktree() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = canonical_path(temp.path()).unwrap();
+    let worktree = root.join("worktree");
+    fs::create_dir_all(worktree.join("folder")).unwrap();
+    fs::write(root.join("outside"), b"untouched").unwrap();
+    let mut service = Filesystem::default();
+    let mut save = |worktree: &Path, path: &Path, expected| {
+        let saved = service.save_merge_in(worktree, path, b"merged", expected);
+        saved.is_ok()
+    };
+    assert!(save(&worktree, &worktree.join("folder/new"), None));
+    assert_eq!(fs::read(worktree.join("folder/new")).unwrap(), b"merged");
+
+    let outside = DiskVersion::read(&root.join("outside")).unwrap();
+    for path in [root.join("outside"), worktree.join("../outside")] {
+        assert!(!save(&worktree, &path, Some(&outside)));
+    }
+    assert!(!save(&worktree, &worktree.join(".git/config"), None));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("folder", worktree.join("link")).unwrap();
+        std::os::unix::fs::symlink(&worktree, root.join("other")).unwrap();
+        assert!(!save(&worktree, &worktree.join("link/through"), None));
+        assert!(!save(
+            &root.join("other"),
+            &root.join("other/through"),
+            None
+        ));
+        assert_eq!(fs::read_dir(worktree.join("folder")).unwrap().count(), 1);
+    }
+    assert_eq!(fs::read(root.join("outside")).unwrap(), b"untouched");
+}
+
+#[test]
 fn save_checks_loaded_version_and_preserves_newer_disk_bytes() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("document");

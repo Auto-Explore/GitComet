@@ -9,11 +9,6 @@ use std::ops::Range;
 #[derive(PartialEq)]
 pub(in crate::view::panes::diff) enum Layout {
     Empty,
-    Merge {
-        projection: u64,
-        source: Option<u64>,
-        pitch: Pixels,
-    },
     Source {
         generation: u64,
         patch: Option<u64>,

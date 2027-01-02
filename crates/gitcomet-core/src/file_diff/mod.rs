@@ -42,6 +42,7 @@ mod plan;
 mod rows;
 pub mod structural;
 mod text;
+mod to_patch;
 
 pub(crate) use edits::*;
 pub use from_patch::build_file_diff_plan_from_patch;
@@ -49,6 +50,7 @@ pub use line_map::LineToRowMap;
 pub use plan::*;
 pub use rows::*;
 pub use text::*;
+pub use to_patch::diff_texts;
 
 #[cfg(test)]
 mod perf_probe_tests;

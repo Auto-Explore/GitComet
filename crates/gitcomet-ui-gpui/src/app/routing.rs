@@ -62,6 +62,46 @@ fn open_files_and_repositories(cx: &mut App, backend: Arc<dyn GitBackend>, paths
     .detach();
 }
 
+/// Hands files to the merge window, beginning with the one that it opened for.
+/// Files that the window does not take go back to their callers.
+pub(super) fn register_merge_request_handler(
+    cx: &mut App,
+    window: gpui::WindowHandle<GitCometView>,
+    requests: MergeWindowRequests,
+) {
+    let MergeWindowRequests { first, more } = requests;
+    let more = more.0;
+    let more_on_quit = more.downgrade();
+    cx.on_app_quit(move |_| {
+        if let Some(more) = more_on_quit.upgrade() {
+            more.close();
+        }
+        async {}
+    })
+    .detach();
+    let hand_over = move |request, cx: &mut App| {
+        let _ = window.update(cx, |view, _, cx| {
+            if let Some(files) = view.merge_files() {
+                files.update(cx, |files, cx| files.add(request, cx));
+            }
+        });
+    };
+    hand_over(first, cx);
+    cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+        while let Ok(request) = more.recv().await {
+            cx.update(|cx| hand_over(request, cx));
+        }
+        cx.update(|cx| {
+            let _ = window.update(cx, |view, _, cx| {
+                if let Some(files) = view.merge_files() {
+                    files.update(cx, |files, cx| files.stop_taking(cx));
+                }
+            });
+        });
+    })
+    .detach();
+}
+
 pub(super) fn register_browser_open_request_handler(
     cx: &mut App,
     backend: Arc<dyn GitBackend>,

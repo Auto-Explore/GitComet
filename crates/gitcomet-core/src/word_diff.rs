@@ -663,7 +663,7 @@ pub fn eq_ignoring_case(a: &str, b: &str) -> bool {
 /// length: folded text keeps the original's byte offsets. A character whose
 /// folds change length compares by exact value.
 #[inline]
-fn fold_case_char(c: char) -> char {
+pub(crate) fn fold_case_char(c: char) -> char {
     if c.is_ascii() {
         return c.to_ascii_lowercase();
     }
@@ -680,7 +680,7 @@ fn single_char(mut chars: impl Iterator<Item = char>) -> Option<char> {
     first.filter(|_| chars.next().is_none())
 }
 
-fn fold_case(text: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn fold_case(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.is_ascii() {
         return text.chars().map(fold_case_char).collect::<String>().into();
     }

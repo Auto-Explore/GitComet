@@ -1,3 +1,4 @@
+use crate::services::ConflictSide;
 use crate::text_format::TextFormat;
 use memchr::memchr;
 use rustc_hash::FxHasher;
@@ -1161,13 +1162,14 @@ pub enum DiffArea {
 }
 
 /// What a blame computation runs against: a committed revision (or HEAD when
-/// `None`), or the working-tree content shown on the new side of a
-/// staged/unstaged diff. Working-tree blame attributes uncommitted lines to a
-/// synthetic "Not Committed Yet" entry.
+/// `None`), the working-tree content shown on the new side of a
+/// staged/unstaged diff, or the text that a side brings to a conflict.
+/// Uncommitted lines are attributed to a synthetic "Not Committed Yet" entry.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum BlameSource {
     Revision(Option<String>),
     WorkingTree(DiffArea),
+    ConflictSide(ConflictSide),
 }
 
 /// Git's canonical empty tree object. Usable anywhere a diff wants a base with

@@ -3,8 +3,7 @@ use super::*;
 pub(in crate::view) struct DiffRendererInit {
     pub(in crate::view) theme: AppTheme,
     pub(in crate::view) view_mode: GitCometViewMode,
-    pub(in crate::view) focused_mergetool_labels: Option<FocusedMergetoolLabels>,
-    pub(in crate::view) focused_mergetool_exit_code: Option<Arc<AtomicI32>>,
+    pub(in crate::view) merge_files: Option<Entity<MergeFiles>>,
 }
 
 impl DiffRenderer {
@@ -48,10 +47,10 @@ impl DiffRenderer {
         let DiffRendererInit {
             theme,
             view_mode,
-            focused_mergetool_labels,
-            focused_mergetool_exit_code,
+            merge_files,
         } = init;
         Self::register_renderer(&services, cx);
+        Self::follow_merge_files(merge_files.as_ref(), cx);
         let diff_whitespace_mode = preferences.diff.whitespace_mode;
         let diff_case_mode = preferences.diff.case_mode;
         let default_tab_size = preferences.diff.tab_size;
@@ -88,34 +87,6 @@ impl DiffRenderer {
                 })
             })
             .collect::<Vec<_>>();
-
-        let conflict_resolver_input = cx.new(|cx| {
-            let mut input = components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Resolve file contents…".into(),
-                    multiline: true,
-                    chrome: components::TextInputChrome::None,
-                    tab: components::TextInputTab::Insert,
-                    ..Default::default()
-                },
-                cx,
-            );
-            input.set_suppress_right_click(true);
-            input.set_line_height(
-                Some(ui_scale::design_px_from_percent(
-                    20.0,
-                    ui_scale::current(cx).percent,
-                )),
-                cx,
-            );
-            input.set_editor_font(cx);
-            input
-        });
-
-        let conflict_resolver_subscription = cx.observe(
-            &conflict_resolver_input,
-            Self::on_conflict_resolver_input_changed,
-        );
 
         let file_editor_scroll = ScrollHandle::new();
         let file_editor_input = cx.new(|cx| {
@@ -196,7 +167,6 @@ impl DiffRenderer {
                     this.diff_search_options,
                 );
                 this.clear_worktree_preview_segments_cache();
-                this.clear_conflict_diff_query_overlay_caches();
                 if next.is_empty() {
                     this.diff_search_cancel_pending_query_recompute();
                     this.diff_search_recompute_matches_for_query_change(previous_query.as_ref());
@@ -217,7 +187,7 @@ impl DiffRenderer {
         let mut pane = Self {
             #[cfg(any(test, feature = "benchmarks"))]
             render_count: 0,
-            store: services.store,
+            store: Self::store_for_merging(services.store, merge_files.as_ref(), cx),
             commands: services.commands,
             tooltip_host: services.tooltip,
             measured_content_width: None,
@@ -225,8 +195,7 @@ impl DiffRenderer {
             input,
             pending_target: None,
             view_mode,
-            focused_mergetool_labels,
-            focused_mergetool_exit_code,
+            merge_files,
             theme,
             date_time_format: preferences.appearance.date_time_format,
             _text_selection_owner_subscription: text_selection_owner_subscription,
@@ -236,11 +205,7 @@ impl DiffRenderer {
             last_window_size: size(px(0.0), px(0.0)),
             layout_side_panes_width: px(280.0) + px(420.0),
             reveal_whitespace_chars: preferences.diff.reveal_whitespace_chars,
-            mergetool_auto_advance: preferences.merge_tool.auto_advance,
-            mergetool_collapse_unchanged: preferences.merge_tool.collapse_unchanged,
-            mergetool_output_scroll_sync: preferences.merge_tool.output_scroll_sync,
-            mergetool_show_line_numbers: preferences.merge_tool.show_line_numbers,
-            mergetool_view_three_way: preferences.merge_tool.view_three_way,
+            merge_tool: preferences.merge_tool,
             diff_view: preferences.diff.view_mode,
             layout_before_one_sided: None,
             annotate_enabled: preferences.diff.annotate_enabled,
@@ -335,7 +300,6 @@ impl DiffRenderer {
             diff_text_pair_match: None,
             diff_text_occurrences: FxHashMap::default(),
             syntax_clicks: Default::default(),
-            conflict_text_hitboxes: FxHashMap::default(),
             diff_text_layout_cache_epoch: 0,
             diff_text_layout_cache: FxHashMap::default(),
             diff_search_active: false,
@@ -506,68 +470,23 @@ impl DiffRenderer {
             file_editor_scroll,
             file_editor_gutter_scroll: UniformListScrollHandle::new(),
             file_editor_gutter_row_height: theme.editor_row_height(ui_scale::current(cx).percent),
-            conflict_resolved_gutter_row_height: theme
-                .editor_row_height(ui_scale::current(cx).percent),
             file_editor_blame: None,
             file_editor_blame_width: px(0.0),
             file_editor_wrap: Default::default(),
             auto_save_file_edits,
             open_next_file_after_last_change: preferences.staging.open_next_file_after_last_change,
-            conflict_resolver_input,
-            _conflict_resolver_input_subscription: conflict_resolver_subscription,
             conflict_resolver: ConflictResolverUiState::default(),
-            conflict_open_summary_toasted_files: FxHashSet::default(),
-            conflict_resolver_vsplit_ratio: 0.6,
-            conflict_resolver_vsplit_resize: None,
-            conflict_three_way_col_ratios: [1.0 / 3.0, 2.0 / 3.0],
-            conflict_three_way_col_widths: [px(0.0); 3],
-            conflict_hsplit_resize: None,
-            conflict_diff_split_ratio: 0.5,
-            conflict_diff_split_resize: None,
-            conflict_diff_split_col_widths: [px(0.0); 2],
-            conflict_canvas_rows_enabled: conflict_canvas_rows_enabled_from_env(),
-            conflict_diff_segments_cache_split:
-                crate::view::conflict_style_cache::ConflictSplitStyledTextCache::default(),
-            conflict_diff_query_segments_cache_split:
-                crate::view::conflict_style_cache::ConflictSplitStyledTextCache::default(),
-            conflict_diff_query_cache_query: SharedString::default(),
-            conflict_diff_query_cache_options: Default::default(),
-            conflict_three_way_segments_cache: FxHashMap::default(),
-            conflict_three_way_query_segments_cache: FxHashMap::default(),
-            conflict_three_way_prepared_syntax_documents: ThreeWaySides::default(),
-            conflict_three_way_syntax_inflight: ThreeWaySides::default(),
             conflict_edits: Default::default(),
-            conflict_resolved_preview_syntax_language: None,
-            conflict_resolved_preview_line_count: 0,
-            conflict_resolved_output_live_syntax: None,
-            conflict_resolved_output_live_syntax_reparse: None,
-            conflict_resolved_output_live_syntax_reparsing: None,
-            conflict_resolved_output_live_syntax_source: None,
-            conflict_resolved_output_provider_theme_epoch: 1,
-            conflict_resolved_output_highlighted_conflict: None,
-            conflict_resolved_output_unresolved_rows: None,
-            #[cfg(test)]
-            conflict_resolved_output_full_scans: 0,
-            conflict_resolved_output_live_syntax_building: None,
-            conflict_resolved_output_live_syntax_build: None,
-            conflict_resolved_output_measure_row: 0,
-            conflict_resolved_outline_stash: None,
-            #[cfg(test)]
-            conflict_resolved_outline_background_delay_override: None,
+            merge: None,
+            merge_focus: Vec::new(),
             diff_scroll: UniformListScrollHandle::default(),
             diff_split_right_scroll: UniformListScrollHandle::default(),
             diff_list_built: Default::default(),
             conflict_resolver_diff_scroll: UniformListScrollHandle::default(),
             conflict_preview_ours_scroll: UniformListScrollHandle::default(),
             conflict_preview_theirs_scroll: UniformListScrollHandle::default(),
-            conflict_preview_last_synced_x: [px(0.0); 4],
-            conflict_preview_last_synced_y: [px(0.0); 4],
-            conflict_preview_vertical_wheel_master: None,
-            conflict_output_gutter_wheel_sync_pending: false,
-            conflict_resolved_preview_scroll: UniformListScrollHandle::default(),
-            conflict_resolved_output_editor_scroll: ScrollHandle::new(),
-            conflict_resolved_preview_gutter_scroll: UniformListScrollHandle::default(),
-            conflict_resolved_preview_gutter_last_synced_y: [px(0.0); 2],
+            conflict_preview_last_synced_x: [px(0.0); 3],
+            conflict_preview_last_synced_y: [px(0.0); 3],
             worktree_preview_scroll: UniformListScrollHandle::default(),
             path_display_cache: std::cell::RefCell::new(path_display::PathDisplayCache::default()),
         };

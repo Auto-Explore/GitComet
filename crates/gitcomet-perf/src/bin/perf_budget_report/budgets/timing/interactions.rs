@@ -140,22 +140,6 @@ pub(crate) const PERF_BUDGETS: &[PerfBudgetSpec] = &[
         // should stay well under 10 ms.
         threshold_ns: 10.0 * NANOS_PER_MILLISECOND,
     },
-    // --- undo_redo --- conflict resolution undo/redo reducer cost
-    PerfBudgetSpec {
-        label: "undo_redo/conflict_resolution_deep_stack",
-        estimate_path: "undo_redo/conflict_resolution_deep_stack/new/estimates.json",
-        // 200 sequential ConflictSetRegionChoice dispatches. Each dispatch does
-        // a linear repo lookup + region resolution update + conflict_rev bump.
-        // 200 dispatches should stay well under 5 ms.
-        threshold_ns: 5.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "undo_redo/conflict_resolution_undo_replay_50_steps",
-        estimate_path: "undo_redo/conflict_resolution_undo_replay_50_steps/new/estimates.json",
-        // 50 apply + 1 reset + 50 replay = 101 dispatches through the conflict
-        // reducer. The reset is O(N) across all regions. Budget generous for CI.
-        threshold_ns: 5.0 * NANOS_PER_MILLISECOND,
-    },
     // --- clipboard --- data preparation cost for copy/paste/select operations
     PerfBudgetSpec {
         label: "clipboard/copy_10k_lines_from_diff",

@@ -320,7 +320,7 @@ impl GitCometView {
             .into_any_element()
     }
 
-    fn interstitial_shell(
+    pub(super) fn interstitial_shell(
         &self,
         id: &'static str,
         content: impl IntoElement,
@@ -949,6 +949,9 @@ impl GitCometView {
     fn center_content(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> AnyElement {
         if let Some(pane) = &self.focused_diff_pane {
             return self.focused_diff_content(pane);
+        }
+        if let Some(waiting) = self.waiting_for_merge(cx) {
+            return waiting;
         }
 
         let theme = self.theme;

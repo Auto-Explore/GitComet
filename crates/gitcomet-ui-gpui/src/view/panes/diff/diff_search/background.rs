@@ -1,6 +1,7 @@
 //! Immutable search inputs. File reads, matching and query refinement run
 //! on the background executor; the UI only captures a generation and publishes
 //! its finished matches. A document is reused while its projection is unchanged.
+use super::super::merge::{MergeMatch, MergeTexts, MergeVersion};
 use super::super::preview::worktree_preview_materialized_line_raw_text;
 use super::*;
 use gitcomet_core::domain::DiffRowProvider;
@@ -21,8 +22,9 @@ pub(in crate::view) struct SearchDocumentKey {
     preview: u64,
     editor: Option<(u64, u64)>,
     markdown: (u64, u64, Option<MarkdownSearchSurface>),
-    conflict: (u64, Option<u64>, u64, ConflictResolverViewMode, bool),
-    conflict_projection: u64,
+    merge: Option<(MergeVersion, bool)>,
+    /// Which sides of a conflicted file are rendered, and from what.
+    conflict_markdown: (Option<u64>, [bool; 3]),
     surface: (bool, bool, bool, bool),
 }
 
@@ -56,6 +58,7 @@ const QUERY_CACHE_MAX_QUERY_BYTES: usize = 4096;
 enum DocumentSource {
     Rows(RowDocument),
     Editor(TextModelSnapshot),
+    Merge(MergeTexts),
     Custom(CustomSearch),
 }
 
@@ -84,6 +87,7 @@ enum SearchProjection {
 pub(super) struct SearchResult {
     pub(super) matches: Vec<usize>,
     pub(super) editor_ranges: Vec<Range<usize>>,
+    pub(super) merge_matches: Vec<MergeMatch>,
     pub(super) regex_error: Option<String>,
 }
 
@@ -119,6 +123,10 @@ impl SearchDocument {
                     .iter()
                     .map(|range| snapshot.row_for_offset(range.start))
                     .collect();
+            }
+            DocumentSource::Merge(texts) => {
+                result.merge_matches = texts.matches(&matcher, FILE_EDITOR_SEARCH_MAX_MATCHES);
+                result.matches = result.merge_matches.iter().map(MergeMatch::row).collect();
             }
             DocumentSource::Custom(search) => result.matches = search(&matcher),
             DocumentSource::Rows(rows) => result.matches = rows.search(&matcher),
@@ -292,14 +300,15 @@ impl DiffRenderer {
                 self.worktree_markdown.seq,
                 self.markdown_search_surface(),
             ),
-            conflict: (
-                self.conflict_resolver.conflict_rev,
-                self.conflict_resolver.source_hash,
-                self.conflict_edits.preview.generation,
-                self.conflict_resolver.view_mode,
-                self.conflict_resolver.hide_resolved,
-            ),
-            conflict_projection: self.conflict_resolver.visible_projection_rev,
+            merge: self.merge_texts().map(MergeTexts::key),
+            conflict_markdown: {
+                let preview = &self.conflict_resolver.markdown_preview;
+                (
+                    preview.source_hash,
+                    ThreeWayColumn::ALL
+                        .map(|side| matches!(preview.document(side), Loadable::Ready(_))),
+                )
+            },
             surface: (
                 self.is_file_editor_active(),
                 self.is_file_preview_active(),
@@ -398,44 +407,10 @@ impl DiffRenderer {
             })));
         }
         if !source_lines && self.active_conflict_target().is_some() {
-            // Only search inputs are copied; syntax/image/layout caches remain
-            // owned by the live view. Deferred line indexes stay shared.
-            let source = &self.conflict_resolver;
-            let view_mode = source.view_mode;
-            let marker_segments = source.marker_segments.clone();
-            let mode_state = source.mode_state.clone();
-            let text = source.three_way_text.clone();
-            let line_starts = source.three_way_line_starts.clone();
-            let aligned = source.three_way_aligned.clone();
-            return SearchDocument(DocumentSource::Custom(Box::new(move |matcher| {
-                let ConflictModeState::Streamed(mode) = &mode_state;
-                let starts = |side: ThreeWayColumn| {
-                    if view_mode == ConflictResolverViewMode::ThreeWay {
-                        line_starts[side].starts(text[side].as_ref())
-                    } else {
-                        &[][..]
-                    }
-                };
-                let context = ConflictResolverSearchContext {
-                    view_mode,
-                    marker_segments: &marker_segments,
-                    three_way_visible: ConflictResolverSearchVisibleRows::Projection(
-                        &mode.three_way_visible_projection,
-                    ),
-                    three_way_base_text: &text.base,
-                    three_way_base_line_starts: starts(ThreeWayColumn::Base),
-                    three_way_ours_text: &text.ours,
-                    three_way_ours_line_starts: starts(ThreeWayColumn::Ours),
-                    three_way_theirs_text: &text.theirs,
-                    three_way_theirs_line_starts: starts(ThreeWayColumn::Theirs),
-                    three_way_aligned: &aligned,
-                    two_way_rows: ConflictResolverSearchTwoWayRows::Streamed {
-                        split_row_index: &mode.split_row_index,
-                        two_way_split_projection: &mode.two_way_split_projection,
-                    },
-                };
-                conflict_resolver_visible_match_indices_with_matcher(matcher, &context)
-            })));
+            return SearchDocument(match self.merge_texts() {
+                Some(texts) => DocumentSource::Merge(texts.clone()),
+                None => DocumentSource::Custom(Box::new(|_| Vec::new())),
+            });
         }
         let collapsed_rows = !source_lines && self.is_collapsed_diff_projection_active();
         let collapsed = collapsed_rows.then(|| self.collapsed_diff_visible_rows.clone());
@@ -753,6 +728,7 @@ impl DiffRenderer {
                     crate::ui_probe::action_phase(action, "applied", || serde_json::json!({"revision":sequence, "matches":this.diff_search_matches.len(),
                         "query_bytes":this.diff_search_query.len(), "target":this.rendered_diff_target().map(|target| format!("{target:?}"))}));
                     this.diff_search_regex_error = result.regex_error.map(Into::into);
+                    this.set_merge_matches(result.merge_matches);
                     this.file_editor_search_matches = result.editor_ranges;
                     this.file_editor_search_rev = this.file_editor_search_rev.wrapping_add(1);
                     this.diff_search_finalize_matches(finalize);

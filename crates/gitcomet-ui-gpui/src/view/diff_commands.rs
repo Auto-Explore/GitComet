@@ -208,6 +208,10 @@ impl DiffNavigation for WindowNavigation {
     fn side_panes_width(&self, cx: &App) -> Option<Pixels> {
         self.0
             .read_with(cx, |root, _| {
+                if !renders_full_chrome(root.view_mode) {
+                    // A window for one file has no side panes.
+                    return px(0.0);
+                }
                 super::panes::diff::pane_non_main_width_for_layout(
                     root.sidebar_render_width,
                     root.details_render_width,

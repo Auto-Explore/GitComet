@@ -1,49 +1,10 @@
 use super::*;
 use crate::model::{Loadable, RepoState};
 use crate::msg::{PersistenceEffect, StatusEffect};
-use gitcomet_core::conflict_session::{
-    ConflictPayload, ConflictRegion, ConflictRegionResolution, ConflictRegionText, ConflictSession,
-};
-use gitcomet_core::domain::FileConflictKind;
 use gitcomet_core::domain::RepoSpec;
 use gitcomet_core::domain::{DiffArea, DiffTarget, RepoStatus};
 use std::path::PathBuf;
 use std::sync::Arc;
-
-fn add_conflict_repo(state: &mut AppState, resolutions: &[ConflictRegionResolution]) -> RepoPath {
-    let path_buf = PathBuf::from("src/conflict.rs");
-    let path = RepoPath::from(path_buf.clone());
-
-    let mut repo = RepoState::new_opening(
-        RepoId(1),
-        RepoSpec {
-            workdir: PathBuf::from("/tmp/bench-repo-conflict"),
-        },
-    );
-    repo.open = Loadable::Ready(());
-    repo.set_conflict_file_path(Some(path_buf.clone()));
-
-    let mut session = ConflictSession::new(
-        path_buf,
-        FileConflictKind::BothModified,
-        ConflictPayload::Text(Arc::from("base\n")),
-        ConflictPayload::Text(Arc::from("ours\n")),
-        ConflictPayload::Text(Arc::from("theirs\n")),
-    );
-    for resolution in resolutions {
-        session.regions.push(ConflictRegion {
-            base: Some(ConflictRegionText::from("base region\n")),
-            ours: ConflictRegionText::from("ours region\n"),
-            theirs: ConflictRegionText::from("theirs region\n"),
-            resolution: resolution.clone(),
-        });
-    }
-    repo.set_conflict_session(Some(session));
-
-    state.repos.push(repo);
-    state.active_repo = Some(RepoId(1));
-    path
-}
 
 #[test]
 fn set_active_repo_sync_uses_reducer_path() {
@@ -266,54 +227,4 @@ fn unstage_paths_sync_uses_inline_reducer_path() {
         assert_eq!(state.repos[0].ops_rev, 1);
         assert_eq!(state.repos[0].local_actions_in_flight, 1);
     });
-}
-
-#[test]
-fn conflict_set_region_choice_sync_uses_inline_reducer_path() {
-    let mut state = AppState::test_default();
-    let path = add_conflict_repo(&mut state, &[ConflictRegionResolution::Unresolved]);
-    let before_rev = state.repos[0].conflict_state.conflict_rev;
-
-    set_conflict_region_choice_sync(&mut state, RepoId(1), path, 0, ConflictRegionChoice::Ours);
-
-    let session = state.repos[0]
-        .conflict_state
-        .conflict_session
-        .as_ref()
-        .expect("conflict session");
-    assert_eq!(session.regions.len(), 1);
-    assert_eq!(
-        session.regions[0].resolution,
-        ConflictRegionResolution::PickOurs
-    );
-    assert_eq!(state.repos[0].conflict_state.conflict_rev, before_rev + 1);
-}
-
-#[test]
-fn conflict_reset_resolutions_sync_uses_inline_reducer_path() {
-    let mut state = AppState::test_default();
-    let path = add_conflict_repo(
-        &mut state,
-        &[
-            ConflictRegionResolution::PickOurs,
-            ConflictRegionResolution::PickTheirs,
-        ],
-    );
-    let before_rev = state.repos[0].conflict_state.conflict_rev;
-
-    reset_conflict_resolutions_sync(&mut state, RepoId(1), path);
-
-    let session = state.repos[0]
-        .conflict_state
-        .conflict_session
-        .as_ref()
-        .expect("conflict session");
-    assert_eq!(session.regions.len(), 2);
-    assert!(
-        session
-            .regions
-            .iter()
-            .all(|region| region.resolution == ConflictRegionResolution::Unresolved)
-    );
-    assert_eq!(state.repos[0].conflict_state.conflict_rev, before_rev + 1);
 }

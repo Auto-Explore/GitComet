@@ -1502,6 +1502,11 @@ impl DiffRenderer {
             return;
         }
 
+        if self.active_conflict_target().is_some() {
+            self.merge_search_scan(matcher);
+            return;
+        }
+
         // Wrapped diffs need source-row scanning so literals can cross soft-wrap boundaries.
         if !self.diff_word_wrap
             && matcher.can_use_ascii_case_insensitive_fast_path()
@@ -1541,13 +1546,23 @@ impl DiffRenderer {
         self.file_editor_search_matches = found;
     }
 
+    /// Collect the matches of the merge on screen, whose rows are lines of its
+    /// result.
+    fn merge_search_scan(&mut self, matcher: &DiffSearchMatcher) {
+        let found = self
+            .merge_texts()
+            .map(|texts| texts.matches(matcher, FILE_EDITOR_SEARCH_MAX_MATCHES))
+            .unwrap_or_default();
+        self.diff_search_matches = found.iter().map(super::merge::MergeMatch::row).collect();
+        self.set_merge_matches(found);
+    }
+
     /// Scroll the merge tool's rendered columns to a match.
     ///
-    /// Unlike the text columns, which share one aligned row space, the three
-    /// rendered documents are parsed independently from three different
-    /// sources: row 300 of Base is not row 300 of Theirs. Scrolling all three to
-    /// the same index would drag two of them to unrelated prose, so only the
-    /// columns that actually hold the match at that row move.
+    /// The three rendered documents are parsed independently from three
+    /// different sources: row 300 of Base is not row 300 of Theirs. Scrolling
+    /// all three to the same index would drag two of them to unrelated prose, so
+    /// only the columns that actually hold the match at that row move.
     fn conflict_markdown_preview_reveal(&mut self, visible_ix: usize) {
         let matcher = self.diff_search_current_matcher();
         if matcher.is_empty() || matcher.regex_error().is_some() {
@@ -1713,13 +1728,6 @@ impl DiffRenderer {
                     }
                 }
             }
-        } else if let Some((_path, conflict_kind)) = self.active_conflict_target() {
-            if conflict_kind.is_some() || self.conflict_resolver.path.is_some() {
-                let ctx =
-                    ConflictResolverSearchContext::from_conflict_resolver(&self.conflict_resolver);
-                self.diff_search_matches =
-                    conflict_resolver_visible_match_indices_with_needle(query, &ctx);
-            }
         } else {
             if self.diff_view == DiffViewMode::Inline
                 && !self.lists_file_diff_rows()
@@ -1831,16 +1839,6 @@ impl DiffRenderer {
             }
             self.diff_search_matches.sort_unstable();
             self.diff_search_matches.dedup();
-            return;
-        }
-
-        if let Some((_path, conflict_kind)) = self.active_conflict_target() {
-            if conflict_kind.is_some() || self.conflict_resolver.path.is_some() {
-                let ctx =
-                    ConflictResolverSearchContext::from_conflict_resolver(&self.conflict_resolver);
-                self.diff_search_matches =
-                    conflict_resolver_visible_match_indices_with_matcher(matcher, &ctx);
-            }
             return;
         }
 
@@ -2591,23 +2589,8 @@ impl DiffRenderer {
             return;
         }
 
-        if let Some((_path, conflict_kind)) = self.active_conflict_target() {
-            if Self::conflict_resolver_strategy(conflict_kind, false).is_some() {
-                self.conflict_resolver_scroll_all_columns(visible_ix, gpui::ScrollStrategy::Center);
-                // The columns are only half the merge tool. Without this the
-                // resolved output stays wherever it was while the inputs jump.
-                self.conflict_resolver_reveal_search_match_in_output(visible_ix);
-                self.diff_search_horizontal_reveal = Some((
-                    visible_ix,
-                    super::helpers::DIFF_SEARCH_HORIZONTAL_REVEAL_ATTEMPTS,
-                ));
-            } else {
-                self.reveal_diff_list_row(
-                    visible_ix,
-                    gpui::ScrollStrategy::Center,
-                    super::scroll::RevealColumns::Primary,
-                );
-            }
+        if self.active_conflict_target().is_some() {
+            self.reveal_merge_match();
             return;
         }
 
@@ -2633,8 +2616,7 @@ impl DiffRenderer {
     /// to `render_file_editor` via the rev bumped here. The editor is a
     /// `TextInput`, not a `uniform_list`, so there is no deferred
     /// `scroll_to_item` to hand the work to and the offset is computed the way a
-    /// list would — as `place_conflict_resolved_output_editor_at_row` does for
-    /// the conflict resolver's editable output.
+    /// list would.
     fn file_editor_search_reveal_current(&mut self, line_ix: usize) {
         // A wrapped line owns several rows; land on the first of them and let the
         // input's own caret autoscroll close the gap once the selection lands.
@@ -2667,343 +2649,6 @@ fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
         Some(needle) => needle.is_match(haystack),
         None => true,
     }
-}
-
-#[derive(Clone, Copy)]
-enum ConflictResolverSearchVisibleRows<'a> {
-    Projection(&'a conflict_resolver::ThreeWayVisibleProjection),
-}
-
-impl<'a> ConflictResolverSearchVisibleRows<'a> {
-    fn from_conflict_resolver(
-        conflict_resolver: &'a ConflictResolverUiState,
-    ) -> ConflictResolverSearchVisibleRows<'a> {
-        Self::Projection(conflict_resolver.three_way_visible_projection())
-    }
-
-    #[cfg(test)]
-    fn len(self) -> usize {
-        match self {
-            Self::Projection(projection) => projection.len(),
-        }
-    }
-
-    #[cfg(test)]
-    fn get(self, visible_ix: usize) -> Option<conflict_resolver::ThreeWayVisibleItem> {
-        match self {
-            Self::Projection(projection) => projection.get(visible_ix),
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum ConflictResolverSearchTwoWayRows<'a> {
-    Streamed {
-        split_row_index: &'a conflict_resolver::ConflictSplitRowIndex,
-        two_way_split_projection: &'a conflict_resolver::TwoWaySplitProjection,
-    },
-}
-
-impl<'a> ConflictResolverSearchTwoWayRows<'a> {
-    fn from_conflict_resolver(
-        conflict_resolver: &'a ConflictResolverUiState,
-    ) -> ConflictResolverSearchTwoWayRows<'a> {
-        let split_row_index = conflict_resolver
-            .split_row_index()
-            .expect("streamed conflict resolver must always expose split row index");
-        let two_way_split_projection = conflict_resolver
-            .two_way_split_projection()
-            .expect("streamed conflict resolver must always expose split projection");
-        Self::Streamed {
-            split_row_index,
-            two_way_split_projection,
-        }
-    }
-}
-
-#[cfg(test)]
-fn empty_conflict_resolver_search_two_way_rows() -> ConflictResolverSearchTwoWayRows<'static> {
-    static EMPTY_INDEX: std::sync::LazyLock<conflict_resolver::ConflictSplitRowIndex> =
-        std::sync::LazyLock::new(conflict_resolver::ConflictSplitRowIndex::default);
-    static EMPTY_PROJECTION: std::sync::LazyLock<conflict_resolver::TwoWaySplitProjection> =
-        std::sync::LazyLock::new(conflict_resolver::TwoWaySplitProjection::default);
-    ConflictResolverSearchTwoWayRows::Streamed {
-        split_row_index: &EMPTY_INDEX,
-        two_way_split_projection: &EMPTY_PROJECTION,
-    }
-}
-
-struct ConflictResolverSearchContext<'a> {
-    view_mode: ConflictResolverViewMode,
-    marker_segments: &'a [conflict_resolver::ConflictSegment],
-    three_way_visible: ConflictResolverSearchVisibleRows<'a>,
-    three_way_base_text: &'a str,
-    three_way_base_line_starts: &'a [usize],
-    three_way_ours_text: &'a str,
-    three_way_ours_line_starts: &'a [usize],
-    three_way_theirs_text: &'a str,
-    three_way_theirs_line_starts: &'a [usize],
-    three_way_aligned: &'a conflict_resolver::ThreeWayAlignedMap,
-    two_way_rows: ConflictResolverSearchTwoWayRows<'a>,
-}
-
-impl<'a> ConflictResolverSearchContext<'a> {
-    /// Base, ours and theirs text at aligned `row`; padding rows are empty.
-    fn three_way_row_texts(&self, row: usize) -> [&'a str; 3] {
-        let side = |side: usize, text: &'a str, line_starts: &'a [usize]| {
-            self.three_way_aligned
-                .side_line_for_row(side, row)
-                .map_or("", |line| {
-                    conflict_resolver::line_text_from_starts(text, line_starts, line)
-                })
-        };
-        [
-            side(0, self.three_way_base_text, self.three_way_base_line_starts),
-            side(1, self.three_way_ours_text, self.three_way_ours_line_starts),
-            side(
-                2,
-                self.three_way_theirs_text,
-                self.three_way_theirs_line_starts,
-            ),
-        ]
-    }
-
-    fn from_conflict_resolver(conflict_resolver: &'a ConflictResolverUiState) -> Self {
-        let (three_way_base_line_starts, three_way_ours_line_starts, three_way_theirs_line_starts) =
-            if conflict_resolver.view_mode == ConflictResolverViewMode::ThreeWay {
-                (
-                    conflict_resolver.three_way_line_starts_ref(ThreeWayColumn::Base),
-                    conflict_resolver.three_way_line_starts_ref(ThreeWayColumn::Ours),
-                    conflict_resolver.three_way_line_starts_ref(ThreeWayColumn::Theirs),
-                )
-            } else {
-                (&[][..], &[][..], &[][..])
-            };
-        Self {
-            view_mode: conflict_resolver.view_mode,
-            marker_segments: &conflict_resolver.marker_segments,
-            three_way_visible: ConflictResolverSearchVisibleRows::from_conflict_resolver(
-                conflict_resolver,
-            ),
-            three_way_base_text: &conflict_resolver.three_way_text.base,
-            three_way_base_line_starts,
-            three_way_ours_text: &conflict_resolver.three_way_text.ours,
-            three_way_ours_line_starts,
-            three_way_theirs_text: &conflict_resolver.three_way_text.theirs,
-            three_way_theirs_line_starts,
-            three_way_aligned: &conflict_resolver.three_way_aligned,
-            two_way_rows: ConflictResolverSearchTwoWayRows::from_conflict_resolver(
-                conflict_resolver,
-            ),
-        }
-    }
-
-    #[cfg(test)]
-    fn three_way_visible_len(&self) -> usize {
-        self.three_way_visible.len()
-    }
-
-    #[cfg(test)]
-    fn three_way_visible_item(
-        &self,
-        visible_ix: usize,
-    ) -> Option<conflict_resolver::ThreeWayVisibleItem> {
-        self.three_way_visible.get(visible_ix)
-    }
-}
-
-#[cfg(test)]
-fn conflict_resolver_visible_match_indices(
-    query: &str,
-    ctx: &ConflictResolverSearchContext<'_>,
-) -> Vec<usize> {
-    let Some(query) = AsciiCaseInsensitiveNeedle::new(query) else {
-        return Vec::new();
-    };
-    conflict_resolver_visible_match_indices_with_needle(query, ctx)
-}
-
-fn conflict_resolver_visible_match_indices_with_needle(
-    query: AsciiCaseInsensitiveNeedle<'_>,
-    ctx: &ConflictResolverSearchContext<'_>,
-) -> Vec<usize> {
-    let mut out = Vec::new();
-    match ctx.view_mode {
-        ConflictResolverViewMode::ThreeWay => {
-            let ConflictResolverSearchVisibleRows::Projection(projection) = ctx.three_way_visible;
-            search_three_way_via_spans(projection, ctx, query, &mut out);
-        }
-        ConflictResolverViewMode::TwoWayDiff => {
-            let ConflictResolverSearchTwoWayRows::Streamed {
-                split_row_index,
-                two_way_split_projection,
-            } = ctx.two_way_rows;
-            let matching_rows = split_row_index
-                .search_ascii_case_insensitive_matching_rows(ctx.marker_segments, query.bytes);
-            for source_row in matching_rows {
-                if let Some(vis) = two_way_split_projection.source_to_visible(source_row) {
-                    out.push(vis);
-                }
-            }
-        }
-    }
-    out
-}
-
-fn conflict_resolver_visible_match_indices_with_matcher(
-    matcher: &DiffSearchMatcher,
-    ctx: &ConflictResolverSearchContext<'_>,
-) -> Vec<usize> {
-    let mut out = Vec::new();
-    match ctx.view_mode {
-        ConflictResolverViewMode::ThreeWay => {
-            let ConflictResolverSearchVisibleRows::Projection(projection) = ctx.three_way_visible;
-            search_three_way_via_spans_with_matcher(projection, ctx, matcher, &mut out);
-        }
-        ConflictResolverViewMode::TwoWayDiff => {
-            let ConflictResolverSearchTwoWayRows::Streamed {
-                split_row_index,
-                two_way_split_projection,
-            } = ctx.two_way_rows;
-            let rows = (0..two_way_split_projection.visible_len())
-                .take_while(|_| !matcher.is_cancelled())
-                .filter_map(|visible_ix| {
-                    let (source_row, _conflict_ix) = two_way_split_projection.get(visible_ix)?;
-                    let row = split_row_index.row_at(ctx.marker_segments, source_row)?;
-                    Some((
-                        visible_ix,
-                        row.old
-                            .as_ref()
-                            .map(|text| Cow::Owned(text.as_ref().to_string())),
-                        row.new
-                            .as_ref()
-                            .map(|text| Cow::Owned(text.as_ref().to_string())),
-                    ))
-                });
-            collect_split_stream_match_visible_rows(rows, matcher, &mut out);
-        }
-    }
-    out.sort_unstable();
-    out.dedup();
-    out
-}
-
-/// Search three-way source texts by iterating projection spans directly.
-///
-/// This avoids the per-visible-item O(log spans) projection lookup by walking
-/// spans sequentially and extracting line text from the three source texts.
-fn search_three_way_via_spans(
-    projection: &conflict_resolver::ThreeWayVisibleProjection,
-    ctx: &ConflictResolverSearchContext<'_>,
-    query: AsciiCaseInsensitiveNeedle<'_>,
-    out: &mut Vec<usize>,
-) {
-    let choices = block_choices(ctx.marker_segments);
-    for span in projection.spans() {
-        match *span {
-            conflict_resolver::ThreeWayVisibleSpan::Lines {
-                visible_start,
-                source_line_start,
-                len,
-            } => {
-                for i in 0..len {
-                    let texts = ctx.three_way_row_texts(source_line_start + i);
-                    if texts.into_iter().any(|text| query.is_match(text)) {
-                        out.push(visible_start + i);
-                    }
-                }
-            }
-            conflict_resolver::ThreeWayVisibleSpan::CollapsedResolvedBlock {
-                visible_index,
-                conflict_ix,
-            } => {
-                let summary = collapsed_block_summary(&choices, conflict_ix);
-                if query.is_match(&summary) {
-                    out.push(visible_index);
-                }
-            }
-            // Folded context lines are not visible, so they are not searched.
-            conflict_resolver::ThreeWayVisibleSpan::CollapsedContext { .. } => {}
-        }
-    }
-}
-
-fn search_three_way_via_spans_with_matcher(
-    projection: &conflict_resolver::ThreeWayVisibleProjection,
-    ctx: &ConflictResolverSearchContext<'_>,
-    matcher: &DiffSearchMatcher,
-    out: &mut Vec<usize>,
-) {
-    let mut base_rows = Vec::new();
-    let mut ours_rows = Vec::new();
-    let mut theirs_rows = Vec::new();
-    let mut summary_rows = Vec::new();
-    let choices = block_choices(ctx.marker_segments);
-
-    for span in projection
-        .spans()
-        .iter()
-        .take_while(|_| !matcher.is_cancelled())
-    {
-        match *span {
-            conflict_resolver::ThreeWayVisibleSpan::Lines {
-                visible_start,
-                source_line_start,
-                len,
-            } => {
-                for i in (0..len).take_while(|_| !matcher.is_cancelled()) {
-                    let visible_ix = visible_start + i;
-                    let [base, ours, theirs] = ctx.three_way_row_texts(source_line_start + i);
-                    base_rows.push((visible_ix, Cow::Borrowed(base)));
-                    ours_rows.push((visible_ix, Cow::Borrowed(ours)));
-                    theirs_rows.push((visible_ix, Cow::Borrowed(theirs)));
-                }
-            }
-            conflict_resolver::ThreeWayVisibleSpan::CollapsedResolvedBlock {
-                visible_index,
-                conflict_ix,
-            } => {
-                summary_rows.push((
-                    visible_index,
-                    Cow::Owned(collapsed_block_summary(&choices, conflict_ix)),
-                ));
-            }
-            // Folded context lines are not visible, so they are not searched.
-            conflict_resolver::ThreeWayVisibleSpan::CollapsedContext { .. } => {}
-        }
-    }
-
-    collect_stream_match_visible_rows(base_rows, matcher, out);
-    collect_stream_match_visible_rows(ours_rows, matcher, out);
-    collect_stream_match_visible_rows(theirs_rows, matcher, out);
-    collect_stream_match_visible_rows(summary_rows, matcher, out);
-}
-
-#[cfg(test)]
-fn three_way_visible_item_matches_query(
-    item: conflict_resolver::ThreeWayVisibleItem,
-    ctx: &ConflictResolverSearchContext<'_>,
-    query: &str,
-) -> bool {
-    match item {
-        conflict_resolver::ThreeWayVisibleItem::Line(row) => ctx
-            .three_way_row_texts(row)
-            .into_iter()
-            .any(|text| contains_ascii_case_insensitive(text, query)),
-        conflict_resolver::ThreeWayVisibleItem::CollapsedBlock(conflict_ix) => {
-            let summary = collapsed_block_summary(&block_choices(ctx.marker_segments), conflict_ix);
-            contains_ascii_case_insensitive(&summary, query)
-        }
-        // Folded context lines are not visible, so they are not searched.
-        conflict_resolver::ThreeWayVisibleItem::CollapsedContext { .. } => false,
-    }
-}
-
-#[cfg(test)]
-fn identity_three_way_aligned() -> &'static conflict_resolver::ThreeWayAlignedMap {
-    use std::sync::OnceLock;
-    static MAP: OnceLock<conflict_resolver::ThreeWayAlignedMap> = OnceLock::new();
-    MAP.get_or_init(conflict_resolver::ThreeWayAlignedMap::default)
 }
 
 #[cfg(test)]

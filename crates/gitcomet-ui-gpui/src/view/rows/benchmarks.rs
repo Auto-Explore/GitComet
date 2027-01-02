@@ -33,9 +33,8 @@ use gitcomet_core::git_ops_trace::{self, GitOpTraceSnapshot};
 use gitcomet_core::services::{GitBackend, GitRepository};
 use gitcomet_git_gix::GixBackend;
 use gitcomet_state::benchmarks::{
-    dispatch_sync, reset_conflict_resolutions_sync, set_conflict_region_choice_sync,
-    with_select_diff_sync, with_set_active_repo_sync, with_stage_path_sync, with_stage_paths_sync,
-    with_unstage_path_sync, with_unstage_paths_sync,
+    dispatch_sync, with_select_diff_sync, with_set_active_repo_sync, with_stage_path_sync,
+    with_stage_paths_sync, with_unstage_path_sync, with_unstage_paths_sync,
 };
 use gitcomet_state::model::{AppState, ConflictFile, Loadable, RepoId, RepoState};
 use gitcomet_state::msg::{Effect, InternalMsg, Msg, RepoPath, RepoPathList};
@@ -71,7 +70,9 @@ mod support;
 mod syntax;
 mod text_fixtures;
 
-pub use crate::view::panes::{SidebarStickyFrameFixture, SidebarStickyGeometry};
+pub use crate::view::panes::{
+    MergeToolFixture, MergeToolMetrics, SidebarStickyFrameFixture, SidebarStickyGeometry,
+};
 pub use conflict::*;
 pub(crate) use diff_fixtures::should_hide_unified_diff_header_for_bench;
 pub use diff_fixtures::*;

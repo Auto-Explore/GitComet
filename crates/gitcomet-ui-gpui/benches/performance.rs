@@ -80,11 +80,10 @@ exact_filtered_target!(bench_status_truncation_selected => bench_status_truncati
 ]);
 exact_filtered_target!(bench_status_multi_select_selected => bench_status_multi_select);
 exact_filtered_target!(bench_status_select_diff_open_selected => bench_status_select_diff_open);
-exact_filtered_target!(bench_merge_open_bootstrap_selected => bench_merge_open_bootstrap);
+exact_filtered_target!(bench_merge_tool_selected => bench_merge_tool);
 exact_filtered_target!(bench_frame_timing_selected => bench_frame_timing);
 exact_filtered_target!(bench_keyboard_selected => bench_keyboard);
 exact_filtered_target!(bench_staging_selected => bench_staging);
-exact_filtered_target!(bench_undo_redo_selected => bench_undo_redo);
 exact_filtered_target!(bench_git_ops_selected => bench_git_ops);
 exact_filtered_target!(
     bench_large_file_diff_scroll_selected => bench_large_file_diff_scroll,
@@ -157,29 +156,7 @@ exact_filtered_target!(
 exact_filtered_target!(
     bench_diff_open_svg_dual_path_first_window_selected => bench_diff_open_svg_dual_path_first_window
 );
-exact_filtered_target!(bench_conflict_three_way_scroll_selected => bench_conflict_three_way_scroll);
-exact_filtered_target!(
-    bench_conflict_three_way_prepared_syntax_scroll_selected => bench_conflict_three_way_prepared_syntax_scroll
-);
-exact_filtered_target!(
-    bench_conflict_three_way_visible_map_build_selected => bench_conflict_three_way_visible_map_build
-);
-exact_filtered_target!(
-    bench_conflict_two_way_split_scroll_selected => bench_conflict_two_way_split_scroll
-);
 exact_filtered_target!(bench_conflict_load_duplication_selected => bench_conflict_load_duplication);
-exact_filtered_target!(
-    bench_conflict_two_way_diff_build_selected => bench_conflict_two_way_diff_build
-);
-exact_filtered_target!(
-    bench_conflict_two_way_word_highlights_selected => bench_conflict_two_way_word_highlights
-);
-exact_filtered_target!(
-    bench_conflict_resolved_output_gutter_scroll_selected => bench_conflict_resolved_output_gutter_scroll
-);
-exact_filtered_target!(
-    bench_conflict_search_query_update_selected => bench_conflict_search_query_update
-);
 exact_filtered_target!(
     bench_patch_diff_search_query_update_selected => bench_patch_diff_search_query_update
 );
@@ -202,26 +179,14 @@ exact_filtered_target!(
     bench_diff_open_patch_100k_lines_first_window_selected => bench_diff_open_patch_100k_lines_first_window
 );
 exact_filtered_target!(
-    bench_diff_open_conflict_compare_first_window_selected => bench_diff_open_conflict_compare_first_window
-);
-exact_filtered_target!(
     bench_diff_refresh_rev_only_same_content_selected => bench_diff_refresh_rev_only_same_content
-);
-exact_filtered_target!(
-    bench_conflict_split_resize_step_selected => bench_conflict_split_resize_step
 );
 exact_filtered_target!(bench_watcher_startup_selected => bench_watcher_startup, ["native_watcher_startup"]);
 exact_filtered_target!(
     bench_bounded_live_syntax_edits_selected => bench_bounded_live_syntax_edits
 );
 exact_filtered_target!(
-    bench_conflict_resolved_output_live_syntax_selected => bench_conflict_resolved_output_live_syntax
-);
-exact_filtered_target!(
-    bench_conflict_streamed_provider_selected => bench_conflict_streamed_provider
-);
-exact_filtered_target!(
-    bench_conflict_streamed_resolved_output_selected => bench_conflict_streamed_resolved_output
+    bench_merge_result_live_syntax_selected => bench_merge_result_live_syntax
 );
 exact_filtered_target!(bench_pane_resize_drag_step_selected => bench_pane_resize_drag_step);
 exact_filtered_target!(
@@ -238,9 +203,6 @@ exact_filtered_target!(
     bench_history_column_resize_drag_step_selected => bench_history_column_resize_drag_step
 );
 exact_filtered_target!(bench_repo_tab_drag_selected => bench_repo_tab_drag);
-exact_filtered_target!(
-    bench_resolved_output_recompute_incremental_selected => bench_resolved_output_recompute_incremental
-);
 exact_filtered_target!(bench_scrollbar_drag_step_selected => bench_scrollbar_drag_step);
 exact_filtered_target!(bench_search_selected => bench_search);
 exact_filtered_target!(bench_fs_event_selected => bench_fs_event);
@@ -274,11 +236,10 @@ criterion_group! {
         bench_status_truncation_selected,
         bench_status_multi_select_selected,
         bench_status_select_diff_open_selected,
-        bench_merge_open_bootstrap_selected,
+        bench_merge_tool_selected,
         bench_frame_timing_selected,
         bench_keyboard_selected,
         bench_staging_selected,
-        bench_undo_redo_selected,
         bench_git_ops_selected,
         bench_large_file_diff_scroll_selected,
         bench_file_diff_replacement_alignment_selected,
@@ -306,15 +267,7 @@ criterion_group! {
         bench_diff_open_markdown_preview_first_window_selected,
         bench_diff_open_image_preview_first_paint_selected,
         bench_diff_open_svg_dual_path_first_window_selected,
-        bench_conflict_three_way_scroll_selected,
-        bench_conflict_three_way_prepared_syntax_scroll_selected,
-        bench_conflict_three_way_visible_map_build_selected,
-        bench_conflict_two_way_split_scroll_selected,
         bench_conflict_load_duplication_selected,
-        bench_conflict_two_way_diff_build_selected,
-        bench_conflict_two_way_word_highlights_selected,
-        bench_conflict_resolved_output_gutter_scroll_selected,
-        bench_conflict_search_query_update_selected,
         bench_patch_diff_search_query_update_selected,
         bench_patch_diff_paged_rows_selected,
         bench_picker_prompt_selected,
@@ -323,21 +276,16 @@ criterion_group! {
         bench_diff_open_file_inline_first_window_selected,
         bench_diff_open_patch_deep_window_selected,
         bench_diff_open_patch_100k_lines_first_window_selected,
-        bench_diff_open_conflict_compare_first_window_selected,
         bench_diff_refresh_rev_only_same_content_selected,
-        bench_conflict_split_resize_step_selected,
         bench_watcher_startup_selected,
         bench_bounded_live_syntax_edits_selected,
-        bench_conflict_resolved_output_live_syntax_selected,
-        bench_conflict_streamed_provider_selected,
-        bench_conflict_streamed_resolved_output_selected,
+        bench_merge_result_live_syntax_selected,
         bench_pane_resize_drag_step_selected,
         bench_diff_split_resize_drag_step_selected,
         bench_window_resize_layout_selected,
         bench_window_resize_layout_extreme_scale_selected,
         bench_history_column_resize_drag_step_selected,
         bench_repo_tab_drag_selected,
-        bench_resolved_output_recompute_incremental_selected,
         bench_scrollbar_drag_step_selected,
         bench_search_selected,
         bench_fs_event_selected,

@@ -35,7 +35,7 @@ fn razor_live_and_prepared_match_every_byte_across_rope_chunks_and_nested_layers
     }
     text.push_str("@if (Model.Ready) { <span>@Model.Name</span> }\r\n<script>const message = `hello @Model.Name`; const n = 1 < 2;</script>\r\n<style>@@media (min-width: 1px) { p { color: @Model.Color; } }</style>\r\n<script type=\"application/json\">{\"name\":\"@Model.Name\"}</script>\r\n</div>");
     assert!(text.len() > gitcomet_text::rope::MAX_CHUNK_BYTES);
-    let document = document_in(DiffSyntaxLanguage::Razor, &text, Vec::new());
+    let document = document_in(DiffSyntaxLanguage::Razor, &text);
     let prepared = prepared_document(&text);
     let mut live_bytes = vec![None; text.len()];
     for (range, kind) in document
@@ -105,7 +105,7 @@ fn razor_incremental_delimiter_and_unicode_edits_match_cold_parses() {
     let mut text = String::from(
         "<div title=\"before @Model?.Name after\">\n<script>const value = \"@Model.Name\";</script>\n@if (ok) { <span>@Model.Name</span> }\n</div>",
     );
-    let mut document = document_in(DiffSyntaxLanguage::Razor, &text, Vec::new());
+    let mut document = document_in(DiffSyntaxLanguage::Razor, &text);
     for (needle, replacement) in [
         ("@Model?.Name", "@(Model.Name)"),
         ("after\"", "after"),
@@ -122,13 +122,12 @@ fn razor_incremental_delimiter_and_unicode_edits_match_cold_parses() {
         assert_eq!(
             document.sync(
                 Rope::from_text(&text),
-                Arc::default(),
                 Some((old, start..start + replacement.len())),
                 None
             ),
             LiveSyntaxSyncOutcome::Reparsed
         );
-        let cold = document_in(DiffSyntaxLanguage::Razor, &text, Vec::new());
+        let cold = document_in(DiffSyntaxLanguage::Razor, &text);
         assert_eq!(
             document.tree.root_node().to_sexp(),
             cold.tree.root_node().to_sexp(),
@@ -157,7 +156,7 @@ fn razor_incremental_delimiter_and_unicode_edits_match_cold_parses() {
 fn razor_pairs_choose_markup_csharp_and_embedded_javascript_at_their_own_bytes() {
     let text =
         "@{ var n = (1 + 2); }\n<div><span>@n</span></div>\n<script>if (ready) { run(); }</script>";
-    let document = document_in(DiffSyntaxLanguage::Razor, text, Vec::new());
+    let document = document_in(DiffSyntaxLanguage::Razor, text);
     let snapshot = document.snapshot(KindPalette);
     for (needle, open, close, kind) in [
         ("1 + 2", "(", ")", SyntaxPairKind::Bracket),
@@ -174,28 +173,20 @@ fn razor_pairs_choose_markup_csharp_and_embedded_javascript_at_their_own_bytes()
 #[test]
 fn razor_expired_nested_discovery_reports_incomplete_and_rebuilds_without_a_deadline() {
     let text = "<script>const label = '@Model.Name';</script><style>p { color: @color; }</style>";
-    let document = document_in(DiffSyntaxLanguage::Razor, text, Vec::new());
+    let document = document_in(DiffSyntaxLanguage::Razor, text);
     let rope = Rope::from_text(text);
     let (expired, dropped) = parse_injection_layers(
         &rope,
         document.spec,
         &document.tree,
-        &[],
         Some(parse_now()),
         Vec::new(),
         None,
     );
     assert!(expired.is_empty());
     assert!(dropped);
-    let (rebuilt, dropped) = parse_injection_layers(
-        &rope,
-        document.spec,
-        &document.tree,
-        &[],
-        None,
-        Vec::new(),
-        None,
-    );
+    let (rebuilt, dropped) =
+        parse_injection_layers(&rope, document.spec, &document.tree, None, Vec::new(), None);
     assert!(!dropped);
     assert_eq!(rebuilt.len(), 3);
     assert_eq!(
@@ -211,7 +202,7 @@ fn razor_long_unicode_attribute_runs_end_on_character_boundaries() {
         "日本語".repeat(4_000)
     );
     assert!(text.len() > TS_MAX_BYTES_TO_QUERY * 2);
-    let document = document_in(DiffSyntaxLanguage::Razor, &text, Vec::new());
+    let document = document_in(DiffSyntaxLanguage::Razor, &text);
     let runs = document
         .snapshot(KindPalette)
         .highlights_for_byte_range(0..text.len());

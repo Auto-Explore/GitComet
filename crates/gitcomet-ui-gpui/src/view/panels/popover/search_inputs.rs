@@ -6,7 +6,7 @@ use super::*;
 impl PopoverHost {
     /// Every picker's search field is made here, and joins `created`, from
     /// which [`Self::sync_picker_search_tab`] sets what Tab does in it.
-    fn ensure_search_input_entity(
+    pub(super) fn ensure_search_input_entity(
         created: &mut Vec<Entity<components::TextInput>>,
         slot: &mut Option<Entity<components::TextInput>>,
         placeholder: &'static str,
@@ -46,7 +46,7 @@ impl PopoverHost {
 
     /// Resets the search input (text, theme, pending key presses), rewinds the
     /// picker scroll position, and focuses the input.
-    fn reset_picker_search_input(
+    pub(super) fn reset_picker_search_input(
         &self,
         input: &Entity<components::TextInput>,
         window: &mut Window,
@@ -70,7 +70,7 @@ impl PopoverHost {
     ///
     /// `viewport_px` must be the same height the panel gave the picker as its
     /// `max_height`, since that is the viewport the window was built for.
-    fn scroll_picker_prompt_to_row(
+    pub(super) fn scroll_picker_prompt_to_row(
         &self,
         geometry: &components::PickerPromptGeometry,
         sel: usize,
@@ -119,14 +119,14 @@ impl PopoverHost {
     /// selected index and the Enter target can't drift apart. `on_enter`
     /// receives the selected payload (if any) plus the raw query.
     #[allow(clippy::too_many_arguments)]
-    fn picker_search_subscription<R: PickerNavRows>(
+    pub(super) fn picker_search_subscription<R: PickerNavRows>(
         input: &Entity<components::TextInput>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
         is_active: fn(&Self) -> bool,
         selected_index: fn(&mut Self) -> &mut Option<usize>,
         items: impl Fn(&mut Self, &str, &mut gpui::Context<Self>) -> Option<R> + 'static,
-        on_escape: impl Fn(&mut Self, &mut gpui::Context<Self>) + 'static,
+        on_escape: impl Fn(&mut Self, &mut Window, &mut gpui::Context<Self>) + 'static,
         scroll_to: impl Fn(&mut Self, usize, &mut gpui::Context<Self>) + 'static,
         on_enter: impl Fn(&mut Self, Option<R::Item>, String, &mut Window, &mut gpui::Context<Self>)
         + 'static,
@@ -158,7 +158,7 @@ impl PopoverHost {
             let Some(list) = (*items)(this, &query, cx) else {
                 // Data not ready yet — still let Esc dismiss the picker.
                 if keys.escape {
-                    on_escape(this, cx);
+                    on_escape(this, window, cx);
                 }
                 return;
             };
@@ -178,7 +178,7 @@ impl PopoverHost {
             };
             match handle_picker_nav(&keys, selected_index(this), list.len(), page_rows) {
                 PickerNavOutcome::Escape => {
-                    on_escape(this, cx);
+                    on_escape(this, window, cx);
                     return;
                 }
                 PickerNavOutcome::Navigated => {
@@ -267,7 +267,7 @@ impl PopoverHost {
                     }
                     Some(targets)
                 },
-                repo_picker::dismiss,
+                |this, _, cx| repo_picker::dismiss(this, cx),
                 |this, sel, cx| {
                     // Both of these replace the repository rows as the arrow
                     // keys' target, so the selection is not a row index to
@@ -455,7 +455,7 @@ impl PopoverHost {
                         branch_picker::BranchPickerNavTarget::Ref,
                     ))
                 },
-                |this, cx| {
+                |this, _, cx| {
                     // Escape backs out of the menu before it closes the picker.
                     if this.picker_row_menu.is_some() {
                         picker_row_menu::close(this, cx);
@@ -549,7 +549,7 @@ impl PopoverHost {
                         );
                         Some(targets)
                     },
-                    |this, cx| this.close_popover(cx),
+                    |this, _, cx| this.close_popover(cx),
                     Self::reveal_remote_branch_row,
                     |this, payload, _query, window, cx| {
                         let (Some(target), Some(spec)) =
@@ -588,7 +588,7 @@ impl PopoverHost {
                         let (repo_id, is_remove) = worktree_picker_state(this)?;
                         Some(worktree_picker::cached(this, repo_id, is_remove, query))
                     },
-                    |this, cx| this.close_popover(cx),
+                    |this, _, cx| this.close_popover(cx),
                     |this, sel, cx| {
                         let Some((repo_id, is_remove)) = worktree_picker_state(this) else {
                             return;
@@ -650,7 +650,7 @@ impl PopoverHost {
                         let repo_id = worktree_badge_picker_state(this)?;
                         Some(worktree_badge_picker::nav_targets(this, repo_id, query, cx))
                     },
-                    |this, cx| {
+                    |this, _, cx| {
                         // Escape backs out of the menu before it closes the picker.
                         if this.picker_row_menu.is_some() {
                             picker_row_menu::close(this, cx);
@@ -736,7 +736,7 @@ impl PopoverHost {
                         let (repo_id, _) = submodule_picker_state(this)?;
                         Some(submodule_picker::cached(this, repo_id, query))
                     },
-                    |this, cx| this.close_popover(cx),
+                    |this, _, cx| this.close_popover(cx),
                     |this, sel, cx| {
                         let Some((repo_id, _)) = submodule_picker_state(this) else {
                             return;
@@ -790,7 +790,7 @@ impl PopoverHost {
                 |this| matches!(this.popover, Some(PopoverKind::StashPickerPrompt { .. })),
                 |this| &mut this.stash_picker_prompt_selected_index,
                 |this, query, _cx| Some(stash_picker_prompt::cached(this, query)),
-                |this, cx| this.close_popover(cx),
+                |this, _, cx| this.close_popover(cx),
                 |this, sel, cx| {
                     let query = this
                         .stash_picker_search_input
@@ -861,7 +861,7 @@ impl PopoverHost {
                         }
                         Some(targets)
                     },
-                    |this, cx| this.close_popover(cx),
+                    |this, _, cx| this.close_popover(cx),
                     |this, sel, cx| {
                         let query = this
                             .file_history_file_picker_search_input
@@ -923,7 +923,7 @@ impl PopoverHost {
                         let repo_id = *repo_id;
                         Some(author_filter::nav_targets(this, repo_id, query))
                     },
-                    |this, cx| this.close_popover(cx),
+                    |this, _, cx| this.close_popover(cx),
                     Self::scroll_history_author_filter_to_row,
                     |this, payload, query, _window, cx| {
                         let Some(PopoverKind::HistoryAuthorFilter { repo_id }) = this.popover

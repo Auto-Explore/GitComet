@@ -1,4 +1,5 @@
 use super::GixRepo;
+use gitcomet_core::conflict_session::MarkerSize;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, Result};
 use gitcomet_core::text_format::{
@@ -7,12 +8,13 @@ use gitcomet_core::text_format::{
 };
 use gix::attrs::StateRef;
 use rustc_hash::FxHasher;
+use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 
 /// Attributes consulted, in the order `iter_selected` returns them.
-const TEXT_ATTRIBUTES: [&str; 9] = [
+const TEXT_ATTRIBUTES: [&str; 11] = [
     "text",
     "crlf",
     "eol",
@@ -22,6 +24,8 @@ const TEXT_ATTRIBUTES: [&str; 9] = [
     "encoding",
     "whitespace",
     "ident",
+    "merge",
+    "conflict-marker-size",
 ];
 
 #[derive(Default)]
@@ -104,12 +108,59 @@ impl GixRepo {
         repo: &gix::Repository,
         path: &Path,
     ) -> TextAttributes {
-        let matches = repo.index_or_empty().ok().and_then(|index| {
-            let mut stack = self.attribute_index.stack(repo, &index).ok()?;
+        let index = repo.index_or_empty().ok();
+        let matches = index.as_ref().and_then(|index| {
+            let mut stack = self.attribute_index.stack(repo, index).ok()?;
             selected_attribute_values(&mut stack, path)
         });
-        text_attributes_from(repo, matches)
+        let mut attributes = text_attributes_from(repo, matches);
+        if index.is_some_and(|index| is_unmerged(&index, path)) {
+            let before = text_attributes_from(repo, values_before_merge(repo, path));
+            attributes.marker_size = attributes.marker_size.after(before.marker_size);
+            attributes.has_own_merge |= before.has_own_merge;
+        }
+        attributes
     }
+}
+
+/// How the index calls the file at `path`.
+fn index_path(path: &Path) -> Option<Cow<'_, gix::bstr::BStr>> {
+    let path = gix::path::into_bstr(path).ok()?;
+    Some(gix::path::to_unix_separators_on_windows(path))
+}
+
+fn is_unmerged(index: &gix::index::State, path: &Path) -> bool {
+    let entries = index_path(path).and_then(|path| index.entry_range(&path));
+    let is_unmerged = |entry: &gix::index::Entry| entry.stage_raw() != 0;
+    entries.is_some_and(|range| index.entries()[range].iter().any(is_unmerged))
+}
+
+/// The attributes that Git merged the unmerged file at `path` by. It reads them
+/// before it puts the merged files in place, `.gitattributes` among them, so
+/// they are those of the commit that is checked out.
+fn values_before_merge(
+    repo: &gix::Repository,
+    path: &Path,
+) -> Option<[AttrValue; TEXT_ATTRIBUTES.len()]> {
+    let tree = repo.head_tree().ok()?;
+    let mut entries = gix::index::State::new(repo.object_hash());
+    for folder in path.ancestors().skip(1) {
+        let file = folder.join(".gitattributes");
+        let entry = tree.lookup_entry_by_path(&file).ok()?;
+        if let Some(entry) = entry.filter(|entry| entry.mode().is_blob()) {
+            entries.dangerously_push_entry(
+                Default::default(),
+                entry.object_id(),
+                gix::index::entry::Flags::empty(),
+                gix::index::entry::Mode::FILE,
+                &index_path(&file)?,
+            );
+        }
+    }
+    entries.sort_entries();
+    let source = gix::worktree::stack::state::attributes::Source::IdMapping;
+    let mut stack = repo.attributes_only(&entries, source).ok()?;
+    selected_attribute_values(&mut stack, path)
 }
 
 /// [`GixRepo::resolve_text_attributes`] on an attribute stack the caller keeps
@@ -161,6 +212,8 @@ fn text_attributes_from(
             encoding,
             whitespace,
             ident,
+            merge,
+            marker_size,
         ] = matches;
         attributes.text = match text_attr(&text) {
             TextAttr::Unspecified => text_attr(&crlf),
@@ -200,6 +253,10 @@ fn text_attributes_from(
         }
         attributes.has_filter = matches!(filter, AttrValue::Value(_) | AttrValue::Set);
         attributes.ident = matches!(ident, AttrValue::Set);
+        attributes.has_own_merge = has_own_merge(&merge, &config);
+        if let AttrValue::Value(size) = marker_size {
+            attributes.marker_size = MarkerSize::from_attribute(&size);
+        }
         if let AttrValue::Value(label) = wte {
             attributes.working_tree_encoding = Some(EncodingAttr::from_label(&label));
         }
@@ -254,6 +311,22 @@ fn selected_attribute_values(
     Some(std::array::from_fn(|_| {
         values.next().unwrap_or(AttrValue::Unspecified)
     }))
+}
+
+/// Whether Git merges a file with this `merge` attribute in another way than by
+/// its lines. A name that no driver has says nothing to Git.
+fn has_own_merge(merge: &AttrValue, config: &gix::config::Snapshot<'_>) -> bool {
+    let default = config.string("merge.default").map(|name| name.to_string());
+    let name = match merge {
+        AttrValue::Set => return false,
+        AttrValue::Unset => return true,
+        AttrValue::Value(name) => Some(name),
+        AttrValue::Unspecified => default.as_ref(),
+    };
+    name.is_some_and(|name| {
+        let driver = config.string_by("merge", name.as_str(), "driver");
+        name == "binary" || driver.is_some()
+    })
 }
 
 /// Git's `git_path_check_crlf`.

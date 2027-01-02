@@ -4,6 +4,7 @@ use super::{
     GitRepository, PullMode, RemoteUrlKind, ResetMode, SafePushAfterCommitTarget,
     UnavailableGitBackend, decode_utf8_optional, validate_conflict_resolution_text,
 };
+use crate::conflict_session::MarkerSize;
 use crate::domain::{
     Branch, CommitDetails, CommitId, DiffArea, DiffTarget, HistoryMode, LogCursor, LogPage,
     ReflogEntry, Remote, RemoteBranch, RepoSpec, RepoStatus, SignatureFormats, StashEntry,
@@ -601,7 +602,7 @@ impl GitRepository for RecordingHistoryModeRepo {
 
 #[test]
 fn validate_conflict_resolution_text_reports_no_markers() {
-    let validation = validate_conflict_resolution_text("line 1\nline 2\n");
+    let validation = validate_conflict_resolution_text("line 1\nline 2\n", MarkerSize::default());
     assert!(!validation.has_conflict_markers);
     assert_eq!(validation.marker_lines, 0);
 }
@@ -609,14 +610,14 @@ fn validate_conflict_resolution_text_reports_no_markers() {
 #[test]
 fn validate_conflict_resolution_text_counts_marker_lines() {
     let text = "<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n";
-    let validation = validate_conflict_resolution_text(text);
+    let validation = validate_conflict_resolution_text(text, MarkerSize::default());
     assert!(validation.has_conflict_markers);
     assert_eq!(validation.marker_lines, 3);
 }
 
 #[test]
 fn validate_empty_text_reports_no_markers() {
-    let validation = validate_conflict_resolution_text("");
+    let validation = validate_conflict_resolution_text("", MarkerSize::default());
     assert!(!validation.has_conflict_markers);
     assert_eq!(validation.marker_lines, 0);
 }
@@ -624,7 +625,7 @@ fn validate_empty_text_reports_no_markers() {
 #[test]
 fn validate_diff3_markers_detected() {
     let text = "<<<<<<< ours\na\n||||||| base\nb\n=======\nc\n>>>>>>> theirs\n";
-    let validation = validate_conflict_resolution_text(text);
+    let validation = validate_conflict_resolution_text(text, MarkerSize::default());
     assert!(validation.has_conflict_markers);
     assert_eq!(validation.marker_lines, 4);
 }
@@ -632,7 +633,7 @@ fn validate_diff3_markers_detected() {
 #[test]
 fn validate_markers_with_branch_annotations_detected() {
     let text = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feature/my-branch\n";
-    let validation = validate_conflict_resolution_text(text);
+    let validation = validate_conflict_resolution_text(text, MarkerSize::default());
     assert!(validation.has_conflict_markers);
     assert_eq!(validation.marker_lines, 3);
 }
@@ -641,7 +642,7 @@ fn validate_markers_with_branch_annotations_detected() {
 fn validate_partial_marker_set_detected() {
     // Only start marker — still detects it
     let text = "some code\n<<<<<<< HEAD\nmore code\n";
-    let validation = validate_conflict_resolution_text(text);
+    let validation = validate_conflict_resolution_text(text, MarkerSize::default());
     assert!(validation.has_conflict_markers);
     assert_eq!(validation.marker_lines, 1);
 }
@@ -650,7 +651,7 @@ fn validate_partial_marker_set_detected() {
 fn validate_markers_not_at_start_of_line_ignored() {
     // Markers must be at line start to count
     let text = "  <<<<<<< not a marker\n  ======= not a marker\n";
-    let validation = validate_conflict_resolution_text(text);
+    let validation = validate_conflict_resolution_text(text, MarkerSize::default());
     assert!(!validation.has_conflict_markers);
     assert_eq!(validation.marker_lines, 0);
 }
@@ -660,9 +661,25 @@ fn validate_multiple_conflicts_counts_all_markers() {
     let text = "\
 <<<<<<< HEAD\na\n=======\nb\n>>>>>>> branch1\n\
 <<<<<<< HEAD\nc\n=======\nd\n>>>>>>> branch2\n";
-    let validation = validate_conflict_resolution_text(text);
+    let validation = validate_conflict_resolution_text(text, MarkerSize::default());
     assert!(validation.has_conflict_markers);
     assert_eq!(validation.marker_lines, 6);
+}
+
+/// `conflict-marker-size` in `.gitattributes`: markers are as long as it says.
+#[test]
+fn validate_markers_of_another_size() {
+    let text = "<<< ours\na\n||| base\nb\n===\nc\n>>> theirs\nstray\n>>> theirs\n";
+    let marker_lines = |text: &str, size: &str| {
+        let size = MarkerSize::from_attribute(size);
+        validate_conflict_resolution_text(text, size).marker_lines
+    };
+    assert_eq!(marker_lines(text, "3"), 5);
+    assert_eq!(marker_lines(text, "7"), 0);
+    // A document about conflicts asks for longer ones, to have those as text.
+    let example = "<<<<<<< ours\na\n=======\nc\n>>>>>>> theirs\n";
+    assert_eq!(marker_lines(example, "7"), 3);
+    assert_eq!(marker_lines(example, "32"), 0);
 }
 
 // ── decode_utf8_optional ─────────────────────────────────────────
@@ -962,12 +979,16 @@ fn only_an_all_branches_walk_hides_remotes() {
 #[test]
 fn conflict_resolution_validation_ignores_separator_like_lines_outside_a_block() {
     let resolved = "Title\n=======\n\nBody\n";
-    let validation = validate_conflict_resolution_text(resolved);
+    let validation = validate_conflict_resolution_text(resolved, MarkerSize::default());
     assert!(!validation.has_conflict_markers, "{validation:?}");
     assert_eq!(validation.marker_lines, 0);
 
     let stray_opener = "kept\n<<<<<<< HEAD\nleft behind\n";
-    assert!(validate_conflict_resolution_text(stray_opener).has_conflict_markers);
+    assert!(
+        validate_conflict_resolution_text(stray_opener, MarkerSize::default()).has_conflict_markers
+    );
     let stray_closer = "kept\n>>>>>>> feature\n";
-    assert!(validate_conflict_resolution_text(stray_closer).has_conflict_markers);
+    assert!(
+        validate_conflict_resolution_text(stray_closer, MarkerSize::default()).has_conflict_markers
+    );
 }

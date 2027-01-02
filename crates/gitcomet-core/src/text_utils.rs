@@ -173,24 +173,6 @@ where
     }
 }
 
-/// Whether `text` mixes more than one line-terminator style.
-///
-/// Renderers that rebuild a document line by line emit a single detected
-/// ending for every line, so a mixed document cannot survive that round trip.
-/// Callers use this to keep the original bytes instead of normalizing them.
-pub fn text_has_mixed_line_endings(text: &str) -> bool {
-    let (crlf, lf) = count_line_feeds(text);
-    let bare_lf = lf.saturating_sub(crlf);
-    let bare_cr = memchr::memchr_iter(b'\r', text.as_bytes())
-        .count()
-        .saturating_sub(crlf);
-    [crlf, bare_lf, bare_cr]
-        .into_iter()
-        .filter(|count| *count > 0)
-        .count()
-        > 1
-}
-
 /// Short size label for UI: `512 B`, `1.5 KB`, `12.3 MB`, `1.2 GB` (decimal
 /// units, one fraction digit above bytes, no trailing `.0`).
 pub fn human_readable_bytes(bytes: u64) -> String {

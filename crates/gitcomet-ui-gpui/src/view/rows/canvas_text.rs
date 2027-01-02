@@ -1,8 +1,4 @@
-//! Text painting shared by the diff and conflict canvases.
-//!
-//! Each canvas keeps its own layout caches, cache keys, clipping, and
-//! invalidation behavior; the pieces here are byte-identical helpers the two
-//! rows modules would otherwise duplicate.
+//! Text painting for the diff canvas and what is laid out like it.
 
 use super::*;
 use gpui::{Bounds, HighlightStyle, Pixels, TextRun, TextStyle, Window};
@@ -91,61 +87,6 @@ pub(super) fn shaped_gutter_line(
 
         shaped
     })
-}
-
-/// Keep a line-number gutter at the visible edge of a horizontally scrolled
-/// column. The row itself still moves so its measured width and scrollbar
-/// range remain unchanged.
-pub(super) fn sticky_gutter_bounds(
-    column_bounds: Bounds<Pixels>,
-    clip_bounds: Bounds<Pixels>,
-    pad: Pixels,
-    gap: Pixels,
-    line_no_width: Pixels,
-) -> Bounds<Pixels> {
-    let visible_column = column_bounds.intersect(&clip_bounds);
-    let width = (pad + line_no_width + gap).min(visible_column.size.width);
-    Bounds::new(
-        point(visible_column.left(), column_bounds.top()),
-        size(width.max(px(0.0)), column_bounds.size.height),
-    )
-}
-
-/// Clip the moving source text at the pinned gutter without changing the
-/// text's paint origin. This makes content pass behind the gutter instead of
-/// shifting as the horizontal offset changes.
-pub(super) fn text_clip_bounds_behind_gutter(
-    text_bounds: Bounds<Pixels>,
-    gutter_bounds: Bounds<Pixels>,
-) -> Bounds<Pixels> {
-    let left = text_bounds.left().max(gutter_bounds.right());
-    Bounds::new(
-        point(left, text_bounds.top()),
-        size(
-            (text_bounds.right() - left).max(px(0.0)),
-            text_bounds.size.height,
-        ),
-    )
-}
-
-/// Paint the vertical divider between the line-number gutter and the code.
-/// Sits at the right edge of the number cell (before the gap), so it stays
-/// pinned with the sticky gutter as the column scrolls horizontally.
-pub(super) fn paint_gutter_divider(
-    gutter_bounds: Bounds<Pixels>,
-    pad: Pixels,
-    line_no_width: Pixels,
-    color: gpui::Rgba,
-    window: &mut Window,
-) {
-    let x = gutter_bounds.left() + pad + line_no_width;
-    window.paint_quad(
-        PaintQuad::new(Bounds::new(
-            point(x, gutter_bounds.top()),
-            size(px(1.0), gutter_bounds.size.height),
-        ))
-        .background(color),
-    );
 }
 
 pub(super) fn compute_runs(

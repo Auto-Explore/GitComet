@@ -401,7 +401,7 @@ impl RealRepoFixture {
                 worktree_file_count: bench_counter_u64(self.worktree_file_count),
                 status_entries: bench_counter_u64(status.staged.len() + status.unstaged.len()),
                 conflict_files: bench_counter_u64(conflict_paths.len().max(1)),
-                conflict_regions: bench_counter_u64(session.regions.len()),
+                conflict_regions: bench_counter_u64(open_conflicts(&session)),
                 selected_conflict_bytes: bench_counter_u64(conflict_session_bytes(&session)),
                 ..RealRepoMetrics::default()
             },
@@ -498,32 +498,15 @@ impl RealRepoFixture {
         let base = ConflictPayload::from_stage_parts(stages.base_bytes, stages.base);
         let ours = ConflictPayload::from_stage_parts(stages.ours_bytes, stages.ours);
         let theirs = ConflictPayload::from_stage_parts(stages.theirs_bytes, stages.theirs);
-        let current_bytes = fs::read(self.repo.spec().workdir.join(path))
-            .ok()
-            .map(Arc::<[u8]>::from);
-        let current_text = gitcomet_core::services::decode_utf8_optional(current_bytes.as_deref())
-            .map(Arc::<str>::from);
-
-        if let Some(text) = current_text {
-            ConflictSession::from_merged_shared_text(
-                path.to_path_buf(),
-                conflict_kind,
-                base,
-                ours,
-                theirs,
-                text,
-            )
-        } else {
-            let current = ConflictPayload::from_stage_parts(current_bytes, None);
-            ConflictSession::new_with_current(
-                path.to_path_buf(),
-                conflict_kind,
-                base,
-                ours,
-                theirs,
-                current,
-            )
-        }
+        let current = fs::read(self.repo.spec().workdir.join(path));
+        ConflictSession::from_stage_inputs_with_current(
+            path.to_path_buf(),
+            conflict_kind,
+            base,
+            ours,
+            theirs,
+            current.ok().map(ConflictPayload::from_bytes),
+        )
     }
 }
 
@@ -804,11 +787,9 @@ fn hash_conflict_session(session: &ConflictSession, hasher: &mut FxHasher) {
     session.path.hash(hasher);
     std::mem::discriminant(&session.conflict_kind).hash(hasher);
     session.strategy.label().hash(hasher);
-    session.regions.len().hash(hasher);
-    for region in session.regions.iter().take(64) {
-        region.base.as_ref().map(|text| text.len()).hash(hasher);
-        region.ours.len().hash(hasher);
-        region.theirs.len().hash(hasher);
+    if let Some(plan) = &session.merge_plan {
+        plan.rows.len().hash(hasher);
+        plan.unresolved_block_indices().hash(hasher);
     }
 }
 

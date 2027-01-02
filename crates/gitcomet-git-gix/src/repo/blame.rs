@@ -7,7 +7,8 @@ use super::{
 };
 use crate::util::{
     bytes_to_text_preserving_utf8, git_command_timeout, path_buf_from_git_bytes,
-    push_literal_paths, run_git_parsed_stdout, run_git_with_output, run_git_with_stdin_capture,
+    push_literal_paths, run_git_capture_bytes, run_git_parsed_stdout, run_git_with_output,
+    run_git_with_stdin_capture,
 };
 use gitcomet_core::domain::{DiffArea, is_uncommitted_commit_id};
 use gitcomet_core::error::{Error, ErrorKind};
@@ -20,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub(super) mod cache;
+mod conflict;
 
 struct BlameCommitMetadata {
     commit_id_text: Arc<str>,
@@ -825,6 +827,26 @@ impl GixRepo {
         Ok(blob_lines.next().is_none().then_some(lines))
     }
 
+    /// Blame `contents` as the text of `path`, which `HEAD` has as `at_head`.
+    fn blame_contents(
+        &self,
+        ignore_lists: &IgnoreLists,
+        path: &Path,
+        at_head: &Path,
+        contents: Vec<u8>,
+    ) -> Result<Vec<BlameLine>> {
+        let mut cmd = self.blame_porcelain_cmd(ignore_lists);
+        cmd.args(["--contents", "-", "--"]).arg(at_head);
+        let output = run_git_with_stdin_capture(
+            cmd,
+            contents,
+            "git blame --contents",
+            git_command_timeout(),
+            None,
+        )?;
+        Ok(parse_blame_porcelain(&output, path))
+    }
+
     /// Blame the working-tree content shown on the new side of a staged/unstaged
     /// diff via `git blame --porcelain`. Staged blobs and files renamed in the
     /// index use `--contents -` against their path in HEAD. Lines outside
@@ -838,8 +860,8 @@ impl GixRepo {
         let at_head = path_exists_at_head(&repo, path)?;
 
         let ignore_lists = IgnoreLists::read(&repo, &self.spec.workdir);
-        let mut cmd = self.blame_porcelain_cmd(&ignore_lists);
         if area == DiffArea::Unstaged && at_head {
+            let mut cmd = self.blame_porcelain_cmd(&ignore_lists);
             cmd.arg("--").arg(path);
             return run_blame_porcelain(cmd, path);
         }
@@ -863,16 +885,8 @@ impl GixRepo {
                 repo.object_hash().null(),
             ));
         }
-        cmd.args(["--contents", "-", "--"])
-            .arg(source.as_deref().unwrap_or(path));
-        let output = run_git_with_stdin_capture(
-            cmd,
-            contents,
-            "git blame --contents",
-            git_command_timeout(),
-            None,
-        )?;
-        let mut lines = parse_blame_porcelain(&output, path);
+        let own = source.as_deref().unwrap_or(path);
+        let mut lines = self.blame_contents(&ignore_lists, path, own, contents)?;
         if let Some(source) = source {
             for line in &mut lines {
                 if line.prior_commit.is_some() {
@@ -934,6 +948,43 @@ impl GixRepo {
                 .join("\n"),
             exit_code: add_out.exit_code.or(checkout_out.exit_code),
         })
+    }
+
+    /// Runs the stage's blob through the path's filters, line endings and
+    /// working-tree encoding, none of which the blob in the index has.
+    pub(super) fn checked_out_conflict_side_impl(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>> {
+        let relative = gitcomet_core::path_utils::validated_repo_relative_path(path)?;
+        let mut hash = self.git_workdir_cmd();
+        hash.args(["hash-object", "--no-filters", "--stdin"]);
+        let id = run_git_with_stdin_capture(
+            hash,
+            bytes.to_vec(),
+            "git hash-object",
+            git_command_timeout(),
+            None,
+        )?;
+        let id = gix::ObjectId::from_hex(id.trim_ascii()).map_err(|error| {
+            Error::new(ErrorKind::Backend(format!(
+                "git hash-object returned an invalid object id: {error}"
+            )))
+        })?;
+        let mut filter_path = std::ffi::OsString::from("--path=");
+        for (ix, component) in relative.components().enumerate() {
+            if ix > 0 {
+                filter_path.push("/");
+            }
+            filter_path.push(component.as_os_str());
+        }
+        let mut filters = self.git_workdir_cmd();
+        filters
+            .args(["--no-replace-objects", "cat-file", "--filters"])
+            .arg(filter_path)
+            .arg(id.to_string());
+        run_git_capture_bytes(filters, "git cat-file --filters")
     }
 
     pub(super) fn accept_conflict_deletion_impl(&self, path: &Path) -> Result<CommandOutput> {

@@ -1,6 +1,6 @@
 //! An explicit reload must not discard edits made after confirmation.
 
-use super::{DiffRenderer, Msg, OperationId, RepoId, TextModelSnapshot, worktree::Save};
+use super::{DiffRenderer, MergeVersion, Msg, OperationId, RepoId, worktree::Save};
 use gitcomet_core::text_format::TextFormat;
 use gitcomet_state::model::{ConflictFileLoadMode, Loadable};
 use gpui::{App, Context, PromptButton, PromptLevel, Window};
@@ -11,7 +11,7 @@ pub(super) struct Reload {
     repo_id: RepoId,
     lifetime: u64,
     path: PathBuf,
-    text: TextModelSnapshot,
+    version: Option<MergeVersion>,
     format: Option<TextFormat>,
 }
 
@@ -25,13 +25,19 @@ impl Reload {
                 .conflict_resolver
                 .matches_target(self.repo_id, &self.path)
             && pane.conflict_resolver.output_save_format == self.format
-            && pane.conflict_resolver_input.read(cx).text_snapshot() == self.text
+            && pane.merge_version(cx) == self.version
     }
 }
 
 impl DiffRenderer {
+    /// Whether somebody gave up the merge on screen, and the store reads its
+    /// file for that. Nothing else takes the place of the merge until then.
+    pub(in crate::view::panes::diff) fn is_reloading_resolution(&self) -> bool {
+        self.conflict_edits.reload.is_some()
+    }
+
     pub(in crate::view) fn can_reload_resolution(&self) -> bool {
-        self.focused_mergetool_exit_code.is_none()
+        self.merge_files.is_none()
             && !self.conflict_save_pending()
             && (matches!(self.conflict_edits.worktree, Save::Retained)
                 || self.conflict_resolved_output_is_modified())
@@ -57,7 +63,7 @@ impl DiffRenderer {
             repo_id,
             lifetime,
             path,
-            text: self.conflict_resolver_input.read(cx).text_snapshot(),
+            version: self.merge_version(cx),
             format: self.conflict_resolver.output_save_format,
         };
         let answer = window.prompt(
@@ -115,7 +121,7 @@ impl DiffRenderer {
             return false;
         }
         self.conflict_edits.worktree = Save::Idle;
-        self.conflict_edits.saved_snapshot = None;
+        self.conflict_edits.saved = None;
         self.conflict_edits.modified = false;
         self.conflict_resolver.output_save_format = None;
         self.diff_surface_memo.get_mut().take();

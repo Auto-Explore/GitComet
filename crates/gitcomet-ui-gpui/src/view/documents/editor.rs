@@ -1,7 +1,7 @@
 use crate::kit::TextInput;
 use crate::theme::AppTheme;
 use crate::ui_scale;
-use crate::view::{components::Scrollbar, restrict_scroll_to_vertical_axis, rows};
+use crate::view::{components::Scrollbar, restrict_scroll_to_vertical_axis};
 use gpui::prelude::*;
 use gpui::{
     Div, Entity, Pixels, ScrollHandle, Stateful, UniformList, UniformListScrollHandle, div, point,
@@ -155,6 +155,20 @@ fn scroll_gutter_into_editor<T: 'static>(
     })
 }
 
+/// Width of a line-number cell, sized to the file's digit count: the gutter
+/// widens with the line total, as any editor's does. Two digits are the least,
+/// so a short file's numbers do not sit flush against its edge.
+pub(in crate::view) fn line_number_width(
+    line_count: usize,
+    scale: impl Into<ui_scale::UiScale>,
+) -> Pixels {
+    /// Design width of one digit at the default editor font size.
+    const DIGIT_WIDTH_PX: f32 = 8.0;
+    let scale = scale.into();
+    let digits = line_count.max(1).to_string().len().max(2);
+    scale.px(digits as f32 * DIGIT_WIDTH_PX * scale.appearance.editor_font_size_px as f32 / 13.0)
+}
+
 /// Width of the editor's line-number gutter: the number cell plus the row's
 /// `px_2` padding, so the container hugs its content and the divider sits right
 /// against the code. The blame column, when shown, is added on top of this.
@@ -170,7 +184,7 @@ pub(in crate::view) fn gutter_width(
     }
     // `px_2` on each side, scaled with everything else so the number cell is not
     // clipped once the digits grow with the UI. The digit width itself is already
-    // scaled by `resolved_output_line_no_width`.
+    // scaled by `line_number_width`.
     let padding = ui_scale::design_px_from_percent(8.0 + 8.0, ui_scale_percent);
-    rows::resolved_output_line_no_width(line_count, scale) + padding
+    line_number_width(line_count, scale) + padding
 }

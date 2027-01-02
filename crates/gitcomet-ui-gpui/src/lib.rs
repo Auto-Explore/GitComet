@@ -16,9 +16,16 @@ pub(crate) use gitcomet_ui_kit::{
 mod assets;
 mod environment;
 mod external_editor;
+mod git_tools;
+pub use git_tools::{GitToolSetup, GitToolUse};
 pub mod http;
 mod launch_guard;
 mod menu_labels;
+mod merge_requests;
+pub use merge_requests::{
+    CallerGone, CallerPresence, MergeCaller, MergeOutcome, MergeRequest, MergeRequestReceiver,
+    MergeRequestSender, caller_presence, merge_request_channel,
+};
 #[doc(hidden)]
 pub mod perf_alloc;
 #[doc(hidden)]
@@ -39,8 +46,8 @@ mod workspaces;
 #[cfg(feature = "component-gallery")]
 pub use app::gallery;
 pub use app::{
-    BrowserOpenRequest, BrowserOpenTarget, FocusedMergetoolConfig, UiLaunch, UiRunOutcome,
-    run_focused_mergetool,
+    BrowserOpenRequest, BrowserOpenTarget, FocusedMergetoolConfig, LooseSides, UiLaunch,
+    UiRunOutcome, run_focused_mergetool,
 };
 pub use app::{FocusedDiffConfig, FocusedDiffInput, run_focused_diff};
 pub use assets::{BRAND_ASSETS, GitCometAssets};

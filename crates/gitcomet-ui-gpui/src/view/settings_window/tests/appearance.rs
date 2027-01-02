@@ -707,7 +707,7 @@ fn density_and_font_geometry_remain_independent_across_scales() {
                     );
                     assert!(theme.editor_row_height(percent) > theme.editor_font_size(percent));
                     assert_eq!(theme.markdown_px(13.0, percent), scale.px(18.0));
-                    let gutter = crate::view::rows::resolved_output_line_no_width(1234, scale);
+                    let gutter = crate::view::documents::editor::line_number_width(1234, scale);
                     assert!(
                         gutter >= scale.px(4.0 * editor_size as f32 * 0.6),
                         "gutter must hold every digit at the selected editor size"

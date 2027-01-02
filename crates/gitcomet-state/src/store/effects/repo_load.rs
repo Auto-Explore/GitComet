@@ -260,6 +260,7 @@ pub(super) fn load_blame(
     match source {
         BlameSource::Revision(rev) => repo.blame_file(path, rev.as_deref()),
         BlameSource::WorkingTree(area) => repo.blame_worktree_file(path, *area),
+        BlameSource::ConflictSide(side) => repo.blame_conflict_side(path, *side),
     }
 }
 

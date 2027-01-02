@@ -305,17 +305,19 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
     use crate::test_support::git;
     use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
     use gitcomet_core::domain::{DiffArea, FileConflictKind, FileStatusKind};
+    use gitcomet_core::services::GitBackend as _;
     use gitcomet_core::text_format::SideKind;
     let (view, cx) = open_window(cx);
-    let repo_id = gitcomet_state::model::RepoId(9520);
-    for (original, encoding) in [
-        (b"caf\xe9\n".as_slice(), TextEncoding::WINDOWS_1252),
-        (b"\xff\xfea\0\n\0".as_slice(), TextEncoding::UTF_16LE),
+    for (id, original, encoding) in [
+        (9520, b"caf\xe9\n".as_slice(), TextEncoding::WINDOWS_1252),
+        (9521, b"\xff\xfea\0\n\0".as_slice(), TextEncoding::UTF_16LE),
         (
+            9522,
             b"\x87\x90\n".as_slice(),
             TextEncoding::from_label("shift_jis").unwrap(),
         ),
     ] {
+        let repo_id = gitcomet_state::model::RepoId(id);
         let (base, _) = ConflictPayload::decode(
             Some(Arc::from(original)),
             None,
@@ -323,13 +325,13 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             &TextAttributes::default(),
             Some(encoding),
         );
-        let session = ConflictSession::new_with_current(
+        let session = ConflictSession::from_stage_inputs_with_current(
             FILE.into(),
             FileConflictKind::BothDeleted,
             base,
             ConflictPayload::Absent,
             ConflictPayload::Absent,
-            ConflictPayload::Absent,
+            Some(ConflictPayload::Absent),
         );
         let mut file = gitcomet_state::model::ConflictFile::from_shared_conflict_session(
             Path::new(FILE),
@@ -373,13 +375,18 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
         );
         repo.conflict_state.conflict_file_path = Some(FILE.into());
         repo.conflict_state.conflict_file = Loadable::Ready(Some(file));
-        repo.conflict_state.conflict_session = Some(session);
+        repo.conflict_state.conflict_session = Some(session.into());
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 push_test_state(view, app_state_with_repo(repo, repo_id), cx)
             })
         });
         cx.run_until_parked();
+        cx.update(|_, app| {
+            let store = &view.read(app).store;
+            store.insert_repo_for_test(repo_id, gitcomet_git_gix::GixBackend.open(root).unwrap());
+            store.barrier_for_test().recv().unwrap();
+        });
         cx.update(|_, app| {
             view.read(app)
                 .diff_renderer
@@ -443,16 +450,14 @@ fn changing_encoding_preserves_unsaved_conflict_output(cx: &mut gpui::TestAppCon
                     Some(Path::new(FILE))
                 );
                 assert!(!pane.conflict_resolved_output_is_modified());
-                pane.conflict_resolver_input.update(cx, |input, cx| {
-                    input.replace_utf8_range(0..0, "my resolution\n", cx);
-                });
+                type_at_end(pane, "my resolution\n", cx);
             });
     });
     cx.run_until_parked();
     let edited = cx.update(|_, app| {
         let pane = view.read(app).diff_renderer.read(app);
         assert!(pane.conflict_resolved_output_is_modified());
-        pane.conflict_resolver_input.read(app).text().to_string()
+        result_text(pane, app)
     });
     // Picking an encoding for a modified resolution sets what Save writes;
     // the sources are not reread and the edits stay.
@@ -467,7 +472,7 @@ fn changing_encoding_preserves_unsaved_conflict_output(cx: &mut gpui::TestAppCon
     cx.update(|_, app| {
         let root = view.read(app);
         let pane = root.diff_renderer.read(app);
-        assert_eq!(pane.conflict_resolver_input.read(app).text(), edited);
+        assert_eq!(result_text(pane, app), edited);
         assert_eq!(
             pane.conflict_output_text_format()
                 .map(|format| format.format.encoding),
@@ -500,7 +505,7 @@ fn changing_encoding_preserves_unsaved_conflict_output(cx: &mut gpui::TestAppCon
     cx.update(|_, app| {
         let root = view.read(app);
         let pane = root.diff_renderer.read(app);
-        assert_eq!(pane.conflict_resolver_input.read(app).text(), edited);
+        assert_eq!(result_text(pane, app), edited);
         assert!(pane.conflict_resolved_output_is_modified());
         let state = root.store.snapshot();
         let repo = state.repos.iter().find(|repo| repo.id == repo_id).unwrap();
@@ -578,7 +583,7 @@ fn conflict_save_uses_output_encoding_without_reopening_sources(cx: &mut gpui::T
         .format,
     );
     session.output_format = Some(SideTextFormat::utf8(LineEndingStats::default()));
-    repo.conflict_state.conflict_session = Some(session);
+    repo.conflict_state.conflict_session = Some(session.into());
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             push_test_state(view, app_state_with_repo(repo, repo_id), cx)
@@ -1795,7 +1800,7 @@ fn review_conflict_returning_to_lossy_encoding_cannot_save(cx: &mut gpui::TestAp
         gitcomet_core::conflict_session::ConflictPayload::Text("theirs\n".into()),
     );
     session.current_format = Some(format);
-    repo.conflict_state.conflict_session = Some(session);
+    repo.conflict_state.conflict_session = Some(session.into());
     show(cx, &view, app_state_with_repo(repo, repo_id), false);
     cx.update(|_, app| {
         view.read(app)

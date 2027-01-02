@@ -6,14 +6,14 @@ use crate::kit::search_keys::{
 use crate::launch_guard::{UiLaunchError, run_with_panic_guard};
 use crate::ui_scale;
 use crate::view::{
-    DiffNextChange, DiffNextFile, DiffPrevChange, DiffPrevFile, DiffRenderer,
-    FocusedMergetoolLabels, FocusedMergetoolViewConfig, GitCometView, GitCometViewConfig,
-    GitCometViewMode, HistoryFindPrevious, InitialRepositoryLaunchMode, LocateFileInExplorer,
-    OpenRemoteInBrowser, PopoverPromptDismiss, PushUpstreamRemoteClose, PushUpstreamRemoteNext,
-    PushUpstreamRemoteOpenOrSelect, PushUpstreamRemotePrev, SettingsWindowView, StartupCrashReport,
-    TerminalCopy, TerminalPaste, TerminalSelectAll, TextInputCommitAndPushSubmit,
-    TextInputCommitSubmit, TextInputDiffNextChange, TextInputDiffNextFile, TextInputDiffPrevChange,
-    TextInputDiffPrevFile, ToggleCommandPalette, WorkspaceBootstrap, is_diff_shortcut_candidate,
+    DiffNextChange, DiffNextFile, DiffPrevChange, DiffPrevFile, DiffRenderer, GitCometView,
+    GitCometViewConfig, GitCometViewMode, HistoryFindPrevious, InitialRepositoryLaunchMode,
+    LocateFileInExplorer, OpenRemoteInBrowser, PopoverPromptDismiss, PushUpstreamRemoteClose,
+    PushUpstreamRemoteNext, PushUpstreamRemoteOpenOrSelect, PushUpstreamRemotePrev,
+    SettingsWindowView, StartupCrashReport, TerminalCopy, TerminalPaste, TerminalSelectAll,
+    TextInputCommitAndPushSubmit, TextInputCommitSubmit, TextInputDiffNextChange,
+    TextInputDiffNextFile, TextInputDiffPrevChange, TextInputDiffPrevFile, ToggleCommandPalette,
+    WorkspaceBootstrap, is_diff_shortcut_candidate,
 };
 use gitcomet_core::identity::{self, WindowKind};
 use gitcomet_core::path_utils::canonicalize_or_original;
@@ -41,10 +41,6 @@ pub(super) const WINDOW_MIN_WIDTH_PX: f32 = 820.0;
 pub(super) const WINDOW_MIN_HEIGHT_PX: f32 = 560.0;
 pub(super) const WINDOW_DEFAULT_WIDTH_PX: f32 = 1280.0;
 pub(super) const WINDOW_DEFAULT_HEIGHT_PX: f32 = 800.0;
-pub(super) const FOCUSED_MERGETOOL_EXIT_CANCELED: i32 = 1;
-#[cfg(test)]
-pub(super) const FOCUSED_MERGETOOL_EXIT_SUCCESS: i32 = 0;
-pub(super) const FOCUSED_MERGETOOL_EXIT_ERROR: i32 = 2;
 
 mod bindings;
 #[cfg(feature = "component-gallery")]

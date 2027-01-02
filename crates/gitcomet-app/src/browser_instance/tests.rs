@@ -1,4 +1,23 @@
 use super::*;
+use crate::local_broker::{
+    self, CONNECT_TIMEOUT, IO_TIMEOUT, accept_error_is_retryable, candidate_ports, this_product,
+};
+use std::net::{Ipv4Addr, SocketAddrV4};
+use std::thread;
+use std::time::Instant;
+use uuid::Uuid;
+
+fn write_descriptor(path: &Path, descriptor: &InstanceDescriptor) -> io::Result<()> {
+    local_broker::write_descriptor(path, descriptor, PROTOCOL.name)
+}
+
+fn identify_server(stream: &mut TcpStream, token: &str) -> io::Result<()> {
+    local_broker::identify_server(stream, token, &PROTOCOL)
+}
+
+fn verify_server(stream: &mut TcpStream, token: &str) -> io::Result<()> {
+    local_broker::verify_server(stream, token, &PROTOCOL)
+}
 
 // Windows can reserve a whole candidate range. Find a usable range before
 // testing broker behavior, and keep its listeners until the caller is ready.
@@ -346,7 +365,7 @@ fn a_claim_waiter_keeps_polling_after_a_rejection_until_publication() {
     let dir = tempfile::tempdir().unwrap();
     let path = reserve_candidate_ports(dir.path()).0;
     let launch = request("repo".into(), BrowserOpenTarget::NewWindow);
-    let BrowserInstanceClaim::Acquired(claim) =
+    let Claim::Acquired(claim) =
         acquire_browser_instance_claim(&path, &launch, CLAIM_WAIT_TIMEOUT).unwrap()
     else {
         panic!("claim unexpectedly forwarded");
@@ -645,7 +664,7 @@ fn stale_descriptor_is_replaced_by_a_new_primary() {
 fn broker_claim_serializes_descriptor_publication() {
     let dir = tempfile::tempdir().expect("tempdir");
     let descriptor_path = reserve_candidate_ports(dir.path()).0;
-    let BrowserInstanceClaim::Acquired(claim) = acquire_browser_instance_claim(
+    let Claim::Acquired(claim) = acquire_browser_instance_claim(
         &descriptor_path,
         &request(PathBuf::from("first"), BrowserOpenTarget::ExistingWindow),
         CLAIM_WAIT_TIMEOUT,
@@ -705,7 +724,7 @@ fn contended_claim_waits_until_timeout_then_can_be_reclaimed_after_release() {
     let dir = tempfile::tempdir().expect("tempdir");
     let descriptor_path = reserve_candidate_ports(dir.path()).0;
     let request = request(PathBuf::from("repo"), BrowserOpenTarget::NewWindow);
-    let BrowserInstanceClaim::Acquired(claim) =
+    let Claim::Acquired(claim) =
         acquire_browser_instance_claim(&descriptor_path, &request, CLAIM_WAIT_TIMEOUT)
             .expect("first broker claim")
     else {

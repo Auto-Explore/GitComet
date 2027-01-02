@@ -71,8 +71,6 @@ fn gui_mergetool_rejects_only_explicit_headless_options() {
         .set("MERGED", tmp_file(&dir, "merged", "conflict"));
     let args: Vec<OsString> = ["gitcomet", "mergetool", "--gui"].map(Into::into).into();
     for option in [
-        "--auto",
-        "--auto-merge",
         "--marker-size=7",
         "--conflict-style=merge",
         "--diff-algorithm=myers",
@@ -94,6 +92,105 @@ fn gui_mergetool_rejects_only_explicit_headless_options() {
         std::fs::read(dir.path().join("merged")).unwrap(),
         b"conflict"
     );
+}
+
+/// Read a command line in a folder with the files `base`, `ours`, `theirs` and
+/// `merged`.
+fn parse_beside_files(line: &str) -> Result<AppMode, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let names = ["base", "ours", "theirs", "merged"];
+    let files = names.map(|name| tmp_file(&dir, name, name));
+    let args = line.split(' ').map(|word| {
+        let file = names.iter().position(|name| *name == word);
+        file.map_or(word.into(), |file| files[file].clone().into())
+    });
+    let line = std::iter::once("gitcomet".into()).chain(args);
+    parse_mode_for_test(line.collect(), &TestEnv::new())
+}
+
+fn merge_of(line: &str) -> MergetoolConfig {
+    match parse_beside_files(line) {
+        Ok(AppMode::Mergetool(config)) => config,
+        other => panic!("{line} is a merge: {other:?}"),
+    }
+}
+
+fn diff_of(line: &str) -> DifftoolConfig {
+    match parse_beside_files(line) {
+        Ok(AppMode::Difftool(config)) => config,
+        other => panic!("{line} is a diff: {other:?}"),
+    }
+}
+
+fn is_named(path: &Path, name: &str) -> bool {
+    path.file_name() == Some(name.as_ref())
+}
+
+#[test]
+fn a_command_line_of_another_merge_tool_opens_the_window_with_gui() {
+    for (line, has_base, auto) in [
+        // KDiff3
+        ("--L1 A --gui -o merged base ours theirs", true, false),
+        ("--auto --gui base ours theirs -o merged", true, true),
+        ("--gui ours theirs --output merged", false, false),
+        // Meld
+        ("ours base theirs --output merged --gui", true, false),
+        ("--auto-merge ours base theirs -o merged --gui", true, true),
+    ] {
+        let config = merge_of(line);
+        assert!(config.gui, "{line}");
+        assert_eq!(config.auto, auto, "{line}");
+        assert_eq!(config.base.is_some(), has_base, "{line}");
+        assert!(config.base.is_none_or(|base| is_named(&base, "base")));
+        assert!(is_named(&config.local, "ours"), "{line}");
+        assert!(is_named(&config.remote, "theirs"), "{line}");
+        assert!(is_named(&config.merged, "merged"), "{line}");
+    }
+    let config = diff_of("-L old ours theirs --gui");
+    assert!(config.gui);
+    assert_eq!(config.label_left.as_deref(), Some("old"));
+}
+
+#[test]
+fn the_files_can_be_given_without_names() {
+    // The order of `p4 resolve`, where a file may have no base.
+    for (line, has_base) in [
+        ("mergetool --gui base theirs ours merged", true),
+        ("mergetool --gui  theirs ours merged", false),
+    ] {
+        let config = merge_of(line);
+        assert_eq!(config.base.is_some(), has_base, "{line}");
+        assert!(config.base.is_none_or(|base| is_named(&base, "base")));
+        assert!(is_named(&config.remote, "theirs"), "{line}");
+        assert!(is_named(&config.local, "ours"), "{line}");
+        assert!(is_named(&config.merged, "merged"), "{line}");
+    }
+    let config = diff_of("difftool ours theirs");
+    assert!(is_named(&config.local, "ours") && is_named(&config.remote, "theirs"));
+}
+
+#[test]
+fn a_wrong_command_line_is_explained_for_its_command() {
+    for (line, expected) in [
+        ("mergetool base theirs ours", "4 values required"),
+        ("difftool ours", "2 values required"),
+        ("difftool ours theirs --local ours", "cannot be used with"),
+        (
+            "mergetool base theirs ours merged -o merged",
+            "cannot be used with",
+        ),
+    ] {
+        let error = parse_beside_files(line).unwrap_err();
+        assert!(error.contains(expected), "{line}: {error}");
+    }
+}
+
+#[test]
+fn the_window_can_be_only_for_what_auto_leaves() {
+    for auto in ["--auto", "--auto-merge"] {
+        let config = merge_of(&format!("mergetool --gui {auto} base theirs ours merged"));
+        assert!(config.gui && config.auto);
+    }
 }
 
 #[test]
@@ -2998,6 +3095,7 @@ fn extract_merge_fixtures_rejects_zero_limits() {
 /// Mergetool arguments with nothing set.
 fn mergetool_args() -> MergetoolArgs {
     MergetoolArgs {
+        paths: Vec::new(),
         merged: None,
         local: None,
         remote: None,
@@ -3016,6 +3114,7 @@ fn mergetool_args() -> MergetoolArgs {
 /// Difftool arguments with nothing set.
 fn difftool_args() -> DifftoolArgs {
     DifftoolArgs {
+        paths: Vec::new(),
         local: None,
         remote: None,
         path: None,

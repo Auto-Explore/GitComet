@@ -272,8 +272,7 @@ impl DiffPaneView {
                     DiffRendererInit {
                         theme,
                         view_mode: GitCometViewMode::Normal,
-                        focused_mergetool_labels: None,
-                        focused_mergetool_exit_code: None,
+                        merge_files: None,
                     },
                     cx,
                 );

@@ -34,22 +34,6 @@ fn atomic_row_batch_stats_accumulate_and_reset() {
 }
 
 #[test]
-fn snapshot_exposes_recorded_row_batches() {
-    reset();
-    record_row_batch(ViewPerfRenderLane::ResolvedPreview, 12, 9);
-    let snapshot = snapshot();
-
-    assert_eq!(
-        snapshot.render_resolved_preview_rows_batch,
-        RowBatchStats {
-            calls: 1,
-            requested_rows: 12,
-            painted_rows: 9,
-        }
-    );
-}
-
-#[test]
 fn snapshot_exposes_markdown_preview_metrics() {
     reset();
     record_row_batch(ViewPerfRenderLane::MarkdownPreview, 7, 6);

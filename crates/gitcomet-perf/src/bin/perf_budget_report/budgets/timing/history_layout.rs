@@ -111,12 +111,6 @@ pub(crate) const PERF_BUDGETS: &[PerfBudgetSpec] = &[
         estimate_path: "diff_open_patch_100k_lines_first_window/200/new/estimates.json",
         threshold_ns: 30.0 * NANOS_PER_MILLISECOND,
     },
-    // --- diff_open_conflict_compare_first_window --- conflict compare first paint
-    PerfBudgetSpec {
-        label: "diff_open_conflict_compare_first_window/200",
-        estimate_path: "diff_open_conflict_compare_first_window/200/new/estimates.json",
-        threshold_ns: 20.0 * NANOS_PER_MILLISECOND,
-    },
     // --- diff_open_svg_dual_path_first_window --- SVG rasterize + fallback dual path
     PerfBudgetSpec {
         label: "diff_open_svg_dual_path_first_window/200",

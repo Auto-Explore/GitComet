@@ -32,6 +32,18 @@ pub fn single_line_display_text(text: &str, complete_row: bool) -> std::borrow::
     }
 }
 
+/// The character that stands for whitespace where people want to see it, and
+/// nothing for any other one.
+pub fn visible_whitespace(ch: char) -> Option<char> {
+    match ch {
+        ' ' => Some('\u{00B7}'),
+        '\t' => Some('\u{2192}'),
+        '\r' => Some('\u{240D}'),
+        '\n' => Some('\u{21B5}'),
+        _ => ch.is_whitespace().then_some('\u{2420}'),
+    }
+}
+
 /// Clamp `range` to `text` and widen it onto the surrounding character
 /// boundaries. Returns `None` when nothing is left to highlight.
 pub fn snap_highlight_range(text: &str, range: &Range<usize>) -> Option<Range<usize>> {

@@ -22,7 +22,7 @@ gitcomet-test-startup = { workspace = true, optional = true }
 chardetng = { workspace = true }
 encoding_rs = { workspace = true }
 faster-hex = { workspace = true }
-fnv = { workspace = true }
+gix-imara-diff = { workspace = true }
 gix-quote = { workspace = true }
 gix-validate = { workspace = true }
 md-5 = { workspace = true }

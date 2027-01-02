@@ -1,4 +1,6 @@
+use super::row_gaps::{LineGeometry, LineRuns, RowGaps};
 use super::shaping::with_alpha;
+use super::wrap::line_display_columns;
 use super::*;
 use palette::IntoColor;
 
@@ -472,6 +474,7 @@ pub(super) struct TextShapeStyle<'a> {
     pub(super) text_color: gpui::Hsla,
     pub(super) highlights: Option<&'a [(Range<usize>, gpui::HighlightStyle)]>,
     pub(super) font_size: Pixels,
+    pub(super) reveal_whitespace: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -486,6 +489,39 @@ pub(super) struct UndoSnapshot {
     pub(super) content: TextModelSnapshot,
     pub(super) selected_range: Range<usize>,
     pub(super) selection_reversed: bool,
+    pub(super) companion: Option<UndoCompanion>,
+}
+
+/// State a host keeps beside the text, such as which choices produced it.
+/// Undo and redo bring back what was set when their text was current. Two are
+/// equal when they are the same allocation.
+#[derive(Clone)]
+pub struct UndoCompanion(Arc<dyn std::any::Any + Send + Sync>);
+
+impl UndoCompanion {
+    pub fn new<T: std::any::Any + Send + Sync>(state: Arc<T>) -> Self {
+        Self(state)
+    }
+
+    pub fn downcast<T: std::any::Any + Send + Sync>(&self) -> Option<Arc<T>> {
+        Arc::clone(&self.0).downcast().ok()
+    }
+}
+
+impl PartialEq for UndoCompanion {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::addr_eq(Arc::as_ptr(&self.0), Arc::as_ptr(&other.0))
+    }
+}
+
+impl Eq for UndoCompanion {}
+
+impl std::fmt::Debug for UndoCompanion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("UndoCompanion")
+            .field(&Arc::as_ptr(&self.0).cast::<()>())
+            .finish()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -727,27 +763,26 @@ pub(super) struct PendingWrapJob {
 #[derive(Debug, Default)]
 pub(super) struct PlainLineLayouts {
     line_count: usize,
-    window_start: usize,
-    window: Vec<EditorLine>,
+    /// In line order, with a break where a fold hides lines.
+    window: Vec<(usize, EditorLine)>,
     /// The caret's line when it sits outside the visible window. Boxed so one
     /// stray line does not widen every `TextInputLayout`.
     stray: Option<(usize, Box<EditorLine>)>,
 }
 
 impl PlainLineLayouts {
-    pub(super) fn new(line_count: usize, window_start: usize, window_len: usize) -> Self {
+    pub(super) fn new(line_count: usize, window_len: usize) -> Self {
         Self {
             line_count,
-            window_start,
             window: Vec::with_capacity(window_len),
             stray: None,
         }
     }
 
-    /// Append the next shaped line of the visible window. Callers shape the
-    /// window in ascending line order, so position follows from `window_start`.
-    pub(super) fn push(&mut self, line: EditorLine) {
-        self.window.push(line);
+    /// Append the next shaped line of the visible window, in ascending order.
+    pub(super) fn push(&mut self, line_ix: usize, line: EditorLine) {
+        debug_assert!(self.window.last().is_none_or(|(last, _)| *last < line_ix));
+        self.window.push((line_ix, line));
     }
 
     pub(super) fn set_stray(&mut self, line_ix: usize, line: EditorLine) {
@@ -755,10 +790,8 @@ impl PlainLineLayouts {
     }
 
     pub(super) fn get(&self, line_ix: usize) -> Option<&EditorLine> {
-        if let Some(offset) = line_ix.checked_sub(self.window_start)
-            && let Some(line) = self.window.get(offset)
-        {
-            return Some(line);
+        if let Ok(index) = self.window.binary_search_by_key(&line_ix, |(ix, _)| *ix) {
+            return Some(&self.window[index].1);
         }
         self.stray
             .as_ref()
@@ -888,7 +921,9 @@ pub(super) struct LayoutState {
     pub(super) painted_scroll_offset: Option<Point<Pixels>>,
     /// Lines the last frame shaped as its visible window. A wrapped layout
     /// keeps empty placeholders for the rest, indistinguishable from empty lines.
-    pub(super) painted_line_range: Range<usize>,
+    pub(super) painted_lines: LineRuns,
+    /// Where the last paint placed every line, painted or not.
+    pub(super) geometry: Option<LineGeometry>,
     /// Bumped by every paint.
     pub(super) paint_seq: u64,
     pub(super) line_height: Pixels,
@@ -907,7 +942,8 @@ impl LayoutState {
             line_starts: None,
             bounds: None,
             painted_scroll_offset: None,
-            painted_line_range: 0..0,
+            painted_lines: LineRuns::default(),
+            geometry: None,
             paint_seq: 0,
             line_height: px(0.0),
             shape_font: None,
@@ -934,6 +970,8 @@ pub(super) struct WrapState {
     pub(super) dirty_ranges: Vec<Range<usize>>,
     /// Rows changed after ancestor views rendered from the old counts.
     pub(super) ancestor_rows_stale: bool,
+    /// What every row leaves free at its end.
+    pub(super) margin: Pixels,
 }
 
 impl WrapState {
@@ -951,7 +989,13 @@ impl WrapState {
             pending_job: None,
             dirty_ranges: Vec::new(),
             ancestor_rows_stale: false,
+            margin: Pixels::ZERO,
         }
+    }
+
+    /// How wide the rows of a text with these bounds are.
+    pub(super) fn width_in(&self, bounds: Bounds<Pixels>) -> Pixels {
+        (bounds.size.width - self.margin).max(px(0.0))
     }
 }
 
@@ -962,6 +1006,8 @@ pub(super) struct SelectionState {
     pub(super) pending_text_edit_deltas: Vec<(Range<usize>, Range<usize>)>,
     pub(super) undo_stack: Vec<UndoSnapshot>,
     pub(super) redo_stack: Vec<UndoSnapshot>,
+    /// The host's state for the current text. An edit leaves none.
+    pub(super) companion: Option<UndoCompanion>,
 }
 
 impl SelectionState {
@@ -973,6 +1019,7 @@ impl SelectionState {
             pending_text_edit_deltas: Vec::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            companion: None,
         }
     }
 }
@@ -1117,7 +1164,69 @@ pub(super) struct ContentWidthCache {
     pub(super) unit_counts: BTreeMap<usize, usize>,
 }
 
+/// A text that was read for an editor already, which takes a while for a long
+/// one and can happen on another thread.
+pub struct PreparedText {
+    pub(super) content: TextModel,
+    pub(super) widths: ContentWidthCache,
+    pub(super) tab_size: usize,
+}
+
+impl PreparedText {
+    /// Read `text` for an editor with content-width layout, whose tabs go to
+    /// the next multiple of `tab_size` columns.
+    pub fn new(text: &str, tab_size: usize) -> Self {
+        let tab_size = tab_size.max(1);
+        let content = TextModel::from(text);
+        Self {
+            widths: ContentWidthCache::of(&content.snapshot(), tab_size),
+            content,
+            tab_size,
+        }
+    }
+
+    pub fn snapshot(&self) -> TextModelSnapshot {
+        self.content.snapshot()
+    }
+}
+
+/// Width of one row, in the max of byte length and display columns.
+pub(super) fn content_width_units(line: &str, tab_size: usize) -> usize {
+    line.len().max(line_display_columns(line, tab_size))
+}
+
 impl ContentWidthCache {
+    /// The widths of all rows. Reads the text from its start to its end, which
+    /// takes a fraction of the time of looking for one row after the other.
+    pub(super) fn of(content: &TextModelSnapshot, tab_size: usize) -> Self {
+        let mut line_units = Vec::with_capacity(content.line_count());
+        let mut unit_counts = BTreeMap::new();
+        let mut push = |line: &str| {
+            let units = content_width_units(line, tab_size);
+            line_units.push(units);
+            *unit_counts.entry(units).or_default() += 1;
+        };
+        // The start of a row that goes on in the next chunk.
+        let mut open = String::new();
+        let text = content.rope();
+        for part in text.chunks().flat_map(|chunk| chunk.split_inclusive('\n')) {
+            if open.is_empty() && part.ends_with('\n') {
+                push(part);
+                continue;
+            }
+            open.push_str(part);
+            if part.ends_with('\n') {
+                push(&open);
+                open.clear();
+            }
+        }
+        push(&open);
+        Self {
+            line_units,
+            unit_counts,
+        }
+    }
+
     pub(super) fn max_units(&self) -> usize {
         self.unit_counts
             .last_key_value()
@@ -1159,6 +1268,7 @@ pub struct TextInput {
     pub(super) hard_wrap_column: Option<usize>,
     /// A vertical line drawn behind the text at this column.
     pub(super) guide_column: Option<usize>,
+    pub(super) reveal_whitespace: bool,
     pub(super) style: TextInputStyle,
     pub(super) line_height_override: Option<Pixels>,
     /// Design px; scaled with the window's UI zoom at render.
@@ -1168,6 +1278,7 @@ pub struct TextInput {
     pub(super) highlight: HighlightState,
     pub(super) layout: LayoutState,
     pub(super) wrap: WrapState,
+    pub(super) row_gaps: RowGaps,
     pub(super) content_width_cache: Option<ContentWidthCache>,
     pub(super) selection: SelectionState,
     pub(super) interaction: InteractionState,

@@ -321,61 +321,6 @@ pub(crate) const STRUCTURAL_BUDGETS: &[StructuralBudgetSpec] = &[
         // Each dispatch bumps ops_rev once: 1k bumps.
         threshold: 1_000.0,
     },
-    // --- undo_redo structural budgets ---
-    StructuralBudgetSpec {
-        bench: "undo_redo/conflict_resolution_deep_stack",
-        metric: "region_count",
-        comparator: StructuralBudgetComparator::Exactly,
-        threshold: 200.0,
-    },
-    StructuralBudgetSpec {
-        bench: "undo_redo/conflict_resolution_deep_stack",
-        metric: "apply_dispatches",
-        comparator: StructuralBudgetComparator::Exactly,
-        // One dispatch per region.
-        threshold: 200.0,
-    },
-    StructuralBudgetSpec {
-        bench: "undo_redo/conflict_resolution_deep_stack",
-        metric: "conflict_rev_delta",
-        comparator: StructuralBudgetComparator::Exactly,
-        // Each ConflictSetRegionChoice bumps conflict_rev once.
-        threshold: 200.0,
-    },
-    StructuralBudgetSpec {
-        bench: "undo_redo/conflict_resolution_undo_replay_50_steps",
-        metric: "region_count",
-        comparator: StructuralBudgetComparator::Exactly,
-        threshold: 50.0,
-    },
-    StructuralBudgetSpec {
-        bench: "undo_redo/conflict_resolution_undo_replay_50_steps",
-        metric: "apply_dispatches",
-        comparator: StructuralBudgetComparator::Exactly,
-        // 50 initial apply dispatches.
-        threshold: 50.0,
-    },
-    StructuralBudgetSpec {
-        bench: "undo_redo/conflict_resolution_undo_replay_50_steps",
-        metric: "reset_dispatches",
-        comparator: StructuralBudgetComparator::Exactly,
-        // One ConflictResetResolutions dispatch.
-        threshold: 1.0,
-    },
-    StructuralBudgetSpec {
-        bench: "undo_redo/conflict_resolution_undo_replay_50_steps",
-        metric: "replay_dispatches",
-        comparator: StructuralBudgetComparator::Exactly,
-        // 50 replay dispatches.
-        threshold: 50.0,
-    },
-    StructuralBudgetSpec {
-        bench: "undo_redo/conflict_resolution_undo_replay_50_steps",
-        metric: "conflict_rev_delta",
-        comparator: StructuralBudgetComparator::Exactly,
-        // 50 apply + 1 reset + 50 replay = 101 conflict_rev bumps.
-        threshold: 101.0,
-    },
     // --- clipboard structural budgets ---
     StructuralBudgetSpec {
         bench: "clipboard/copy_10k_lines_from_diff",

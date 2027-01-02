@@ -889,8 +889,11 @@ pub(super) fn schedule_stage(
                     }
                 };
                 for path in conflicts.as_slice() {
+                    // Unreadable attributes read as none.
+                    let attributes = repo.text_attributes(path).unwrap_or_default();
                     if gitcomet_core::conflict_session::worktree_file_has_conflict_markers(
                         &repo.spec().workdir.join(path),
+                        attributes.marker_size,
                     )? {
                         return Err(Error::new(ErrorKind::Backend(format!(
                             "{} contains conflict markers. Stage again to review them.",

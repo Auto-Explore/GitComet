@@ -1,5 +1,6 @@
 //! Encode the preference the user changed. An omitted setting belongs to
 //! another action or window. Nested options also distinguish explicit clears.
+use crate::view::panes::diff::merge::{Borders, MergeLayout};
 use crate::view::preference_change::PreferenceChange;
 use gitcomet_state::session::UiSettings;
 use gpui::App;
@@ -143,12 +144,15 @@ impl PreferenceChange {
 
 /// The resolver has its own controls, including when a focused merge
 /// has no settings window. A hosted diff cannot change these defaults.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) enum MergeSetting {
     AutoAdvance(bool),
-    CollapseUnchanged(bool),
-    OutputScrollSync(bool),
     ShowLineNumbers(bool),
-    ThreeWay(bool),
+    ShowBase(bool),
+    /// `None` arranges the texts as the window allows.
+    Layout(Option<MergeLayout>),
+    CollapseUnchanged(bool),
+    Borders(Borders),
 }
 
 impl MergeSetting {
@@ -156,10 +160,14 @@ impl MergeSetting {
         let mut patch = UiSettings::default();
         match self {
             Self::AutoAdvance(v) => patch.mergetool_auto_advance = Some(v),
-            Self::CollapseUnchanged(v) => patch.mergetool_collapse_unchanged = Some(v),
-            Self::OutputScrollSync(v) => patch.mergetool_output_scroll_sync = Some(v),
             Self::ShowLineNumbers(v) => patch.mergetool_show_line_numbers = Some(v),
-            Self::ThreeWay(v) => patch.mergetool_view_three_way = Some(v),
+            Self::ShowBase(v) => patch.mergetool_show_base = Some(v),
+            Self::Layout(v) => {
+                let key = v.map_or("fit", MergeLayout::key);
+                patch.mergetool_layout = Some(key.to_string());
+            }
+            Self::CollapseUnchanged(v) => patch.mergetool_collapse_unchanged = Some(v),
+            Self::Borders(v) => patch.mergetool_borders = Some(v.chosen()),
         }
         patch
     }

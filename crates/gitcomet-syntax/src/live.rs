@@ -21,15 +21,12 @@
 //! querying ever needs the buffer assembled into one string, and holding a
 //! snapshot across a background reparse costs an atomic increment.
 //!
-//! Used by file editors and the merge tool's editable resolved output.
+//! Used by file editors and the merge tool.
 
 use super::*;
 use gitcomet_text::SyntaxPalette;
 use gitcomet_text::rope::Rope;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-/// Served in place of the real bytes for masked spans. See [`masked_read`].
-static BLANKS: [u8; 64] = [b' '; 64];
 
 /// Distinguishes every document ever built on this process, so a version can be
 /// used directly as a `TextInput` highlight-provider binding key: rebinding must
@@ -62,50 +59,10 @@ fn deadline_expired(deadline: Option<Instant>) -> bool {
     deadline.is_some_and(|deadline| parse_now() >= deadline)
 }
 
-/// Feeds the parser blanks for the masked spans and real text everywhere else.
-///
-/// The spans are the unresolved-conflict placeholder rows — `<Merge Conflict>`
-/// and friends — which are a drawing of an open decision, not text the file will
-/// ever contain. Handed to a grammar verbatim they are a syntax error, and the
-/// error recovery does not stay local: in HTML and TSX `<Merge Conflict>` parses
-/// as an *opening element* and swallows everything after it, so already-resolved
-/// code far below an open conflict loses its highlighting.
-///
-/// Blanking them keeps the parse honest without moving a single byte. Offsets
-/// coming back out of the tree are offsets into the real text, so nothing
-/// downstream has to remap, and ASCII space is ignorable in every grammar we
-/// wire up — unlike a comment, which would produce a `@comment` capture we would
-/// then have to overpaint, and which in block-comment languages can swallow
-/// following lines exactly the way the placeholder does.
-///
-/// Note this cannot invent the code *inside* an unresolved block. A conflict
-/// that straddles a brace leaves the parse genuinely unbalanced and the tail
-/// below it genuinely mis-coloured; that is inherent, not a limitation of
-/// masking. What it removes is the additional, spurious damage.
-fn masked_read<'a>(
-    rope: &'a Rope,
-    mask: &'a [Range<usize>],
-) -> impl FnMut(usize, tree_sitter::Point) -> &'a [u8] {
-    let len = rope.len();
-    move |offset, _position| {
-        if offset >= len {
-            return &[];
-        }
-        // `mask` is sorted and disjoint, so the first span ending past `offset`
-        // is the only one that can contain or follow it.
-        let ix = mask.partition_point(|span| span.end <= offset);
-        match mask.get(ix) {
-            Some(span) if span.start <= offset => {
-                let masked_end = span.end.min(len);
-                &BLANKS[..(masked_end - offset).min(BLANKS.len())]
-            }
-            // The parser is happy with however many bytes it gets, so handing
-            // it one rope chunk at a time means a parse never needs the
-            // document as a single buffer.
-            Some(span) => rope.bytes_at(offset, span.start.min(len)),
-            None => rope.bytes_at(offset, len),
-        }
-    }
+/// Hands the parser one chunk of the rope at a time, so that a parse never
+/// needs the document as a single buffer.
+fn read_chunks<'a>(rope: &'a Rope) -> impl FnMut(usize, tree_sitter::Point) -> &'a [u8] {
+    move |offset, _position| rope.bytes_at(offset, rope.len())
 }
 
 /// A tree-sitter `Point` for a byte offset, read off the rope's summaries.
@@ -140,10 +97,9 @@ impl<'a> Iterator for RopeChunkBytes<'a> {
     }
 }
 
-fn parse_masked_tree(
+fn parse_tree(
     spec: &TreesitterHighlightSpec,
     rope: &Rope,
-    mask: &[Range<usize>],
     old_tree: Option<&tree_sitter::Tree>,
     deadline: Option<Instant>,
 ) -> Option<tree_sitter::Tree> {
@@ -151,7 +107,7 @@ fn parse_masked_tree(
         return None;
     }
     with_ts_parser_parse_result(&spec.ts_language, |parser| {
-        let mut read = masked_read(rope, mask);
+        let mut read = read_chunks(rope);
         let Some(deadline) = deadline else {
             return parser.parse_with_options(&mut read, old_tree, None);
         };
@@ -463,14 +419,13 @@ fn parse_injection_layers(
     rope: &Rope,
     spec: &TreesitterHighlightSpec,
     tree: &tree_sitter::Tree,
-    mask: &[Range<usize>],
     deadline: Option<Instant>,
     previous: Vec<LiveSyntaxLayer>,
     priority: Option<Range<usize>>,
 ) -> (Vec<LiveSyntaxLayer>, bool) {
     // One deadline for the whole set, so the cost of injections is bounded by
     // the budget rather than by how many there are.
-    let mut parser = InjectionParser::new(rope, mask, deadline, previous, priority);
+    let mut parser = InjectionParser::new(rope, deadline, previous, priority);
     let mut layers = Vec::new();
     let targets = collect_injection_targets(rope, spec, tree, 0..rope.len(), deadline);
     let mut dropped = parser.parse_layers_for_targets(targets, None, 1, &mut layers);
@@ -647,7 +602,6 @@ struct PreviousLayerSpan {
 
 struct InjectionParser<'a> {
     rope: &'a Rope,
-    mask: &'a [Range<usize>],
     deadline: Option<Instant>,
     priority: Option<Range<usize>>,
     previous: Vec<Option<LiveSyntaxLayer>>,
@@ -657,7 +611,6 @@ struct InjectionParser<'a> {
 impl<'a> InjectionParser<'a> {
     fn new(
         rope: &'a Rope,
-        mask: &'a [Range<usize>],
         deadline: Option<Instant>,
         previous: Vec<LiveSyntaxLayer>,
         priority: Option<Range<usize>>,
@@ -684,7 +637,6 @@ impl<'a> InjectionParser<'a> {
         }
         Self {
             rope,
-            mask,
             deadline,
             priority,
             previous: previous.into_iter().map(Some).collect(),
@@ -843,7 +795,6 @@ impl<'a> InjectionParser<'a> {
             let tree = parse_included_range(
                 layer_spec,
                 self.rope,
-                self.mask,
                 &ranges,
                 self.deadline,
                 seed.map(|layer| &layer.tree),
@@ -934,10 +885,9 @@ fn injection_language_for_match(
 /// coordinates.
 ///
 /// `set_included_ranges` is what buys that: the parser still reads the whole
-/// (masked) document, but only builds nodes inside the ranges. The ranges are
-/// cleared again before returning — the parser is pooled and its included
-/// ranges are sticky, so leaving them set would silently truncate the next
-/// root parse.
+/// document, but only builds nodes inside the ranges. The ranges are cleared
+/// again before returning — the parser is pooled and its included ranges are
+/// sticky, so leaving them set would silently truncate the next root parse.
 ///
 /// `ranges` must be sorted, non-overlapping and **non-empty**: an empty slice is
 /// tree-sitter's reset to "the whole document", which would silently promote the
@@ -945,7 +895,6 @@ fn injection_language_for_match(
 fn parse_included_range(
     spec: &TreesitterHighlightSpec,
     rope: &Rope,
-    mask: &[Range<usize>],
     ranges: &[Range<usize>],
     deadline: Option<Instant>,
     old_tree: Option<&tree_sitter::Tree>,
@@ -968,10 +917,10 @@ fn parse_included_range(
             })
             .collect::<Vec<_>>();
         // RAII rather than a clear per exit path: a panic in the progress callback or
-        // in `masked_read` would otherwise leave the pooled parser's sticky ranges
+        // in `read_chunks` would otherwise leave the pooled parser's sticky ranges
         // set, truncating every later root parse on this thread.
         let mut guard = IncludedRangesGuard::set(parser, &included)?;
-        let mut read = masked_read(rope, mask);
+        let mut read = read_chunks(rope);
         match deadline {
             None => guard.parser().parse_with_options(&mut read, old_tree, None),
             Some(deadline) => {
@@ -1008,10 +957,9 @@ pub struct LiveSyntaxDocument {
     language: DiffSyntaxLanguage,
     spec: &'static TreesitterHighlightSpec,
     rope: Rope,
-    mask: Arc<[Range<usize>]>,
     tree: tree_sitter::Tree,
     /// Injected grammars, depth 1 then 2, edited with the root tree; reparsed
-    /// only when an edit touches them or the mask over them changes.
+    /// only when an edit touches them.
     injections: Vec<LiveSyntaxLayer>,
     stale: bool,
     version: u64,
@@ -1039,34 +987,21 @@ impl LiveSyntaxDocument {
     /// [`PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES`], or the initial parse
     /// exhausts `budget` (there is no tree yet to fall back on). `budget: None`
     /// parses unbounded, for background threads and tests.
-    pub fn new(
-        language: DiffSyntaxLanguage,
-        rope: Rope,
-        mask: Arc<[Range<usize>]>,
-        budget: Option<Duration>,
-    ) -> Option<Self> {
+    pub fn new(language: DiffSyntaxLanguage, rope: Rope, budget: Option<Duration>) -> Option<Self> {
         if rope.len() > PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES {
             return None;
         }
         let deadline = parse_deadline(budget);
         let spec = tree_sitter_highlight_spec(language)?;
-        let tree = parse_masked_tree(spec, &rope, mask.as_ref(), None, deadline)?;
+        let tree = parse_tree(spec, &rope, None, deadline)?;
         #[cfg(test)]
         injection_tests::root_parse_completed();
-        let (injections, dropped) = parse_injection_layers(
-            &rope,
-            spec,
-            &tree,
-            mask.as_ref(),
-            deadline,
-            Vec::new(),
-            None,
-        );
+        let (injections, dropped) =
+            parse_injection_layers(&rope, spec, &tree, deadline, Vec::new(), None);
         Some(Self {
             language,
             spec,
             rope,
-            mask,
             tree,
             injections,
             // A first parse that ran out of budget before finishing every layer
@@ -1107,7 +1042,6 @@ impl LiveSyntaxDocument {
     pub fn sync(
         &mut self,
         rope: Rope,
-        mask: Arc<[Range<usize>]>,
         edit: Option<(Range<usize>, Range<usize>)>,
         budget: Option<Duration>,
     ) -> LiveSyntaxSyncOutcome {
@@ -1121,7 +1055,8 @@ impl LiveSyntaxDocument {
         }
 
         let priority = edit.as_ref().map(|(_, inserted)| inserted.clone());
-        let input_edit = match edit {
+        let seed = edit.is_some();
+        match edit {
             Some((replaced, inserted)) => {
                 // Positions come straight off the summaries — an O(log n)
                 // descent each, with no line-start array to keep in step.
@@ -1140,48 +1075,14 @@ impl LiveSyntaxDocument {
                     layer.edit(&edit);
                 }
                 self.injections.retain(|layer| !layer.ranges.is_empty());
-                Some(edit)
             }
-            None => {
-                self.injections.clear();
-                None
-            }
-        };
-        let seed = input_edit.is_some();
-        // A mask change matters only where it covers a layer: compare the old
-        // mask, moved by the edit, with the new one over each layer's span.
-        if *self.mask != *mask {
-            let moved = self
-                .mask
-                .iter()
-                .map(|range| match &input_edit {
-                    Some(edit) => shift_range_for_edit(range.clone(), edit),
-                    None => range.clone(),
-                })
-                .filter(|range| !range.is_empty())
-                .collect::<Vec<_>>();
-            for layer in &mut self.injections {
-                let hull = [layer.hull()];
-                if intersect_sorted_ranges(&moved, &hull)
-                    != intersect_sorted_ranges(mask.as_ref(), &hull)
-                {
-                    layer.pending = true;
-                }
-            }
+            None => self.injections.clear(),
         }
-
         self.rope = rope;
-        self.mask = mask;
         self.version = next_live_syntax_version();
 
         let old_tree = seed.then_some(&self.tree);
-        match parse_masked_tree(
-            self.spec,
-            &self.rope,
-            self.mask.as_ref(),
-            old_tree,
-            deadline,
-        ) {
+        match parse_tree(self.spec, &self.rope, old_tree, deadline) {
             Some(tree) => {
                 #[cfg(test)]
                 injection_tests::root_parse_completed();
@@ -1190,7 +1091,6 @@ impl LiveSyntaxDocument {
                     &self.rope,
                     self.spec,
                     &self.tree,
-                    self.mask.as_ref(),
                     deadline,
                     std::mem::take(&mut self.injections),
                     priority,
@@ -1239,7 +1139,6 @@ impl LiveSyntaxDocument {
             // O(1): the rope is persistent, so the background parse reads a
             // snapshot that later edits cannot disturb.
             rope: self.rope.clone(),
-            mask: Arc::clone(&self.mask),
             // The edited tree, as a seed: the background parse is incremental
             // too, so it starts from what the keystrokes already shifted.
             old_tree: self.tree.clone(),
@@ -1287,7 +1186,6 @@ impl LiveSyntaxDocument {
 pub struct LiveSyntaxReparseRequest {
     spec: &'static TreesitterHighlightSpec,
     rope: Rope,
-    mask: Arc<[Range<usize>]>,
     old_tree: tree_sitter::Tree,
     injections: Vec<LiveSyntaxLayer>,
     version: u64,
@@ -1313,18 +1211,11 @@ impl LiveSyntaxReparseRequest {
 pub fn live_syntax_reparse(
     request: LiveSyntaxReparseRequest,
 ) -> Option<(u64, tree_sitter::Tree, Vec<LiveSyntaxLayer>)> {
-    let tree = parse_masked_tree(
-        request.spec,
-        &request.rope,
-        request.mask.as_ref(),
-        Some(&request.old_tree),
-        None,
-    )?;
+    let tree = parse_tree(request.spec, &request.rope, Some(&request.old_tree), None)?;
     let (injections, _dropped) = parse_injection_layers(
         &request.rope,
         request.spec,
         &tree,
-        request.mask.as_ref(),
         None,
         request.injections,
         None,

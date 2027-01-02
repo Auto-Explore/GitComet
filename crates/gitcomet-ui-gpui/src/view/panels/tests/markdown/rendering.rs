@@ -985,111 +985,61 @@ fn conflict_markdown_preview_hides_text_controls_and_ignores_text_hotkeys(
     });
     cx.run_until_parked();
 
-    let nav_entries = cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
-                pane.conflict_resolver_set_view_mode(ConflictResolverViewMode::TwoWayDiff, cx);
-                pane.reveal_whitespace_chars = false;
-                cx.notify();
-            });
-        });
-        view.read(app)
-            .diff_renderer
-            .read(app)
-            .conflict_nav_entries()
-    });
-    assert!(
-        nav_entries.len() > 1,
-        "expected at least two conflict navigation entries for preview hotkey coverage"
-    );
+    let before = wait_for_merge(cx, &view, 2);
+    assert_eq!(before.open, [0, 1]);
+    assert!(cx.debug_bounds("conflict_next").is_some());
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, cx| {
                 pane.conflict_resolver.resolver_preview_mode = ConflictResolverPreviewMode::Preview;
-                pane.conflict_resolver.active_conflict = Some(0);
-                pane.conflict_resolver.nav_anchor = None;
                 cx.notify();
             });
         });
     });
     focus_diff_panel(cx, &view);
-
-    cx.update(|_window, app| {
+    let reveals_whitespace = cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);
         assert!(pane.is_conflict_rendered_preview_active());
+        pane.reveal_whitespace_chars
     });
-    assert!(
-        cx.debug_bounds("conflict_reveal_whitespace_chars_pill")
-            .is_none(),
-        "conflict markdown preview should hide whitespace control"
-    );
-    assert!(
-        cx.debug_bounds("conflict_mode_toggle").is_none(),
-        "conflict markdown preview should hide diff mode toggle"
-    );
-    assert!(
-        cx.debug_bounds("conflict_view_mode_toggle").is_none(),
-        "conflict markdown preview should hide view mode toggle"
-    );
-    assert!(
-        cx.debug_bounds("conflict_prev").is_none(),
-        "conflict markdown preview should hide previous-conflict navigation"
-    );
-    assert!(
-        cx.debug_bounds("conflict_next").is_none(),
-        "conflict markdown preview should hide next-conflict navigation"
-    );
+    for button in ["conflict_prev", "conflict_next"] {
+        assert!(
+            cx.debug_bounds(button).is_none(),
+            "the preview has no conflicts to step between, so no {button}"
+        );
+    }
 
-    cx.simulate_keystrokes("alt-i alt-w f2 f3 f7");
-
-    cx.update(|window, app| {
-        let _ = window.draw(app);
-    });
-
+    for keys in [
+        "alt-i",
+        "alt-w",
+        "alt-s",
+        "f2",
+        "f3",
+        "f7",
+        "shift-f3",
+        "a",
+        "b",
+        "c",
+        "d",
+        "u",
+        "ctrl-1",
+        "ctrl-shift-2",
+        "ctrl-end",
+        "ctrl-z",
+    ] {
+        cx.simulate_keystrokes(keys);
+        draw_and_drain_test_window(cx);
+        assert_eq!(
+            merge_progress(cx, &view).as_ref(),
+            Some(&before),
+            "{keys} does nothing to a merge nobody sees"
+        );
+    }
     cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);
-        assert_eq!(
-            pane.conflict_resolver.view_mode,
-            ConflictResolverViewMode::TwoWayDiff
-        );
-        assert!(!pane.reveal_whitespace_chars);
-        assert_eq!(pane.conflict_resolver.active_conflict, Some(0));
-        assert!(
-            pane.conflict_resolver.nav_anchor.is_none(),
-            "preview hotkeys should not mutate conflict navigation state"
-        );
-    });
-
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
-                pane.conflict_resolver.resolver_preview_mode = ConflictResolverPreviewMode::Preview;
-                pane.conflict_resolver.active_conflict = Some(1);
-                cx.notify();
-            });
-        });
-    });
-    focus_diff_panel(cx, &view);
-
-    cx.simulate_keystrokes("alt-s");
-
-    cx.update(|window, app| {
-        let _ = window.draw(app);
-    });
-
-    cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
-        assert_eq!(
-            pane.conflict_resolver.view_mode,
-            ConflictResolverViewMode::TwoWayDiff
-        );
-        assert!(!pane.reveal_whitespace_chars);
-        assert_eq!(pane.conflict_resolver.active_conflict, Some(1));
-        assert!(
-            pane.conflict_resolver.nav_anchor.is_none(),
-            "preview hotkeys should not mutate conflict navigation state",
-        );
+        assert_eq!(pane.reveal_whitespace_chars, reveals_whitespace);
+        assert!(!pane.conflict_resolved_output_is_modified());
     });
 
     std::fs::remove_dir_all(&workdir).expect("cleanup conflict hotkey fixture");
@@ -1148,19 +1098,16 @@ fn conflict_markdown_preview_scroll_sync_matrix_covers_all_modes_and_axes(
                 theirs_text.clone(),
                 current_text.clone(),
             );
-            let mut session = ConflictSession::from_merged_text(
-                file_rel.clone(),
-                gitcomet_core::domain::FileConflictKind::BothModified,
-                ConflictPayload::Text(base_text.clone().into()),
-                ConflictPayload::Text(ours_text.clone().into()),
-                ConflictPayload::Text(theirs_text.clone().into()),
-                &current_text,
+            repo.conflict_state.conflict_session = Some(
+                ConflictSession::from_stage_inputs(
+                    file_rel.clone(),
+                    gitcomet_core::domain::FileConflictKind::BothModified,
+                    ConflictPayload::Text(base_text.clone().into()),
+                    ConflictPayload::Text(ours_text.clone().into()),
+                    ConflictPayload::Text(theirs_text.clone().into()),
+                )
+                .into(),
             );
-            for region in &mut session.regions {
-                region.resolution =
-                    gitcomet_core::conflict_session::ConflictRegionResolution::PickOurs;
-            }
-            repo.conflict_state.conflict_session = Some(session);
             // The rendered preview parses once all three sides are loaded.
             repo.conflict_state.conflict_file_load_mode =
                 gitcomet_state::model::ConflictFileLoadMode::Full;
@@ -1174,34 +1121,20 @@ fn conflict_markdown_preview_scroll_sync_matrix_covers_all_modes_and_axes(
         &view,
         "conflict markdown matrix fixture initialized",
         |pane| {
-            pane.conflict_resolver.path.as_ref() == Some(&file_rel)
-                && pane.conflict_resolved_preview_line_count >= 1
+            pane.conflict_resolver.path.as_ref() == Some(&file_rel) && pane.merge_view().is_some()
         },
         |pane| {
             format!(
-                "path={:?} resolved_lines={} preview_active={}",
+                "path={:?} preview_active={}",
                 pane.conflict_resolver.path.clone(),
-                pane.conflict_resolved_preview_line_count,
                 pane.is_conflict_rendered_preview_active(),
             )
         },
     );
 
     cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
-        let output = pane.conflict_resolver_input.read(app).text().to_string();
-        assert!(
-            output.lines().any(|line| line.len() >= 240),
-            "resolved output should retain the selected long markdown source; output_len={} longest_line={}",
-            output.len(),
-            output.lines().map(str::len).max().unwrap_or_default(),
-        );
-    });
-
-    cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, cx| {
-                pane.conflict_resolver_set_view_mode(ConflictResolverViewMode::ThreeWay, cx);
                 pane.conflict_resolver.resolver_preview_mode = ConflictResolverPreviewMode::Preview;
                 cx.notify();
             });
@@ -1223,13 +1156,11 @@ fn conflict_markdown_preview_scroll_sync_matrix_covers_all_modes_and_axes(
                 && uniform_list_max_offset(&pane.conflict_resolver_diff_scroll).height > px(120.0)
                 && uniform_list_max_offset(&pane.conflict_preview_ours_scroll).height > px(120.0)
                 && uniform_list_max_offset(&pane.conflict_preview_theirs_scroll).height > px(120.0)
-                && scroll_handle_max_offset(&pane.conflict_resolved_output_editor_scroll).width
-                    > px(80.0)
         },
         |pane| {
             let docs = &pane.conflict_resolver.markdown_preview.documents;
             format!(
-                "base_bounds={:?} ready={:?} preview_active={} base_max={:?} ours_max={:?} theirs_max={:?} output_max={:?}",
+                "base_bounds={:?} ready={:?} preview_active={} base_max={:?} ours_max={:?} theirs_max={:?}",
                 pane.conflict_resolver_diff_scroll
                     .0
                     .borrow()
@@ -1245,12 +1176,11 @@ fn conflict_markdown_preview_scroll_sync_matrix_covers_all_modes_and_axes(
                 uniform_list_max_offset(&pane.conflict_resolver_diff_scroll),
                 uniform_list_max_offset(&pane.conflict_preview_ours_scroll),
                 uniform_list_max_offset(&pane.conflict_preview_theirs_scroll),
-                scroll_handle_max_offset(&pane.conflict_resolved_output_editor_scroll),
             )
         },
     );
     // The long code lines scroll inside their own blocks, so no column has a
-    // sideways range for the output to drive.
+    // sideways range.
     cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);
         for handle in [
@@ -1272,13 +1202,7 @@ fn conflict_markdown_preview_scroll_sync_matrix_covers_all_modes_and_axes(
                             &pane.conflict_resolver_diff_scroll,
                             &pane.conflict_preview_ours_scroll,
                             &pane.conflict_preview_theirs_scroll,
-                            &pane.conflict_resolved_preview_scroll,
-                            &pane.conflict_resolved_preview_gutter_scroll,
                         ]);
-                        set_scroll_handle_offset(
-                            &pane.conflict_resolved_output_editor_scroll,
-                            point(px(0.0), px(0.0)),
-                        );
                         cx.notify();
                     });
                 });
@@ -1289,8 +1213,7 @@ fn conflict_markdown_preview_scroll_sync_matrix_covers_all_modes_and_axes(
     for mode in ALL_DIFF_SCROLL_SYNC_MODES {
         set_diff_scroll_sync_for_test(cx, &view, mode);
 
-        // Vertically the columns move together when the mode says so; the
-        // resolved output is a different document and stands on its own.
+        // Vertically the columns move together when the mode says so.
         reset_offsets(cx, &view);
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
@@ -1324,43 +1247,6 @@ fn conflict_markdown_preview_scroll_sync_matrix_covers_all_modes_and_axes(
                     expected,
                     "the {label} column follows the base vertically in {mode:?} mode"
                 );
-            }
-            assert_eq!(
-                scroll_handle_offset(&pane.conflict_resolved_output_editor_scroll).y,
-                px(0.0),
-                "the output does not follow the columns vertically in {mode:?} mode"
-            );
-        });
-
-        // Sideways the output scrolls on its own, and the columns, with
-        // nothing to scroll, must not pull it back.
-        reset_offsets(cx, &view);
-        cx.update(|_window, app| {
-            view.update(app, |this, cx| {
-                this.diff_renderer.update(cx, |pane, cx| {
-                    set_scroll_handle_offset(
-                        &pane.conflict_resolved_output_editor_scroll,
-                        point(px(-72.0), px(0.0)),
-                    );
-                    cx.notify();
-                });
-            });
-        });
-        draw_and_drain_test_window(cx);
-        draw_and_drain_test_window(cx);
-        cx.update(|_window, app| {
-            let pane = view.read(app).diff_renderer.read(app);
-            assert_eq!(
-                scroll_handle_offset(&pane.conflict_resolved_output_editor_scroll).x,
-                px(-72.0),
-                "the output keeps its sideways scroll in {mode:?} mode"
-            );
-            for handle in [
-                &pane.conflict_resolver_diff_scroll,
-                &pane.conflict_preview_ours_scroll,
-                &pane.conflict_preview_theirs_scroll,
-            ] {
-                assert_eq!(uniform_list_offset(handle).x, px(0.0));
             }
         });
     }

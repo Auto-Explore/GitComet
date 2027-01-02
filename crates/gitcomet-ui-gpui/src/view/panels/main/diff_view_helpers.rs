@@ -292,6 +292,14 @@ impl DiffRenderer {
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        let title = self.diff_file_title(theme, cx);
+        match self.compared_merge() {
+            Some(merge) => self.comparison_title(merge, title, theme, cx),
+            None => title,
+        }
+    }
+
+    fn diff_file_title(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> AnyElement {
         let ui_scale = crate::ui_scale::UiScale::current(cx);
         let header_bg = if self.is_file_preview_active() && self.historical_browse_content_active()
         {

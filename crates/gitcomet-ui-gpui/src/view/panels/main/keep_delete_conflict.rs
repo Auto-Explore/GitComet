@@ -99,6 +99,7 @@ impl DiffRenderer {
         let delete_path = path.clone();
         let mergetool_path = path;
         let focused_mergetool = self.view_mode == GitCometViewMode::FocusedMergetool;
+        let then = self.next_or_close(cx);
         let keep_column = match spec.keep_side {
             ConflictSide::Ours => ThreeWayColumn::Ours,
             ConflictSide::Theirs => ThreeWayColumn::Theirs,
@@ -118,7 +119,7 @@ impl DiffRenderer {
                 components::Button::new(
                     "keep_delete_keep",
                     if focused_mergetool {
-                        format!("{} & close", spec.keep_label)
+                        format!("{} & {then}", spec.keep_label)
                     } else {
                         spec.keep_label.to_string()
                     },
@@ -126,41 +127,21 @@ impl DiffRenderer {
                 .style(components::ButtonStyle::Filled)
                 .disabled_when(!keep_available, "The file content to keep is unavailable.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
-                    if focused_mergetool {
-                        this.focused_mergetool_write_side_and_exit(
-                            repo_id,
-                            &keep_path,
-                            keep_column,
-                            cx,
-                        );
-                        return;
-                    }
-                    this.store.dispatch(Msg::CheckoutConflictSide {
-                        repo_id,
-                        path: keep_path.clone(),
-                        side: spec.keep_side,
-                    });
+                    this.take_whole_version(repo_id, keep_path.clone(), keep_column, cx);
                 }),
             )
             .child(
                 components::Button::new(
                     "keep_delete_delete",
                     if focused_mergetool {
-                        format!("{} & close", spec.delete_label)
+                        format!("{} & {then}", spec.delete_label)
                     } else {
                         spec.delete_label.to_string()
                     },
                 )
                 .style(components::ButtonStyle::Outlined)
                 .on_click(theme, cx, move |this, _e, _w, cx| {
-                    if focused_mergetool {
-                        this.focused_mergetool_delete_and_exit(repo_id, &delete_path, cx);
-                        return;
-                    }
-                    this.store.dispatch(Msg::AcceptConflictDeletion {
-                        repo_id,
-                        path: delete_path.clone(),
-                    });
+                    this.accept_deletion(repo_id, delete_path.clone(), cx);
                 }),
             )
             .when(show_external_mergetool_actions(self.view_mode), |d| {

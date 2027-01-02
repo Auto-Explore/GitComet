@@ -2,66 +2,6 @@ use super::super::*;
 
 pub(crate) const PERF_BUDGETS: &[PerfBudgetSpec] = &[
     PerfBudgetSpec {
-        label: "conflict_three_way_scroll/style_window/200",
-        estimate_path: "conflict_three_way_scroll/style_window/200/new/estimates.json",
-        threshold_ns: 8.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_two_way_split_scroll/window_200",
-        estimate_path: "conflict_two_way_split_scroll/window_200/new/estimates.json",
-        threshold_ns: 6.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_search_query_update/window/200",
-        estimate_path: "conflict_search_query_update/window/200/new/estimates.json",
-        threshold_ns: 40.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_split_resize_step/window/200",
-        estimate_path: "conflict_split_resize_step/window/200/new/estimates.json",
-        threshold_ns: 25.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_streamed_provider/index_build",
-        estimate_path: "conflict_streamed_provider/index_build/new/estimates.json",
-        threshold_ns: 50.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_streamed_provider/first_page/200",
-        estimate_path: "conflict_streamed_provider/first_page/200/new/estimates.json",
-        threshold_ns: 100.0 * NANOS_PER_MICROSECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_streamed_provider/first_page_cache_hit/200",
-        estimate_path: "conflict_streamed_provider/first_page_cache_hit/200/new/estimates.json",
-        threshold_ns: 30.0 * NANOS_PER_MICROSECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_streamed_provider/deep_scroll_90pct/200",
-        estimate_path: "conflict_streamed_provider/deep_scroll_90pct/200/new/estimates.json",
-        threshold_ns: 120.0 * NANOS_PER_MICROSECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_streamed_provider/search_rare_text",
-        estimate_path: "conflict_streamed_provider/search_rare_text/new/estimates.json",
-        threshold_ns: 200.0 * NANOS_PER_MICROSECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_streamed_resolved_output/projection_build",
-        estimate_path: "conflict_streamed_resolved_output/projection_build/new/estimates.json",
-        threshold_ns: 5.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_streamed_resolved_output/window/200",
-        estimate_path: "conflict_streamed_resolved_output/window/200/new/estimates.json",
-        threshold_ns: 25.0 * NANOS_PER_MICROSECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_streamed_resolved_output/deep_window_90pct/200",
-        estimate_path: "conflict_streamed_resolved_output/deep_window_90pct/200/new/estimates.json",
-        threshold_ns: 25.0 * NANOS_PER_MICROSECOND,
-    },
-    PerfBudgetSpec {
         label: "markdown_preview_parse_build/single_document/medium",
         estimate_path: "markdown_preview_parse_build/single_document/medium/new/estimates.json",
         threshold_ns: 2.0 * NANOS_PER_MILLISECOND,
@@ -288,36 +228,6 @@ pub(crate) const PERF_BUDGETS: &[PerfBudgetSpec] = &[
         label: "status_select_diff_open/staged",
         estimate_path: "status_select_diff_open/staged/new/estimates.json",
         threshold_ns: 10.0 * NANOS_PER_MICROSECOND,
-    },
-    // merge_open_bootstrap/small — eager no-marker bootstrap on a 5k-line
-    // HTML fixture. Measured around 56 µs after skipping conflict-marker
-    // parsing on clean inputs and collapsing the visible projection to one
-    // full-file span when hide-resolved is off.
-    PerfBudgetSpec {
-        label: "merge_open_bootstrap/small",
-        estimate_path: "merge_open_bootstrap/small/new/estimates.json",
-        threshold_ns: 1.0 * NANOS_PER_MILLISECOND,
-    },
-    // merge_open_bootstrap/large_streamed — measured around 39 ms on the
-    // synthetic 55k-line fixture; keep generous headroom for shared runners.
-    PerfBudgetSpec {
-        label: "merge_open_bootstrap/large_streamed",
-        estimate_path: "merge_open_bootstrap/large_streamed/new/estimates.json",
-        threshold_ns: 100.0 * NANOS_PER_MILLISECOND,
-    },
-    // merge_open_bootstrap/many_conflicts — 50 conflict blocks in a ~600-line
-    // file; tests conflict-block-count scaling without large-file overhead.
-    PerfBudgetSpec {
-        label: "merge_open_bootstrap/many_conflicts",
-        estimate_path: "merge_open_bootstrap/many_conflicts/new/estimates.json",
-        threshold_ns: 20.0 * NANOS_PER_MILLISECOND,
-    },
-    // merge_open_bootstrap/50k_lines_500_conflicts_streamed — extreme scale:
-    // 50k lines + 500 conflict blocks.  Budget is generous to allow shared-runner noise.
-    PerfBudgetSpec {
-        label: "merge_open_bootstrap/50k_lines_500_conflicts_streamed",
-        estimate_path: "merge_open_bootstrap/50k_lines_500_conflicts_streamed/new/estimates.json",
-        threshold_ns: 500.0 * NANOS_PER_MILLISECOND,
     },
     // diff_refresh_rev_only_same_content/rekey — cached signature check + rev bump
     // The rekey path now reads a precomputed content signature from `FileDiffText`.
