@@ -3,7 +3,7 @@
 //! [`parse_pointer_like_git_lfs`] takes what git-lfs itself uploads.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// git-lfs reads only blobs shorter than this as pointers.
 pub const POINTER_MAX_BYTES: usize = 1024;
@@ -195,14 +195,27 @@ pub fn object_relative_path(oid: &LfsOid) -> PathBuf {
         .join(hex)
 }
 
-/// `lfs.storage` when set (relative values live under the common git dir,
-/// like git-lfs), else `<common git dir>/lfs`.
+/// `lfs.storage` when set, else `<common git dir>/lfs`. A relative value starts
+/// at the common git dir, whose own links are resolved already, and `..` drops
+/// the name before it, like git-lfs.
 pub fn storage_dir(lfs_storage: Option<&Path>, common_git_dir: &Path) -> PathBuf {
-    match lfs_storage.filter(|path| !path.as_os_str().is_empty()) {
-        Some(path) if path.is_absolute() => path.to_path_buf(),
-        Some(path) => common_git_dir.join(path),
-        None => common_git_dir.join("lfs"),
+    let storage = lfs_storage
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("lfs"));
+    if storage.is_absolute() {
+        return storage.to_path_buf();
     }
+    let mut dir = common_git_dir.to_path_buf();
+    for component in storage.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                dir.pop();
+            }
+            component => dir.push(component),
+        }
+    }
+    dir
 }
 
 /// Parse one `GIT_LFS_PROGRESS` line:
@@ -383,6 +396,16 @@ mod tests {
         let git = Path::new("/repo/.git");
         assert_eq!(storage_dir(None, git), git.join("lfs"));
         assert_eq!(storage_dir(Some(Path::new("big")), git), git.join("big"));
+        for (configured, expected) in [
+            ("../shared-lfs", "/repo/shared-lfs"),
+            ("../../shared/lfs", "/shared/lfs"),
+            ("./missing/../big", "/repo/.git/big"),
+        ] {
+            assert_eq!(
+                storage_dir(Some(Path::new(configured)), git),
+                Path::new(expected)
+            );
+        }
         let absolute = std::env::temp_dir().join("lfs-store");
         assert_eq!(storage_dir(Some(&absolute), git), absolute);
     }
