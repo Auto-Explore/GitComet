@@ -66,6 +66,21 @@ pub(super) fn install_stage_gutter_hover_handler(
     });
 }
 
+impl super::RowBlamePaint {
+    fn historical_path(&self) -> std::sync::Arc<std::path::Path> {
+        self.source_path
+            .clone()
+            .unwrap_or_else(|| self.path.clone())
+    }
+
+    pub(in crate::view) fn prior_navigation(&self) -> BlameNavigation {
+        match &self.prior_revision {
+            Some(base) => BlameNavigation::File(base.commit_id.clone(), base.path.clone()),
+            None => BlameNavigation::Parent(self.commit_id.clone(), self.historical_path()),
+        }
+    }
+}
+
 /// Register click handling for a row's annotation column.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn install_blame_annotation_mouse_handler(
@@ -75,19 +90,12 @@ pub(super) fn install_blame_annotation_mouse_handler(
     message_hitbox: &Hitbox,
     prior_icon_hitbox: &Hitbox,
     browse_icon_hitbox: &Hitbox,
-    commit_id: gitcomet_core::domain::CommitId,
-    path: std::sync::Arc<std::path::Path>,
-    source_path: Option<std::sync::Arc<std::path::Path>>,
-    prior_commit: Option<gitcomet_core::domain::CommitId>,
+    blame: &super::RowBlamePaint,
     message_enabled: bool,
     prior_enabled: bool,
     browse_enabled: bool,
 ) {
-    let historical_path = source_path.unwrap_or_else(|| path.clone());
-    let prior = match prior_commit {
-        Some(base) => BlameNavigation::File(base, historical_path.clone()),
-        None => BlameNavigation::Parent(commit_id.clone(), historical_path.clone()),
-    };
+    let commit_id = &blame.commit_id;
     for (name, hitbox, enabled, action) in [
         (
             "details",
@@ -95,12 +103,17 @@ pub(super) fn install_blame_annotation_mouse_handler(
             message_enabled,
             BlameNavigation::Commit(commit_id.clone()),
         ),
-        ("prior", prior_icon_hitbox, prior_enabled, prior),
+        (
+            "prior",
+            prior_icon_hitbox,
+            prior_enabled,
+            blame.prior_navigation(),
+        ),
         (
             "browse",
             browse_icon_hitbox,
             browse_enabled,
-            BlameNavigation::File(commit_id.clone(), historical_path),
+            BlameNavigation::File(commit_id.clone(), blame.historical_path()),
         ),
     ] {
         if !enabled {
@@ -108,7 +121,7 @@ pub(super) fn install_blame_annotation_mouse_handler(
         }
         let target = crate::kit::click::canvas_target(
             "blame-click",
-            (&scope, name, commit_id.as_ref(), &path),
+            (&scope, name, commit_id.as_ref(), &blame.path),
         );
         let view = view.clone();
         crate::kit::click::on_canvas_click(

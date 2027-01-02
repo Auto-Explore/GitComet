@@ -121,12 +121,8 @@ pub(in crate::view) struct RowBlamePaint {
     /// "view file at parent commit" icon is hidden and non-interactive (the
     /// commit introduced the file, so there is no prior revision to show).
     pub(in crate::view) prior_exists: bool,
-    /// For an uncommitted ("Now") line, the base revision the working-tree change
-    /// was made against (git blame porcelain `previous`). When `Some`, the
-    /// "view file at parent commit" icon is shown on the local-change row and
-    /// navigating opens that revision directly. `None` for committed lines (which
-    /// resolve their parent from `commit_id`) and for newly-added files.
-    pub(in crate::view) prior_commit: Option<gitcomet_core::domain::CommitId>,
+    /// The file at the previous revision, including its name before a rename.
+    pub(in crate::view) prior_revision: Option<gitcomet_core::services::BlameRevision>,
     /// Whether this line's commit is the revision currently being viewed. When
     /// `true`, the "view file at this commit" icon is hidden and non-interactive
     /// (navigating there would be a no-op).

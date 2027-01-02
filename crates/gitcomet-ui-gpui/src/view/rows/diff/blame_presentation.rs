@@ -251,17 +251,23 @@ fn build_row_blame_paint_inner(
             ..Default::default()
         },
     });
+    let source_path = line.source_path.as_deref().map(std::sync::Arc::from);
+    let prior_revision = line.previous_revision.as_deref().cloned().or_else(|| {
+        line.prior_commit
+            .as_ref()
+            .map(|base| gitcomet_core::services::BlameRevision {
+                commit_id: gitcomet_core::domain::CommitId(base.clone()),
+                path: source_path.clone().unwrap_or_else(|| ctx.path.clone()),
+            })
+    });
     let paint = diff_canvas::RowBlamePaint {
         border,
         label,
         commit_id: gitcomet_core::domain::CommitId(line.commit_id.clone()),
         path: std::sync::Arc::clone(&ctx.path),
-        source_path: line.source_path.as_deref().map(std::sync::Arc::from),
+        source_path,
         prior_exists: line.prior_exists,
-        prior_commit: line
-            .prior_commit
-            .clone()
-            .map(gitcomet_core::domain::CommitId),
+        prior_revision,
         is_viewed_commit: ctx.viewed_commit.as_deref() == Some(line.commit_id.as_ref()),
     };
     Some((paint, group))
@@ -285,7 +291,7 @@ fn removal_blame_paint(
         path: std::sync::Arc::clone(&ctx.path),
         source_path: None,
         prior_exists: false,
-        prior_commit: None,
+        prior_revision: None,
         is_viewed_commit: false,
     }
 }

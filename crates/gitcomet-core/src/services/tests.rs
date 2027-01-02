@@ -787,6 +787,7 @@ fn blame_line_clone_shares_arc_metadata() {
         prior_exists: true,
         source_path: None,
         prior_commit: None,
+        previous_revision: None,
     };
 
     let cloned = line.clone();

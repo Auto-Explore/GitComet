@@ -18,21 +18,24 @@ fn open_blame(
     let (dir, store, view, cx) =
         open_repository_of(cx, Arc::new(gitcomet_git_gix::GixBackend), 480, [28, 54]);
     let root = dir.path();
-    let contents = |local: bool| {
+    let contents = |renamed: bool, local: bool| {
         (0..480)
             .map(|row| match row {
                 100..200 => format!("committed {row}\n"),
+                200..250 if renamed => format!("moved {row}\n"),
                 250..350 if local => format!("local {row}\n"),
                 _ => format!("b {row}\n"),
             })
             .collect::<String>()
     };
-    std::fs::write(root.join("b.rs"), contents(false)).unwrap();
+    std::fs::write(root.join("b.rs"), contents(false, false)).unwrap();
     git(root, &["add", "b.rs"]);
     git(root, &["commit", "-qm", "change middle"]);
     git(root, &["mv", "b.rs", "renamed.rs"]);
+    std::fs::write(root.join("renamed.rs"), contents(true, false)).unwrap();
+    git(root, &["add", "renamed.rs"]);
     git(root, &["commit", "-qm", "rename"]);
-    std::fs::write(root.join("renamed.rs"), contents(true)).unwrap();
+    std::fs::write(root.join("renamed.rs"), contents(true, true)).unwrap();
     show_changes(cx, &view, &store, true);
     cx.update(|_, app| view.update(app, |root, cx| root.set_diff_view_mode(layout, cx)));
     scroll_to_second(cx, &view, into);
@@ -180,6 +183,13 @@ fn prior_opens_the_first_parent_of_the_authoring_commit(cx: &mut TestAppContext)
     let (dir, view, cx) = open_blame(cx, DiffViewMode::Split, px(3300.));
     click_annotation(cx, &view, AnnotArea::PriorIcon, 36.);
     expect_preview(cx, &view, revision(&dir, "HEAD^^"), "b.rs", (150, "b 150"));
+}
+
+#[gpui::test]
+fn prior_on_a_line_edited_during_a_rename_opens_the_old_filename(cx: &mut TestAppContext) {
+    let (dir, view, cx) = open_blame(cx, DiffViewMode::Split, px(4950.));
+    click_annotation(cx, &view, AnnotArea::PriorIcon, 36.);
+    expect_preview(cx, &view, revision(&dir, "HEAD^"), "b.rs", (225, "b 225"));
 }
 
 #[gpui::test]

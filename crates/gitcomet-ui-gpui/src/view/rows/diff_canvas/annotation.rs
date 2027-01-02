@@ -94,7 +94,7 @@ fn blame_column_layout(
     } else {
         (bounds.right() - gap - icon_w).max(left)
     };
-    let prior_x = if local && blame.prior_commit.is_none() {
+    let prior_x = if local && blame.prior_revision.is_none() {
         browse_x
     } else {
         (browse_x - gap - icon_w).max(left)
@@ -157,11 +157,7 @@ pub(super) fn mix_blame_revision(
         hash_shared_string(&mut hasher, &blame.label.when);
         blame.commit_id.0.as_ref().hash(&mut hasher);
         blame.prior_exists.hash(&mut hasher);
-        blame
-            .prior_commit
-            .as_ref()
-            .map(|c| c.0.as_ref())
-            .hash(&mut hasher);
+        blame.prior_revision.hash(&mut hasher);
         // Folded in so the trailing slot repaints when the viewed revision
         // changes (it toggles the browse icon vs. the "viewing here" dot).
         blame.is_viewed_commit.hash(&mut hasher);
@@ -482,7 +478,7 @@ impl BlameColumn {
         // "View file at parent commit": committed lines whose parent has the file, or
         // uncommitted ("Now") lines carrying a base revision (the state before the
         // local change).
-        let prior_enabled = (blame.prior_exists && navigable) || blame.prior_commit.is_some();
+        let prior_enabled = (blame.prior_exists && navigable) || blame.prior_revision.is_some();
         // The commit message opens commit details — only for real commits.
         let message_enabled = navigable;
         // Hide "view file at this commit" when already viewing that commit (a dot is
@@ -533,10 +529,7 @@ impl BlameColumn {
                 &hb.message,
                 &hb.prior_icon,
                 &hb.browse_icon,
-                blame.commit_id.clone(),
-                blame.path.clone(),
-                blame.source_path.clone(),
-                blame.prior_commit.clone(),
+                blame,
                 message_enabled,
                 prior_enabled,
                 browse_enabled,

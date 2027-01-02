@@ -195,6 +195,12 @@ impl Entry {
                 + line.summary.len()
                 + line.body.as_deref().map_or(0, str::len)
                 + line.prior_commit.as_deref().map_or(0, str::len)
+                + line.previous_revision.as_deref().map_or(0, |previous| {
+                    size_of_val(previous)
+                        + previous.commit_id.0.len()
+                        + previous.path.as_os_str().len()
+                        + 6 * size_of::<usize>()
+                })
                 + line.source_path.as_ref().map_or(0, PathBuf::capacity)
                 + 10 * size_of::<usize>();
             if bytes > BYTE_LIMIT {
@@ -258,6 +264,7 @@ mod tests {
             prior_exists: false,
             source_path: None,
             prior_commit: None,
+            previous_revision: None,
         }]);
         assert!(Entry::new(key(10), &huge).is_none());
         assert_eq!(cache.entries.len(), ENTRY_LIMIT);

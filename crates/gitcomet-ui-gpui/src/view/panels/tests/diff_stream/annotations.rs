@@ -52,6 +52,7 @@ fn long_file(
                         prior_exists: true,
                         source_path: None,
                         prior_commit: None,
+                        previous_revision: None,
                     })
                     .collect(),
             ));

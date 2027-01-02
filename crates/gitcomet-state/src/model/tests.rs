@@ -501,6 +501,7 @@ fn app_state_clone_shares_heavy_repo_fields_via_arc() {
         prior_exists: true,
         source_path: None,
         prior_commit: None,
+        previous_revision: None,
     }]));
     repo.history_state.commit_details = Loadable::Ready(Arc::new(CommitDetails {
         id: CommitId("c1".into()),

@@ -3686,6 +3686,7 @@ fn blame_line(line: &str) -> gitcomet_core::services::BlameLine {
         prior_exists: true,
         source_path: None,
         prior_commit: None,
+        previous_revision: None,
     }
 }
 
