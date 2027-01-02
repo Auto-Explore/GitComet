@@ -89,6 +89,14 @@ nix profile install nixpkgs#gitcomet
 
 On NixOS, add `gitcomet` to `environment.systemPackages` in `/etc/nixos/configuration.nix` and apply it with `sudo nixos-rebuild switch`. See the [Nixpkgs package](https://search.nixos.org/packages?channel=unstable&show=gitcomet).
 
+On other distributions, programs installed with Nix cannot load the system's graphics drivers, which GitComet needs to open its window. Start it through [nixGL](https://github.com/nix-community/nixGL), which brings drivers from Nix:
+
+```bash
+nix run --impure github:nix-community/nixGL -- gitcomet
+```
+
+With Home Manager, enable [`targets.genericLinux.gpu`](https://github.com/nix-community/home-manager/blob/master/docs/manual/usage/gpu-non-nixos.md) instead and run the setup command it prints. GitComet then also starts from the app menu. The AppImage and the other packages here use the system's drivers and need neither.
+
 </details>
 
 <details>

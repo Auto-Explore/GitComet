@@ -82,6 +82,93 @@ fn window_startup_failure_retains_the_full_cause() {
     assert!(!message.contains("not a GitComet bug"));
 }
 
+#[cfg(target_os = "linux")]
+fn launch_without_a_gpu(
+    nix_without_drivers: bool,
+    notify: impl FnOnce(&str),
+) -> std::result::Result<(), UiLaunchError> {
+    let err = anyhow::anyhow!("Vulkan: Found no drivers").context("failed to initialize a GPU");
+    run_with_panic_guard(
+        "main window",
+        Some(|_, _| panic!("reported as a crash")),
+        || {
+            startup_failure::announce(&err, nix_without_drivers, notify);
+            Ok(())
+        },
+    )
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_nix_package_without_drivers_ends_its_launch_with_advice_and_no_crash_report() {
+    let mut shown = String::new();
+    let failure = launch_without_a_gpu(true, |body| shown = body.into())
+        .expect_err("the launch cannot continue");
+    assert!(!failure.is_panic());
+    let message = failure.to_string();
+    for expected in [
+        "no graphics driver could be loaded",
+        "nix run --impure github:nix-community/nixGL -- gitcomet\n",
+        "targets.genericLinux.gpu.enable = true",
+        "Cause: failed to initialize a GPU: Vulkan: Found no drivers",
+    ] {
+        assert!(message.contains(expected), "{message}");
+    }
+    assert!(!message.contains("crash report"), "{message}");
+    assert!(shown.contains("Nix packages need nixGL"), "{shown}");
+    // Any other failure stays the caller's to report as a crash.
+    assert!(launch_without_a_gpu(false, |body| shown = body.into()).is_ok());
+    assert_eq!(
+        shown,
+        "failed to initialize a GPU: Vulkan: Found no drivers"
+    );
+}
+
+/// The notification only repeats the launch error, so a service that never
+/// answers must not hold that error back.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stuck_notification_service_does_not_hold_back_the_launch_error() {
+    const CHILD: &str = "GITCOMET_STUCK_NOTIFICATION_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let started = Instant::now();
+        let (ended, launch) = mpsc::channel();
+        std::thread::spawn(move || ended.send(launch_without_a_gpu(true, startup_failure::notify)));
+        let failure = launch
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the launch waits for a service that never answers")
+            .expect_err("the launch cannot continue");
+        // Sooner would mean that the service could not be reached at all.
+        assert!(started.elapsed() >= startup_failure::NOTIFICATION_TIMEOUT);
+        eprintln!("{failure}");
+        return;
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let address = directory.path().join("bus");
+    // Clients can connect to this session bus, but nothing ever answers them.
+    let _bus = std::os::unix::net::UnixListener::bind(&address).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "app::tests::a_stuck_notification_service_does_not_hold_back_the_launch_error",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}", address.display()),
+        )
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("main window failed: no graphics driver could be loaded"),
+        "{stderr}"
+    );
+}
+
 #[cfg(target_os = "windows")]
 #[gpui::test]
 fn dismissing_a_restart_terminal_guard_retains_the_saved_renderer(cx: &mut gpui::TestAppContext) {

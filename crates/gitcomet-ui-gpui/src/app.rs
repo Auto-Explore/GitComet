@@ -54,6 +54,8 @@ mod menus;
 mod placement;
 mod readiness;
 mod routing;
+#[cfg(target_os = "linux")]
+mod startup_failure;
 mod windows;
 
 pub(crate) use bindings::*;

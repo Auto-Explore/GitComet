@@ -2920,6 +2920,7 @@ dependencies = [
  "image",
  "memchr",
  "metal",
+ "notify-rust",
  "palette",
  "raw-window-handle",
  "regex",

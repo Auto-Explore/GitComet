@@ -165,7 +165,8 @@ pub(super) fn confirm_panic(
     record.state = SessionState::Confirmed(Box::new(ConfirmedCrash {
         timestamp_unix_ms,
         cause,
-        environment: gitcomet_core::environment::try_cached(),
+        environment: gitcomet_core::environment::try_cached()
+            .map(EnvironmentSnapshot::with_system_details),
         operation: read_operation(dir, record.token),
     }));
     write_private_file(&path, &record.encode()?)?;
