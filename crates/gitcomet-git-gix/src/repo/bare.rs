@@ -54,7 +54,8 @@ fn native_path(root: &Path, flag: &str) -> Result<PathBuf> {
         bytes
     };
     let path = path_buf_from_git_bytes(bytes, "Git repository path")?;
-    canonical_path(&path)
+    let location = gitcomet_core::wsl::routing_location(root);
+    canonical_path(&crate::util::host_path(location.as_ref(), path))
 }
 
 pub(super) fn canonical_path(path: &Path) -> Result<PathBuf> {

@@ -97,8 +97,9 @@ struct RefTransaction {
 
 impl RefTransaction {
     fn prepare(mut command: Command, input: &str) -> Result<Self> {
+        command.args(["update-ref", "--no-deref", "--stdin"]);
+        let mut command = crate::util::prepare_wsl_command(command)?;
         command
-            .args(["update-ref", "--no-deref", "--stdin"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -233,7 +234,7 @@ impl GixRepo {
             range.upstream.as_ref(),
             range.expected_head.as_ref(),
         ]);
-        if !ancestry
+        if !crate::util::prepare_wsl_command(ancestry)?
             .status()
             .map_err(|e| {
                 failed(e.to_string())
@@ -334,14 +335,11 @@ impl GixRepo {
                     return Err(failed("A worktree occurs more than once"));
                 }
                 let repo = crate::GixBackend.open(path)?;
-                let mut common_cmd = git_workdir_cmd_for(path);
-                common_cmd.args(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-                let dir = run_git_capture(common_cmd, "git common directory")?;
-                if Path::new(dir.trim()).canonicalize().map_err(|e| {
-                    failed(e.to_string()).with_source(e).with_context(
-                        "resolve worktree common directory",
-                        Some(Path::new(dir.trim())),
-                    )
+                let dir = crate::util::absolute_git_path(path, "--git-common-dir")?;
+                if dir.canonicalize().map_err(|e| {
+                    failed(e.to_string())
+                        .with_source(e)
+                        .with_context("resolve worktree common directory", Some(&dir))
                 })? != common
                 {
                     return Err(failed("The worktree belongs to another repository"));
@@ -394,7 +392,7 @@ impl GixRepo {
                     ]);
                     let mut untracked = git_workdir_cmd_for(path);
                     untracked.args(["ls-files", "--others", "--exclude-standard"]);
-                    if !tracked
+                    if !crate::util::prepare_wsl_command(tracked)?
                         .status()
                         .map_err(|e| {
                             failed(e.to_string())
@@ -530,9 +528,9 @@ pub(super) fn require_idle_checkout(
         "MERGE_HEAD",
     ]);
     let marker = run_git_capture_cancellable(marker_cmd, "git merge marker", cancellation)?;
-    if repo.sequencer_state(cancellation)? != SequencerState::None
-        || Path::new(marker.trim()).exists()
-    {
+    let location = gitcomet_core::wsl::routing_location(path);
+    let marker = crate::util::host_path(location.as_ref(), marker.trim().into());
+    if repo.sequencer_state(cancellation)? != SequencerState::None || marker.exists() {
         return Err(failed(format!(
             "Finish the current Git operation in {} first.",
             path.display()

@@ -66,10 +66,19 @@ pub(crate) fn push_literal_paths<P: AsRef<std::ffi::OsStr>>(
 /// its MSYS2 `sh` without quoting `[`, and the runtime globs unquoted
 /// arguments against the working tree, so `[z]` reached Git as a tracked `z`.
 /// A `\` gets the argument quoted, and Git normalizes `.\[z]` back to `[z]`.
-/// (`MSYS=noglob` would also drop the runtime's `\"` unescaping.)
-pub(crate) fn submodule_script_path(path: &Path) -> std::borrow::Cow<'_, std::ffi::OsStr> {
+/// (`MSYS=noglob` would also drop the runtime's `\"` unescaping.) Git in a
+/// WSL distribution gets the path as it is: there `.\` is part of a name.
+pub(crate) fn submodule_script_path<'a>(
+    path: &'a Path,
+    cmd: &Command,
+) -> std::borrow::Cow<'a, std::ffi::OsStr> {
     let bytes = path.as_os_str().as_encoded_bytes();
-    if cfg!(windows) && path.is_relative() && bytes.contains(&b'[') && !bytes.contains(&b'\\') {
+    if cfg!(windows)
+        && !gitcomet_core::wsl::is_routed(cmd)
+        && path.is_relative()
+        && bytes.contains(&b'[')
+        && !bytes.contains(&b'\\')
+    {
         let mut quoted = std::ffi::OsString::from(".\\");
         quoted.push(path);
         std::borrow::Cow::Owned(quoted)
@@ -126,7 +135,18 @@ pub(crate) fn guard_read_filter(command: &[u8]) -> Vec<u8> {
 /// which would drop the monitor's data from it. Neither flag changes what a
 /// command answers.
 pub(crate) fn git_workdir_cmd_for(workdir: &Path) -> Command {
-    let mut cmd = git_index_write_cmd_for(workdir);
+    git_workdir_cmd_at(
+        workdir,
+        gitcomet_core::wsl::routing_location(workdir).as_ref(),
+    )
+}
+
+/// [`git_workdir_cmd_for`], inside `location`'s distribution when it has one.
+pub(crate) fn git_workdir_cmd_at(
+    workdir: &Path,
+    location: Option<&gitcomet_core::wsl::WslLocation>,
+) -> Command {
+    let mut cmd = git_index_write_cmd_at(workdir, location);
     cmd.args(["--no-optional-locks", "-c", DISABLE_FSMONITOR]);
     cmd
 }
@@ -139,7 +159,21 @@ pub(crate) fn git_workdir_cmd_for(workdir: &Path) -> Command {
 /// data from the index it writes, and these commands already run the
 /// repository's hooks and filters.
 pub(crate) fn git_index_write_cmd_for(workdir: &Path) -> Command {
-    let mut cmd = git_command();
+    git_index_write_cmd_at(
+        workdir,
+        gitcomet_core::wsl::routing_location(workdir).as_ref(),
+    )
+}
+
+/// [`git_index_write_cmd_for`], inside `location`'s distribution when it has
+/// one (Windows only), else with the configured Git.
+fn git_index_write_cmd_at(
+    workdir: &Path,
+    location: Option<&gitcomet_core::wsl::WslLocation>,
+) -> Command {
+    // The working folder is still the share path here:
+    // [`prepare_git_command`] translates it with every other path.
+    let mut cmd = location.map_or_else(git_command, gitcomet_core::wsl::wsl_git_command);
     if super::background::background_git_enabled() {
         credentials_without_prompts(&mut cmd);
     }
@@ -438,6 +472,7 @@ enum GitChild {
 
 impl GitChild {
     fn spawn(mut command: Command, label: &str, mode: CommandMode) -> Result<Self> {
+        forward_wsl_environment(&mut command)?;
         match mode {
             // Assign Git to the job before its shell can start descendants.
             // A later taskkill /T can miss them if an intermediate shell exits.
@@ -779,6 +814,12 @@ pub(super) fn run_command_with_timeout_auth(
     )
 }
 
+/// The folder a command's `-C` names, as this computer opens it. Read before
+/// [`prepare_git_command`], which gives Git inside WSL its own path for it.
+fn command_workdir(cmd: &Command) -> Option<PathBuf> {
+    git_invocation(cmd, false).and_then(|invocation| invocation.directory.map(Path::to_path_buf))
+}
+
 /// The askpass helper and staged auth for a command that may prompt, and
 /// the credentials an extension provided for it.
 struct CommandCredentials {
@@ -792,14 +833,12 @@ struct CommandCredentials {
 impl CommandCredentials {
     fn configure(
         cmd: &mut Command,
+        workdir: Option<&Path>,
         allow_auth: bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<Self>> {
-        let workdir = git_invocation(cmd, false)
-            .and_then(|invocation| invocation.directory.map(Path::to_path_buf));
-        let credentials = git_credential_source(cmd, || {
-            workdir.as_deref().is_some_and(crate::repository_uses_lfs)
-        });
+        let credentials =
+            git_credential_source(cmd, || workdir.is_some_and(crate::repository_uses_lfs));
         let prompt = if command_may_require_auth(cmd) {
             let auth = if allow_auth { command_git_auth() } else { None };
             let script = create_askpass_script().map_err(|error| {
@@ -810,7 +849,7 @@ impl CommandCredentials {
         } else {
             None
         };
-        let provided = match (credentials, workdir.as_deref()) {
+        let provided = match (credentials, workdir) {
             (Some(credentials), Some(workdir)) => credentials.provide(
                 cmd,
                 &GitCredentialRequest::new(GitCredentialTarget::Repository(workdir), cancelled),
@@ -855,7 +894,7 @@ enum CommandMode {
 }
 
 fn run_command_with_timeout_auth_activity(
-    mut cmd: Command,
+    cmd: Command,
     label: &str,
     timeout: Duration,
     cancellation: Option<&CancellationToken>,
@@ -863,8 +902,8 @@ fn run_command_with_timeout_auth_activity(
     mode: CommandMode,
 ) -> Result<GitOutput> {
     let mut timing = crate::command_trace::CommandTimer::new(label);
-    configure_background_command(&mut cmd);
-    configure_git_process_tree(&mut cmd);
+    let workdir = command_workdir(&cmd);
+    let (mut cmd, wsl) = prepare_git_command(cmd)?;
     configure_non_interactive_git(&mut cmd);
     let operation = git_operation::current();
     reject_cancelled_command(
@@ -878,12 +917,13 @@ fn run_command_with_timeout_auth_activity(
     };
     let trace2 = Trace2Monitor::start(&mut cmd, activity, &liveness);
     let lfs_progress = LfsProgressMonitor::start(&mut cmd, activity, &liveness);
-    let command_credentials = CommandCredentials::configure(&mut cmd, allow_auth, &|| {
-        command_cancellation_requested(
-            cancellation,
-            operation.as_ref().map(GitOperationContext::cancellation),
-        )
-    })?;
+    let command_credentials =
+        CommandCredentials::configure(&mut cmd, workdir.as_deref(), allow_auth, &|| {
+            command_cancellation_requested(
+                cancellation,
+                operation.as_ref().map(GitOperationContext::cancellation),
+            )
+        })?;
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     // Meters stream to the operation's progress; the captured stderr reads as
     // it would without them.
@@ -924,8 +964,8 @@ fn run_command_with_timeout_auth_activity(
         || stdout_handle.is_finished() && stderr_handle.is_finished(),
     )?;
 
-    let stdout = stdout_handle.join().unwrap_or_default();
-    let mut stderr = stderr_handle.join().unwrap_or_default();
+    let (stdout, mut stderr) =
+        explain_wsl_output(&wsl, status, stdout_handle.join(), stderr_handle.join());
     if strip_progress && let Ok(text) = std::str::from_utf8(&stderr) {
         stderr = gitcomet_core::git_progress::strip_progress(text).into_bytes();
     }
@@ -996,7 +1036,7 @@ pub(crate) fn run_git_metadata_capture(cmd: Command, label: &str) -> Result<Vec<
 /// provided on stdin. Writes stdin and drains stdout/stderr on separate threads
 /// so large inputs cannot deadlock the pipes.
 pub(crate) fn run_git_with_stdin_capture(
-    mut cmd: Command,
+    cmd: Command,
     input: Vec<u8>,
     label: &str,
     timeout: Duration,
@@ -1005,8 +1045,7 @@ pub(crate) fn run_git_with_stdin_capture(
     use std::io::Write as _;
 
     let mut timing = crate::command_trace::CommandTimer::new(label);
-    configure_background_command(&mut cmd);
-    configure_git_process_tree(&mut cmd);
+    let (mut cmd, wsl) = prepare_git_command(cmd)?;
     let operation = git_operation::current();
     reject_cancelled_command(
         cancellation,
@@ -1062,8 +1101,8 @@ pub(crate) fn run_git_with_stdin_capture(
     )?;
 
     let _ = writer.join();
-    let stdout = stdout_handle.join().unwrap_or_default();
-    let stderr = stderr_handle.join().unwrap_or_default();
+    let (stdout, stderr) =
+        explain_wsl_output(&wsl, status, stdout_handle.join(), stderr_handle.join());
     timing.stage("workers-join");
     join_activity_output_aggregator(activity_handle);
     timing.stage("activity-finish");
@@ -1183,7 +1222,7 @@ where
 }
 
 pub(super) fn run_git_parsed_stdout_maybe_cancellable<T, F>(
-    mut cmd: Command,
+    cmd: Command,
     label: &str,
     allow_exit_code_one: bool,
     input: Option<std::fs::File>,
@@ -1196,8 +1235,8 @@ where
     F: FnOnce(ActivityReader<ChildStdout>) -> Result<T> + Send + 'static,
 {
     let mut timing = crate::command_trace::CommandTimer::new(label);
-    configure_background_command(&mut cmd);
-    configure_git_process_tree(&mut cmd);
+    let workdir = command_workdir(&cmd);
+    let (mut cmd, wsl) = prepare_git_command(cmd)?;
     configure_non_interactive_git(&mut cmd);
     if let Some(input) = input {
         cmd.stdin(input);
@@ -1209,12 +1248,13 @@ where
     )?;
     let liveness = LivenessClock::new();
     let trace2 = Trace2Monitor::start(&mut cmd, operation.as_ref(), &liveness);
-    let command_credentials = CommandCredentials::configure(&mut cmd, true, &|| {
-        command_cancellation_requested(
-            cancellation,
-            operation.as_ref().map(GitOperationContext::cancellation),
-        )
-    })?;
+    let command_credentials =
+        CommandCredentials::configure(&mut cmd, workdir.as_deref(), true, &|| {
+            command_cancellation_requested(
+                cancellation,
+                operation.as_ref().map(GitOperationContext::cancellation),
+            )
+        })?;
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
     timing.stage("prepare");
@@ -1257,7 +1297,7 @@ where
     let parsed_result = stdout_handle
         .join()
         .unwrap_or_else(|_| Err(Error::new(ErrorKind::Io(io::ErrorKind::Other))));
-    let mut stderr = stderr_handle.join().unwrap_or_default();
+    let mut stderr = explain_wsl_stderr(&wsl, status, stderr_handle.join());
     timing.stage("workers-join");
     join_activity_output_aggregator(activity_handle);
     timing.stage("activity-finish");

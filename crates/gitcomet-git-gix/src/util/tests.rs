@@ -511,37 +511,56 @@ fn metadata_output_observes_attached_cancellation_before_spawn() {
     assert!(matches!(error.kind(), ErrorKind::Cancelled));
 }
 
-#[test]
-fn a_command_cancelled_while_its_credentials_are_looked_up_is_never_started() {
-    fn cancelled_during_the_lookup(run: impl FnOnce(Command, &CancellationToken) -> Error) {
-        const WORKDIR: &str = "/work/cancelled-during-lookup";
+/// Runs `fetch` through both runners that ask for credentials. The provider
+/// cancels it only when asked about `workdir`, and it cannot start.
+fn assert_cancelled_during_the_lookup(workdir: &Path, fetch: impl Fn() -> Command) {
+    let cancelled = |run: &dyn Fn(Command, &CancellationToken) -> Error| {
         let cancellation = CancellationToken::new();
-        let cancelling = cancellation.clone();
+        let (cancelling, workdir) = (cancellation.clone(), workdir.to_path_buf());
         let _installed =
             gitcomet_core::test_support::git_credentials::install(Some(Arc::new(move |request| {
                 if matches!(
                     request.target,
-                    GitCredentialTarget::Repository(workdir) if workdir == Path::new(WORKDIR)
+                    GitCredentialTarget::Repository(asked) if asked == workdir
                 ) {
                     cancelling.cancel();
                 }
                 gitcomet_core::auth::provided::GitCredentialAnswer::default()
             })));
-        let mut fetch = Command::new("gitcomet-command-that-must-not-be-spawned");
-        fetch.args(["-C", WORKDIR, "fetch"]);
 
-        let error = run(fetch, &cancellation);
+        let error = run(fetch(), &cancellation);
 
         assert!(matches!(error.kind(), ErrorKind::Cancelled), "{error:?}");
-    }
+    };
 
-    cancelled_during_the_lookup(|fetch, cancellation| {
+    cancelled(&|fetch, cancellation| {
         run_git_background_output(fetch, "git fetch", cancellation)
             .expect_err("the fetch was cancelled")
     });
-    cancelled_during_the_lookup(|fetch, cancellation| {
+    cancelled(&|fetch, cancellation| {
         run_git_parsed_stdout_cancellable(fetch, "git fetch", false, cancellation, |_| Ok(()))
             .expect_err("the fetch was cancelled")
+    });
+}
+
+#[test]
+fn a_command_cancelled_while_its_credentials_are_looked_up_is_never_started() {
+    let workdir = Path::new("/work/cancelled-during-lookup");
+    assert_cancelled_during_the_lookup(workdir, || {
+        let mut fetch = Command::new("gitcomet-command-that-must-not-be-spawned");
+        fetch.arg("-C").arg(workdir).arg("fetch");
+        fetch
+    });
+}
+
+#[test]
+fn credentials_for_git_inside_wsl_are_looked_up_by_the_folder_this_computer_opens() {
+    let share = r"\\wsl.localhost\Ubuntu\home\me\signed-in";
+    let location = gitcomet_core::wsl::parse_wsl_path(share).expect("a folder on the WSL share");
+    assert_cancelled_during_the_lookup(Path::new(share), || {
+        let mut fetch = git_workdir_cmd_at(Path::new(share), Some(&location));
+        fetch.arg("fetch");
+        fetch
     });
 }
 
