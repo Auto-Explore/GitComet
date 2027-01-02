@@ -20,7 +20,7 @@ fn-lines crates/gitcomet-core/src/merge/plan.rs::trim_rows 214 -
 fn-lines crates/gitcomet-core/src/word_diff.rs::word_diff_ranges_with_bufs 203 -
 fn-lines crates/gitcomet-git-gix/examples/interaction-probe.rs::main 157 -
 fn-lines crates/gitcomet-git-gix/examples/operation-context-probe.rs::main 171 -
-fn-lines crates/gitcomet-git-gix/src/ignore.rs::repository_watch_info 203 -
+fn-lines crates/gitcomet-git-gix/src/ignore.rs::repository_watch_info 177 -
 fn-lines crates/gitcomet-git-gix/src/repo/annex.rs::run_annex_command_inner 255 -
 fn-lines crates/gitcomet-git-gix/src/repo/diff.rs::conflict_session_with_encoding_impl 173 -
 fn-lines crates/gitcomet-git-gix/src/repo/history_transaction.rs::apply_branch_updates_impl 171 -

@@ -1,4 +1,5 @@
-use super::script_command;
+use super::{hooks_dir, script_command};
+use crate::test_support::{git_success, init_test_repo, open_gix};
 use std::path::Path;
 
 const SCRIPT: &str = "#!/bin/sh\nprintf '%s|' \"$@\" \"$FLOW_VALUE\"\npwd\n";
@@ -16,6 +17,25 @@ fn run(workdir: &Path, script: &Path, through_sh: bool) -> String {
 
 fn printed_dir(stdout: &str) -> &str {
     stdout.trim_end().rsplit_once('|').unwrap().1
+}
+
+#[test]
+fn optional_hooks_path_falls_back_until_the_worktree_directory_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    init_test_repo(dir.path());
+    git_success(
+        dir.path(),
+        &["config", "core.hooksPath", ":(optional)custom-hooks"],
+    );
+    let repo = open_gix(dir.path());
+    assert_eq!(
+        hooks_dir(&repo, None),
+        Some(repo.common_dir().join("hooks"))
+    );
+
+    let configured = repo.workdir().unwrap().join("custom-hooks");
+    std::fs::create_dir(&configured).unwrap();
+    assert_eq!(hooks_dir(&repo, None), Some(configured));
 }
 
 #[test]

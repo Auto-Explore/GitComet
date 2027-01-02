@@ -28,11 +28,12 @@ pub(super) fn hooks_dir(repo: &gix::Repository, override_path: Option<&Path>) ->
     if let Some(path) = override_path {
         return Some(root.join(path));
     }
-    match repo.config_snapshot().trusted_path("core.hooksPath") {
-        Ok(Some(path)) => Some(root.join(path)),
-        Ok(None) => Some(repo.common_dir().join("hooks")),
-        Err(_) => None,
+    if let Some(path) = repo.config_snapshot().trusted_path("core.hooksPath").ok()?
+        && let Some(dir) = path.to_absolute_path_with_bases([root]).ok()?
+    {
+        return Some(dir.into_owned());
     }
+    Some(repo.common_dir().join("hooks"))
 }
 
 /// Git's `find_hook`: an executable file, which Windows reads as any file,

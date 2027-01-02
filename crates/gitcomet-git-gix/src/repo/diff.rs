@@ -516,8 +516,8 @@ impl GixRepo {
     ) -> Result<Option<PreviewBlob>> {
         cancellation.check_cancelled()?;
         let mut repo = self.large_file_read_repo();
-        // On gix upgrades, recheck whether object reads follow replacement chains
-        // and see ref edits made since the store opened. gix 0.91 does neither.
+        // Recheck on gix upgrades. In 0.92, object reads follow one replacement
+        // from the snapshot taken when the store opened.
         let id = crate::refs::resolve_replacement(&repo, blob_id, cancellation)?;
         repo.objects.ignore_replacements = true;
         Ok(gix_blob_header_optional(&repo, id)?.map(|header| PreviewBlob { repo, id, header }))
@@ -1830,8 +1830,8 @@ fn try_read_preview_bytes(
 ) -> Result<Option<Vec<u8>>> {
     use gix::error::{Class, ResourceExhaustionKind};
 
-    // Recheck this on gix upgrades. In 0.91, decoding a delta needs two
-    // buffers sized for the largest base or result plus the instructions.
+    // Recheck on gix upgrades. In 0.92, decoding a delta needs two buffers
+    // sized for the largest object in the chain plus the inflated instructions.
     let is_delta = header.num_deltas().is_some_and(|count| count > 0);
     if is_delta || header.size() > IN_PROCESS_BLOB_READ_MAX_BYTES {
         return Ok(None);

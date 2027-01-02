@@ -1086,12 +1086,7 @@ where
     #[cfg(feature = "benchmarks")]
     let timing = crate::status_trace::StageTimer::new("pathspec-realpath-fs-options");
     let (pathspec, _pathspec_attr_stack) = whole_repository_pathspec(repo)?.into_parts();
-    let git_dir_realpath = gix::path::realpath_opts(
-        repo.git_dir(),
-        repo.current_dir(),
-        gix::path::realpath::MAX_SYMLINKS,
-    )
-    .map_err(|e| {
+    let git_dir_realpath = repo.realpath(repo.git_dir()).map_err(|e| {
         Error::new(ErrorKind::Backend(format!(
             "gix status git dir realpath: {e}"
         )))
