@@ -837,6 +837,21 @@ fn summarize_command_success_covers_status_variants() {
         None,
     );
     assert_eq!(fetch_summary, "Fetch: Synchronized");
+    let (_, counted) = summarize_command(
+        &RepoCommandKind::FetchAll,
+        &command_output(
+            "git fetch",
+            "* 0000000000000000000000000000000000000000 \
+             7d8460f84630936355c74b54649b447c2fefbbd7 refs/remotes/origin/topic\n",
+            "",
+        ),
+        true,
+        None,
+    );
+    assert_eq!(
+        counted, "Fetch: 1 new branch",
+        "porcelain lines are counted"
+    );
 
     let gitignore_command = RepoCommandKind::AppendGitignorePatterns {
         patterns: vec!["/build/out.log".to_string()],
