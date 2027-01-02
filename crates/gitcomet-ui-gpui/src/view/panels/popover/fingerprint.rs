@@ -567,6 +567,8 @@ fn hash_repo_popover_kind<H: Hasher>(repo: &RepoState, kind: &RepoPopoverKind, h
         }
         RepoPopoverKind::Worktree(_) => {
             hash_worktree_status(repo, hasher);
+            // The update dialog's preview, and the menu's counts.
+            repo.worktree_ops.rev.hash(hasher);
             // The badge picker's create row reads HEAD for its "Based off <ref>"
             // line (`worktree_badge_picker::create_base_ref`), so a checkout landing
             // while the picker is open has to repaint it — otherwise the row keeps

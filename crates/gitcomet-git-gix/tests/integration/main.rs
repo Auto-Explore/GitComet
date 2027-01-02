@@ -66,6 +66,7 @@ mod tag_push;
 mod text_encoding;
 mod upstream;
 mod upstream_divergence;
+mod worktree_update;
 mod worktrees;
 
 pub(crate) use gitcomet_core::test_support::child_test::in_isolated_auth_test;

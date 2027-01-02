@@ -922,6 +922,7 @@ impl PopoverHost {
             rebase_reword_description_input,
             rebase_reword_description_scroll,
             git_flow: git_flow::GitFlowForms::default(),
+            worktree_ops: worktree_ops::State::new(),
         }
     }
 
@@ -1409,6 +1410,7 @@ impl PopoverHost {
             self.store
                 .dispatch(Msg::ClearBareConversionPreview { repo_id: *repo_id });
         }
+        worktree_ops::close(self, self.popover.as_ref());
         self.prepare_worktree_menu_location(None, cx);
         let application_close = match self.popover.as_ref() {
             Some(PopoverKind::UnsavedFileEditsConfirm(prompt)) => {
@@ -2455,6 +2457,7 @@ impl PopoverHost {
                 }
                 k if popover_is_confirm_dialog(k) => {
                     window.focus(self.tab_scope.container(), cx);
+                    worktree_ops::open(self, k, window, cx);
                 }
                 _ => {}
             }

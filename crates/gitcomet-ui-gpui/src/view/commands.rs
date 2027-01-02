@@ -124,6 +124,9 @@ commands! {
     AddSubmodule => "add-submodule",
     UpdateSubmodules => "update-submodules",
     AddWorktree => "add-worktree",
+    UpdateWorktreeFromMain => "update-worktree-from-main",
+    LockWorktree => "lock-worktree",
+    UnlockWorktree => "unlock-worktree",
     Blame => "blame",
     ShowReflog => "show-reflog",
     FileHistory => "file-history",
@@ -248,6 +251,9 @@ impl Command {
             | Self::AddRemote
             | Self::OpenRemoteInBrowser
             | Self::AddWorktree
+            | Self::UpdateWorktreeFromMain
+            | Self::LockWorktree
+            | Self::UnlockWorktree
             | Self::Blame
             | Self::ShowReflog
             | Self::FileHistory

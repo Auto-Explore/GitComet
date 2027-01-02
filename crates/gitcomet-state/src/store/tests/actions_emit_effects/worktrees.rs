@@ -89,6 +89,7 @@ fn worktree_commands_keep_sidebar_rows_until_refresh_finishes() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
         gitcomet_core::domain::Worktree {
             bare: false,
@@ -98,6 +99,7 @@ fn worktree_commands_keep_sidebar_rows_until_refresh_finishes() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
     ];
     for command in [
@@ -189,7 +191,15 @@ fn worktree_commands_keep_sidebar_rows_until_refresh_finishes() {
                 result: Ok(Arc::new(refreshed.clone())),
             }),
         );
-        assert!(matches!(replay.as_slice(), [Effect::LoadWorktrees { .. }]));
+        // A listing with a linked worktree also reads counts against the
+        // main worktree.
+        let (counts, rest) = replay.split_at(replay.len().saturating_sub(1));
+        assert!(matches!(rest, [Effect::LoadWorktrees { .. }]));
+        assert!(
+            counts
+                .iter()
+                .all(|effect| matches!(effect, Effect::WorktreeOps(_)))
+        );
         assert_eq!(
             state.repos[0].worktrees,
             Loadable::Ready(Arc::new(refreshed))

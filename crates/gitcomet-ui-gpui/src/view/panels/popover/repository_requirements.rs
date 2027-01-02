@@ -403,6 +403,7 @@ impl PopoverHost {
             | ContextMenuAction::FetchTags { .. }
             | ContextMenuAction::LoadStashes { .. }
             | ContextMenuAction::LoadWorktrees { .. }
+            | ContextMenuAction::WorktreeOps(_)
             | ContextMenuAction::PushWithTags { .. }
             | ContextMenuAction::Push { .. }
             | ContextMenuAction::OpenFileHistory { .. }

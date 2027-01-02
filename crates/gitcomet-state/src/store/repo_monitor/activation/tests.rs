@@ -639,6 +639,7 @@ fn activation_only_skips_a_settled_empty_single_checkout_scan() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }]));
         repo.set_worktree_dirty(Loadable::Ready(Vec::new()));
         repo

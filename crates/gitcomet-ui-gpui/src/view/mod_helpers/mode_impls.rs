@@ -788,6 +788,14 @@ pub(crate) enum WorktreePopoverKind {
         path: std::path::PathBuf,
         branch: Option<String>,
     },
+    /// Previews and runs an update from the main worktree's branch.
+    Update {
+        path: std::path::PathBuf,
+    },
+    /// Locks the worktree, with an optional reason.
+    Lock {
+        path: std::path::PathBuf,
+    },
     /// Every worktree a history row's chips stand for, from its "+N" chip.
     CommitMenu {
         commit_id: CommitId,

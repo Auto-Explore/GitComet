@@ -345,6 +345,16 @@ impl GitCometView {
             git_flow_abort_unavailable: repo
                 .filter(|_| wanted(Needs::GitFlowAbort))
                 .and_then(git_flow_availability::abort_unavailable),
+            worktree_unavailable: repo.map_or(Some("No repository is open"), |repo| {
+                panels::worktree_linked_unavailable(repo, &repo.spec.workdir)
+            }),
+            worktree_update_unavailable: repo.map_or(Some("No repository is open"), |repo| {
+                panels::worktree_update_unavailable(repo, &repo.spec.workdir)
+            }),
+            worktree_locked: repo.is_some_and(|repo| {
+                panels::worktree_listed(repo, &repo.spec.workdir)
+                    .is_some_and(|(worktree, _)| worktree.locked.is_some())
+            }),
             git_flow_undo_unavailable: repo
                 .filter(|_| wanted(Needs::GitFlowUndo))
                 .and_then(git_flow_availability::undo_unavailable),

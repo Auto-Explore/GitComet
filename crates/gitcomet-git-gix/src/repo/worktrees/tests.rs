@@ -473,6 +473,19 @@ fn parse_git_worktree_list_porcelain_z_parses_regular_and_detached_entries() {
 }
 
 #[test]
+fn parse_git_worktree_list_porcelain_z_reads_locks_with_and_without_a_reason() {
+    let parsed = parse_git_worktree_list_porcelain_z(
+        b"worktree /repo\0branch refs/heads/main\0\0worktree /a\0branch refs/heads/a\0locked\0\0worktree /b\0detached\0locked on a USB drive\0\0",
+    )
+    .unwrap();
+    let locks: Vec<_> = parsed
+        .iter()
+        .map(|worktree| worktree.locked.as_deref())
+        .collect();
+    assert_eq!(locks, [None, Some(""), Some("on a USB drive")]);
+}
+
+#[test]
 fn parse_git_worktree_list_porcelain_z_ignores_noise_before_first_worktree() {
     let parsed = parse_git_worktree_list_porcelain_z(
         b"HEAD deadbeef\0branch refs/heads/ignored\0\0worktree /repo\0branch feature/topic\0\0",

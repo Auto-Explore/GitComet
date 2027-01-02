@@ -311,6 +311,7 @@ fn listed_worktree_paths_by_branch_includes_closed_worktrees() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
         Worktree {
             bare: false,
@@ -320,6 +321,7 @@ fn listed_worktree_paths_by_branch_includes_closed_worktrees() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
         Worktree {
             bare: false,
@@ -329,6 +331,7 @@ fn listed_worktree_paths_by_branch_includes_closed_worktrees() {
             detached: true,
             last_activity: None,
             missing: false,
+            locked: None,
         },
     ]));
 
@@ -361,6 +364,7 @@ fn bare_head_is_not_a_checked_out_branch_and_linked_checkouts_remain_listed() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
         Worktree {
             bare: false,
@@ -370,6 +374,7 @@ fn bare_head_is_not_a_checked_out_branch_and_linked_checkouts_remain_listed() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
     ]));
     assert_eq!(
@@ -417,6 +422,7 @@ fn listed_worktree_paths_by_branch_prefers_first_branch_match() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
         Worktree {
             bare: false,
@@ -426,6 +432,7 @@ fn listed_worktree_paths_by_branch_prefers_first_branch_match() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
     ]));
 
@@ -514,6 +521,7 @@ fn active_worktree_paths_by_branch_only_includes_open_worktrees() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
         Worktree {
             bare: false,
@@ -523,6 +531,7 @@ fn active_worktree_paths_by_branch_only_includes_open_worktrees() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
         Worktree {
             bare: false,
@@ -532,6 +541,7 @@ fn active_worktree_paths_by_branch_only_includes_open_worktrees() {
             detached: true,
             last_activity: None,
             missing: false,
+            locked: None,
         },
     ]));
 
@@ -579,6 +589,7 @@ fn active_worktree_paths_by_branch_skips_closed_worktrees() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
 
     let active = WorktreeCheckouts::new(&repo, &[]).active;
@@ -602,6 +613,7 @@ fn active_worktree_paths_by_branch_uses_open_repo_head_branch_for_live_updates()
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
 
     let mut open_worktree = RepoState::new_opening(
@@ -638,6 +650,7 @@ fn active_worktree_paths_by_branch_falls_back_to_listed_branch_while_head_is_loa
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
 
     let open_worktree = RepoState::new_opening(
@@ -671,6 +684,7 @@ fn active_worktree_paths_by_branch_hides_detached_open_worktrees() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
 
     let mut open_worktree = RepoState::new_opening(
@@ -705,6 +719,7 @@ fn active_worktree_paths_by_branch_keeps_first_listed_worktree_for_branch() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
         Worktree {
             bare: false,
@@ -714,6 +729,7 @@ fn active_worktree_paths_by_branch_keeps_first_listed_worktree_for_branch() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
     ]));
 
@@ -845,6 +861,7 @@ fn active_worktree_paths_matches_open_repo_by_workdir_path() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
 
     let mut open_repo = RepoState::new_opening(
@@ -1178,6 +1195,7 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
                 detached: false,
                 last_activity: None,
                 missing: false,
+                locked: None,
             },
             Worktree {
                 bare: false,
@@ -1187,6 +1205,7 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
                 detached: false,
                 last_activity: None,
                 missing: false,
+                locked: None,
             },
         ])),
     }));

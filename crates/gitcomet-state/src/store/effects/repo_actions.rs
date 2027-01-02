@@ -50,7 +50,9 @@ fn spawn_repo_action(
                 | RepoActionKind::ApplyStash
                 | RepoActionKind::PopStash
                 | RepoActionKind::DropStash
-                | RepoActionKind::StashBranch => {
+                | RepoActionKind::StashBranch
+                // Rebasing a worktree uses the shared stash and refs.
+                | RepoActionKind::UpdateWorktree => {
                     _exclusive = gate.write().unwrap_or_else(|error| error.into_inner());
                 }
                 _ => _shared = gate.read().unwrap_or_else(|error| error.into_inner()),
@@ -176,6 +178,35 @@ fn repo_action_finished(
         action,
         result,
     }
+}
+
+/// Runs a worktree command as a repo action and reloads the worktrees after
+/// it, whatever the outcome.
+pub(super) fn schedule_worktree_action(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    action: RepoActionKind,
+    context: Option<String>,
+    run: impl FnOnce(Arc<dyn GitRepository>, &CancellationToken) -> Result<(), Error> + Send + 'static,
+) {
+    schedule_repo_action_with_hook(
+        executor,
+        repos,
+        msg_tx,
+        repo_id,
+        action,
+        context,
+        run,
+        |msg_tx, repo_id, _| {
+            send_or_log(
+                msg_tx,
+                Msg::WorktreeOps(crate::worktree_ops::WorktreeOpsMsg::Refresh { repo_id }),
+            );
+        },
+        repo_action_finished(action),
+    );
 }
 
 fn schedule_repo_action<F>(

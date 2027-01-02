@@ -56,6 +56,7 @@ fn state() -> Arc<AppState> {
         detached: branch.is_none(),
         last_activity: None,
         missing,
+        locked: None,
     };
     repo.worktrees = Loadable::Ready(Arc::new(vec![
         worktree(WORKDIR, Some("main"), false),

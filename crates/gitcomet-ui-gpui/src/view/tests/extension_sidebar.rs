@@ -280,6 +280,7 @@ fn open_decorated(
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
         name: "v1".into(),

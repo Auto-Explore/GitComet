@@ -459,6 +459,7 @@ mod tests {
                     detached: false,
                     last_activity: None,
                     missing: false,
+                    locked: None,
                 })
                 .collect(),
         ));
