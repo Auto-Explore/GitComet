@@ -29,6 +29,31 @@ fn assert_prior(line: &BlameLine, commit: &str, path: &str) {
     assert_eq!(previous.path.as_ref(), Path::new(path));
 }
 
+fn blame_verbatim_message(message: &str) -> BlameLine {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    init_test_repo(root);
+    write_file(root, "file", "line\n");
+    git_success(root, &["add", "file"]);
+    git_success(root, &["commit", "--cleanup=verbatim", "-m", message]);
+    open_repo(root)
+        .blame_file_impl(Path::new("file"), None)
+        .unwrap()
+        .remove(0)
+}
+
+#[test]
+fn committed_blame_keeps_leading_spaces_in_the_subject() {
+    let line = blame_verbatim_message("  subject");
+    assert_eq!(line.summary.as_ref(), "  subject");
+}
+
+#[test]
+fn committed_blame_skips_all_blank_lines_between_subject_and_body() {
+    let line = blame_verbatim_message("subject\n\n\nbody");
+    assert_eq!(line.body.as_deref(), Some("body"));
+}
+
 #[test]
 fn edit_during_rename_keeps_the_old_name_for_parent_navigation() {
     let dir = tempfile::tempdir().unwrap();
