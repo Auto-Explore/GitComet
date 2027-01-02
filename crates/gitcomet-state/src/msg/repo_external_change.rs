@@ -83,6 +83,7 @@ impl ChangedPaths {
 /// worktree part of a change and mean nothing without it.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RepoExternalChange {
     pub worktree: bool,
     pub index: bool,
@@ -96,6 +97,9 @@ pub struct RepoExternalChange {
     /// Attribute inputs changed; independent of ordinary content/index edits.
     pub text_attributes: bool,
     /// The worktree paths behind `worktree`, when the watcher knows them.
+    // Agent changes invalidate the whole affected lane. Linux path bytes
+    // cannot always be represented by a Windows PathBuf.
+    #[serde(skip)]
     pub paths: ChangedPaths,
 }
 

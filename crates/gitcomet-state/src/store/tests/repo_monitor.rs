@@ -463,7 +463,10 @@ fn linked_worktree_monitor_threads_have_the_same_name() {
 
 #[cfg(windows)]
 #[test]
-fn wsl_checkouts_never_spawn_primary_or_linked_monitor_threads() {
+fn wsl_checkouts_without_an_agent_skip_native_monitor_threads() {
+    if gitcomet_core::agent::bundled() {
+        return;
+    }
     let mut monitors = monitor_impl::RepoMonitorManager::new();
     let (tx, _rx) = std::sync::mpsc::channel();
     let sender = StoreWorkerSender::for_test_msg_sender(tx);

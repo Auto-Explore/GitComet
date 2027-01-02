@@ -4,6 +4,7 @@ use crate::kit::interaction as controls;
 use crate::view::components::{ControlInteractionExt, InteractionState, InteractionStyle};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_extension_api::{BarItemLocation, BuiltinBarItem};
+use gitcomet_state::model::RepoWatchCoverage;
 use gitcomet_ui_kit::tooltip::TooltipCard;
 
 mod pro;
@@ -177,6 +178,53 @@ fn status_bar_item_height(ui_scale_percent: u32, theme: AppTheme) -> Pixels {
     ))
 }
 
+fn wsl_badge(
+    state: &AppState,
+    theme: AppTheme,
+    scale: crate::ui_scale::UiScale,
+) -> Option<impl IntoElement + use<>> {
+    let active = state.active_repo?;
+    let repo = state.repos.iter().find(|repo| repo.id == active)?;
+    let location = gitcomet_core::wsl::wsl_location(&repo.spec.workdir)?;
+    let (color, detail) = match repo.watch_coverage {
+        RepoWatchCoverage::Full => (
+            theme.colors.status.success.foreground,
+            "Agent connected. Live updates, blame and line counts run in Linux.",
+        ),
+        RepoWatchCoverage::Partial(_) => (
+            theme.colors.status.warning.foreground,
+            "Agent connected with partial file watching. Refresh to check for other changes.",
+        ),
+        RepoWatchCoverage::Unknown => (
+            theme.colors.accent.foreground,
+            "Agent starting. Waiting for live updates.",
+        ),
+        RepoWatchCoverage::Disabled(_) => (
+            theme.colors.foreground.secondary,
+            "Agent unavailable. Git runs in Linux. Refresh to see changes.",
+        ),
+    };
+    let tooltip = format!("WSL · {}\n{detail}", location.distro);
+    Some(
+        div()
+            .id("bottom_status_bar_wsl")
+            .debug_selector(|| "bottom_status_bar_wsl".into())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(scale.px(5.0))
+            .px(scale.px(6.0))
+            .h(status_bar_item_height(scale.percent(), theme))
+            .rounded(scale.px(4.0))
+            .bg(with_alpha(color, 0.12))
+            .text_size(theme.ui_text(11.0))
+            .text_color(theme.colors.foreground.primary)
+            .child(div().size(scale.px(6.0)).rounded_full().bg(color))
+            .child("WSL")
+            .gitcomet_tooltip(theme, tooltip.into()),
+    )
+}
+
 pub(in super::super) struct BottomStatusBarView {
     pub(super) relocated_items: RelocatedBarItems,
     state: Arc<AppState>,
@@ -201,9 +249,9 @@ impl BottomStatusBarView {
     ) -> Self {
         let state = Arc::clone(&ui_model.read(cx).state);
         let subscription = cx.observe(&ui_model, |this, model, cx| {
-            let previous_summary = Self::hook_activity_summary(&this.state);
+            let previous_summary = Self::repo_summary(&this.state);
             let next = Arc::clone(&model.read(cx).state);
-            let next_summary = Self::hook_activity_summary(&next);
+            let next_summary = Self::repo_summary(&next);
             let filesystem_changed = next.filesystem.pending.len()
                 != this.state.filesystem.pending.len()
                 || next.filesystem.progress != this.state.filesystem.progress;
@@ -261,9 +309,9 @@ impl BottomStatusBarView {
         cx.notify();
     }
 
-    fn hook_activity_summary(state: &AppState) -> (Option<RepoId>, usize, bool) {
+    fn repo_summary(state: &AppState) -> (Option<RepoId>, usize, bool, RepoWatchCoverage) {
         let repo_id = state.active_repo;
-        let (active, warning) = repo_id
+        let (active, warning, coverage) = repo_id
             .and_then(|repo_id| state.repos.iter().find(|repo| repo.id == repo_id))
             .map(|repo| {
                 (
@@ -282,10 +330,11 @@ impl BottomStatusBarView {
                                 | GitHookOperationStatus::TimedOut
                         )
                     }),
+                    repo.watch_coverage,
                 )
             })
-            .unwrap_or((0, false));
-        (repo_id, active, warning)
+            .unwrap_or_default();
+        (repo_id, active, warning, coverage)
     }
 
     pub(in super::super) fn set_minimized_hook_activity_repos(
@@ -447,8 +496,8 @@ impl BarItemOwner for BottomStatusBarView {
                 },
             );
 
-        let (active_repo_id, active_hook_count, has_hook_warning) =
-            Self::hook_activity_summary(&self.state);
+        let (active_repo_id, active_hook_count, has_hook_warning, _) =
+            Self::repo_summary(&self.state);
         let keep_minimized =
             active_repo_id.is_some_and(|id| self.minimized_hook_activity_repos.contains(&id));
         let activity_icon_color = if active_hook_count > 0 {
@@ -755,7 +804,8 @@ impl Render for BottomStatusBarView {
                         &self.relocated_items,
                         BarItemLocation::StatusBarStart,
                     ))
-                    .children(items.take(BarItemLocation::StatusBarStart)),
+                    .children(items.take(BarItemLocation::StatusBarStart))
+                    .children(wsl_badge(&self.state, theme, scale)),
             )
             .child(
                 div()

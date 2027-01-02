@@ -1768,6 +1768,30 @@ fn native_worktree_trash_is_undoable_as_a_group_and_leaves_the_index_intact() {
     assert_eq!(fs::read(index).unwrap(), b"staged");
 }
 
+/// The changes list joins a Git path to the worktree, leaving `/` in it.
+#[cfg(windows)]
+#[test]
+#[ignore = "exercises the current user's native Trash; run explicitly for platform acceptance"]
+fn native_trash_takes_a_nested_file_named_with_a_git_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let worktree = canonical_path(directory.path()).unwrap();
+    fs::create_dir_all(worktree.join("folder/nested")).unwrap();
+    let source = worktree.join("folder/nested/file.txt");
+    assert!(source.to_str().unwrap().contains('/'));
+    fs::write(&source, "working copy").unwrap();
+    let mut service = Filesystem::default();
+    success(&run(
+        &mut service,
+        Operation::TrashWorktreeFiles {
+            worktree,
+            sources: vec![source.clone()],
+        },
+    ));
+    assert!(!source.exists());
+    success(&run(&mut service, Operation::Undo));
+    assert_eq!(fs::read(source).unwrap(), b"working copy");
+}
+
 #[test]
 #[ignore = "exercises the current user's native Trash; run explicitly for platform acceptance"]
 fn native_trash_restores_the_exact_entry_and_preserves_a_conflicting_file() {

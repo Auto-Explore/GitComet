@@ -3,6 +3,7 @@ pub use gitcomet_base::{
     environment, fs_utils, history_perf, identity, op_trace, panic, platform, startup_trace,
 };
 
+pub mod agent;
 pub mod annex;
 pub mod auth;
 pub mod branch_name;
@@ -54,6 +55,7 @@ pub mod text_search;
 pub mod text_utils;
 pub mod url_encoding;
 pub mod word_diff;
+pub mod wsl;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

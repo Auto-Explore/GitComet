@@ -3,6 +3,54 @@
 use super::*;
 
 #[gpui::test]
+fn wsl_badge_tracks_the_active_checkout_and_connection(cx: &mut gpui::TestAppContext) {
+    use gitcomet_state::model::{RepoWatchCoverage as Coverage, WatchDisabledReason};
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    store.disable_repo_monitors_for_test();
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let id = RepoId(84);
+    let mut repo = opening_repo_state(id, Path::new(r"\\wsl.localhost\Ubuntu\home\repo"));
+    repo.open = Loadable::Ready(());
+    draw_with_details_width(cx, &view, 300.0);
+    for (coverage, expected) in [
+        (Coverage::Unknown, "starting"),
+        (Coverage::Full, "connected"),
+        (
+            Coverage::Disabled(WatchDisabledReason::WslShare),
+            "unavailable",
+        ),
+    ] {
+        repo.watch_coverage = coverage;
+        cx.update(|_, app| {
+            view.update(app, |this, cx| {
+                push_test_state(this, app_state_with_repo(repo.clone(), id), cx)
+            })
+        });
+        draw_and_drain_test_window(cx);
+        let badge = cx.debug_bounds("bottom_status_bar_wsl").expect("WSL badge");
+        assert!(
+            cx.debug_bounds("bottom_status_bar")
+                .unwrap()
+                .contains(&badge.center())
+        );
+        cx.simulate_mouse_move(badge.center(), None, Default::default());
+        crate::view::test_support::wait_for_native_tooltip(cx);
+        let text = crate::view::test_support::tooltip_text(cx, &view).unwrap();
+        assert!(text.contains("Ubuntu") && text.contains(expected), "{text}");
+        cx.simulate_mouse_move(gpui::point(px(1.0), px(1.0)), None, Default::default());
+    }
+
+    let local = repo_with_unstaged_paths(RepoId(85), &[]);
+    cx.update(|_, app| {
+        view.update(app, |this, cx| {
+            push_test_state(this, app_state_with_repo(local, RepoId(85)), cx)
+        })
+    });
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("bottom_status_bar_wsl").is_none());
+}
+
+#[gpui::test]
 fn disabled_watcher_controls_follow_coverage_in_both_change_layouts(cx: &mut gpui::TestAppContext) {
     use gitcomet_state::model::{RepoWatchCoverage as Coverage, WatchDisabledReason};
     use gitcomet_state::msg::RepoWatchDegradedReason;

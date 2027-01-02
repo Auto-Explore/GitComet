@@ -160,17 +160,43 @@ fn clone_option_arguments(options: &CloneOptions) -> Vec<String> {
 
 /// `--` keeps a URL or destination that starts with `-` from being parsed as
 /// a `git clone` option (`--upload-pack=<cmd>` would run `<cmd>` locally).
-fn build_clone_command(url: &str, dest: &Path, options: &CloneOptions) -> Command {
-    let mut cmd = git_command();
+///
+/// A destination inside a WSL distribution clones with that distribution's
+/// Git, given Linux paths.
+fn build_clone_command(
+    url: &str,
+    dest: &Path,
+    options: &CloneOptions,
+) -> Result<Command, gitcomet_core::wsl::OtherDistroPath> {
+    let location = gitcomet_core::wsl::routing_location(dest);
+    let mut cmd = location
+        .as_ref()
+        .map_or_else(git_command, gitcomet_core::wsl::wsl_git_command);
     cmd.arg("-c")
         .arg("color.ui=false")
         .arg("clone")
         .arg("--progress")
         .args(clone_option_arguments(options))
-        .arg("--")
-        .arg(url)
-        .arg(dest);
-    cmd
+        .arg("--");
+    match location {
+        Some(location) => {
+            let distro = &location.distro;
+            let source = gitcomet_core::wsl::to_linux_path(url, distro)?;
+            cmd.arg(source.as_deref().unwrap_or(url))
+                .arg(location.linux_path);
+        }
+        None => {
+            cmd.arg(url).arg(dest);
+        }
+    }
+    Ok(cmd)
+}
+
+/// Starts the clone. A clone into WSL forwards its variables, whose paths are
+/// GitComet's own temporary files on a Windows drive the distribution sees.
+fn spawn_clone(cmd: &mut Command) -> std::io::Result<Child> {
+    gitcomet_core::wsl::forward_environment(cmd).map_err(std::io::Error::other)?;
+    cmd.spawn()
 }
 
 fn decode_clone_progress_fragment(fragment: &[u8]) -> Option<String> {
@@ -434,7 +460,14 @@ pub(super) fn schedule_clone_repo(
             return;
         }
 
-        let mut cmd = build_clone_command(url, dest, options);
+        let mut cmd = match build_clone_command(url, dest, options) {
+            Ok(cmd) => cmd,
+            Err(err) => {
+                let err = Error::new(ErrorKind::Backend(err.to_string()));
+                send_or_log(&msg_tx, finished(Err(err)));
+                return;
+            }
+        };
         // git-lfs is silent on a non-terminal stderr; its progress file is the
         // only sign of life while a large checkout downloads.
         let lfs_progress = tempfile::Builder::new()
@@ -464,7 +497,7 @@ pub(super) fn schedule_clone_repo(
 
         let dest_preexisted = dest.exists();
         let had_repository = dest.join(".git").exists();
-        let child = match cmd.spawn() {
+        let child = match spawn_clone(&mut cmd) {
             Ok(child) => child,
             Err(e) => {
                 let err = Error::from(e)
@@ -527,6 +560,21 @@ pub(super) fn schedule_clone_repo(
         };
         let stdout_str = stdout_handle.join().unwrap_or_default();
         let mut stderr_bytes = stderr_handle.join().unwrap_or_default();
+        // A clone into WSL that wsl.exe itself could not start says so, as
+        // the Git runners do, instead of showing wsl.exe's raw message.
+        if let Some(distro) = gitcomet_core::wsl::routed_distro(&cmd)
+            && let Ok(status) = status.as_ref()
+            && !status.success()
+            && let Some((message, _)) = gitcomet_core::wsl::wsl_own_failure(
+                status.code(),
+                stdout_str.as_bytes(),
+                &stderr_bytes,
+            )
+        {
+            let program = gitcomet_core::wsl::git_program_of(&cmd).to_string_lossy();
+            stderr_bytes =
+                gitcomet_core::wsl::describe_wsl_failure(&distro, &program, &message).into_bytes();
+        }
         let success = status.as_ref().is_ok_and(|status| status.success());
         // Git removes what a failed transfer made, and keeps the repository
         // once it has fetched it. A login would clone into it again.
@@ -709,7 +757,8 @@ mod tests {
             clone_command_label("https://user:s3cret@example.com/org/repo.git", dest, &plain),
             "git clone --progress https://user:***@example.com/org/repo.git /tmp/gitcomet-clone-dest"
         );
-        let cmd = build_clone_command("https://user:s3cret@example.com/org/repo.git", dest, &plain);
+        let cmd = build_clone_command("https://user:s3cret@example.com/org/repo.git", dest, &plain)
+            .unwrap();
         assert!(
             cmd.get_args()
                 .any(|arg| arg == "https://user:s3cret@example.com/org/repo.git"),
@@ -728,7 +777,7 @@ mod tests {
             remote_name: Some("upstream".to_owned()),
             update_submodules: true,
         };
-        let cmd = build_clone_command("https://example.com/org/repo.git", dest, &options);
+        let cmd = build_clone_command("https://example.com/org/repo.git", dest, &options).unwrap();
         let after_clone: Vec<_> = cmd
             .get_args()
             .skip_while(|argument| *argument != "clone")
@@ -790,7 +839,8 @@ mod tests {
             "https://example.com/org/repo.git",
             Path::new("/tmp/gitcomet-clone-dest"),
             &options,
-        );
+        )
+        .unwrap();
         let between: Vec<_> = cmd
             .get_args()
             .skip_while(|argument| *argument != "--progress")
@@ -813,7 +863,8 @@ mod tests {
             "git@github.com:org/repo.git",
             dest,
             &CloneOptions::default(),
-        );
+        )
+        .unwrap();
         let args: Vec<_> = cmd.get_args().collect();
         assert_eq!(
             args,

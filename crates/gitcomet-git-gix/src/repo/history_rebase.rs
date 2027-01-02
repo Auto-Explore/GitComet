@@ -273,7 +273,14 @@ impl GixRepo {
                         unplanned_rebase_edit_message(comment_char),
                     )));
                 }
-                cmd.env("GIT_EDITOR", shell_quote_path(&editor));
+                let editor = shell_quote_path(&editor);
+                // A copy made over the WSL share has no executable bit in
+                // the distribution, so `sh` reads the script there.
+                if gitcomet_core::wsl::is_routed(&cmd) {
+                    cmd.env("GIT_EDITOR", format!("sh {editor}"));
+                } else {
+                    cmd.env("GIT_EDITOR", editor);
+                }
                 if let Some(comment_char) = comment_char {
                     cmd.arg("-c").arg(comment_char_config(comment_char));
                 }

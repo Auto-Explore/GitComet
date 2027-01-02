@@ -35,6 +35,12 @@ pub(super) enum StoreWorkerCommand {
         epoch: u64,
         stamp: Option<op_trace::Stamp>,
     },
+    /// An asynchronous selection, valid only for the input that requested it.
+    NavigationReply {
+        msg: Box<Msg>,
+        epoch: u64,
+        stamp: Option<op_trace::Stamp>,
+    },
     ActivationRefresh(Box<super::repo_monitor::CheckedActivation>),
     WatchCoverage {
         repo_id: RepoId,
@@ -99,6 +105,7 @@ pub(super) struct StoreWorkerSender {
     pub(super) tab_read_cancellation: CancellationToken,
     store_id: StoreInstanceId,
     repo_load_guard: Option<RepoLoadGuard>,
+    pub(super) navigation_epoch: Option<u64>,
     cancellation: Option<CancellationToken>,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) test_tasks: Arc<super::test_support::TestTasks>,
@@ -260,6 +267,7 @@ impl StoreWorkerSender {
             tab_read_cancellation: CancellationToken::new(),
             store_id,
             repo_load_guard: None,
+            navigation_epoch: None,
             cancellation: None,
             #[cfg(any(test, feature = "test-support"))]
             test_tasks: Arc::default(),
@@ -280,6 +288,7 @@ impl StoreWorkerSender {
             tab_read_cancellation: CancellationToken::new(),
             store_id: StoreInstanceId(0),
             repo_load_guard: None,
+            navigation_epoch: None,
             cancellation: None,
             test_tasks: Arc::default(),
         }
@@ -514,10 +523,13 @@ impl StoreWorkerSender {
                     );
                 }
                 let msg = Box::new(msg);
-                let command = match (epoch, stamp) {
-                    (Some(epoch), stamp) => StoreWorkerCommand::Input { msg, epoch, stamp },
-                    (None, Some(stamp)) => StoreWorkerCommand::Traced(msg, stamp),
-                    (None, None) => StoreWorkerCommand::Msg(msg),
+                let command = match (epoch, self.navigation_epoch, stamp) {
+                    (Some(epoch), _, stamp) => StoreWorkerCommand::Input { msg, epoch, stamp },
+                    (_, Some(epoch), stamp) => {
+                        StoreWorkerCommand::NavigationReply { msg, epoch, stamp }
+                    }
+                    (_, _, Some(stamp)) => StoreWorkerCommand::Traced(msg, stamp),
+                    (_, _, None) => StoreWorkerCommand::Msg(msg),
                 };
                 send_diagnostics::send_or_log(tx, command, kind, context)
             }

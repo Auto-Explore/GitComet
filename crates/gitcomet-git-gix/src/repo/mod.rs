@@ -8,6 +8,7 @@ use gitcomet_core::domain::{
     RefMetadata, ReflogEntry, Remote, RemoteBranch, RemoteTag, RepoSpec, RepoStatus, StashEntry,
     Submodule, SubmoduleDiffSummary, Tag, Upstream, UpstreamDivergence, Worktree,
 };
+use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_ops_trace::{self, GitOpTraceKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
@@ -55,6 +56,7 @@ pub(super) fn bstr_to_arc_str(bytes: &[u8]) -> Arc<str> {
     }
 }
 
+pub(crate) mod agent;
 mod annex;
 mod apply_change;
 pub(crate) mod bare;
@@ -510,6 +512,7 @@ struct RepoStore {
 }
 
 pub(crate) struct GixRepo {
+    agent: agent::Reader,
     pub(crate) identity: shared::WorktreeIdentity,
     lifecycle: Arc<bare_lifecycle::RepositoryLifecycle>,
     lifecycle_generation: u64,
@@ -580,6 +583,7 @@ impl GixRepo {
         let shared = common.attach(&mut repo, private_store_scope);
         let config_repo = config::ConfigRepo::new(repo.to_thread_local());
         Ok(Self {
+            agent: Default::default(),
             identity,
             opened_topology,
             lifecycle,
@@ -630,6 +634,27 @@ impl GixRepo {
     /// [`crate::util::git_index_write_cmd_for`] this repository's checkout.
     pub(super) fn git_index_write_cmd(&self) -> Command {
         crate::util::git_index_write_cmd_for(&self.spec.workdir)
+    }
+
+    /// The WSL distribution Git runs in for this repository, if any.
+    pub(super) fn wsl_location(&self) -> Option<gitcomet_core::wsl::WslLocation> {
+        gitcomet_core::wsl::routing_location(&self.spec.workdir)
+    }
+
+    /// Git paths from WSL already use '/' as the separator. A backslash is
+    /// part of the Linux filename, even when looking up the index on Windows.
+    fn index_path_key<'a>(&self, path: &'a Path) -> Result<std::borrow::Cow<'a, gix::bstr::BStr>> {
+        let key = gix::path::into_bstr(path).map_err(|error| {
+            Error::new(ErrorKind::Backend(format!(
+                "encoding path {}: {error}",
+                path.display()
+            )))
+        })?;
+        Ok(if self.wsl_location().is_some() {
+            key
+        } else {
+            gix::path::to_unix_separators_on_windows(key)
+        })
     }
 
     /// A thread-local handle for one operation.
@@ -1174,9 +1199,13 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::domain::UncommittedLineStats> {
-        let _operation = self.operation_lease()?;
-        self.require_working_tree()?;
+        let operation = self.operation_lease()?;
+        self.require_leased_working_tree(&operation)?;
+        cancellation.check_cancelled()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
+        if let Some(stats) = self.agent_stats(None, cancellation)? {
+            return Ok(stats);
+        }
         self.uncommitted_line_stats_impl(cancellation)
     }
 
@@ -1185,9 +1214,13 @@ impl GitRepository for GixRepo {
         status: &RepoStatus,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::domain::UncommittedLineStats> {
-        let _operation = self.operation_lease()?;
-        self.require_working_tree()?;
+        let operation = self.operation_lease()?;
+        self.require_leased_working_tree(&operation)?;
+        cancellation.check_cancelled()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
+        if let Some(stats) = self.agent_stats(Some(status), cancellation)? {
+            return Ok(stats);
+        }
         self.line_stats_for_entries_impl(&status.unstaged, cancellation)
     }
 
@@ -2305,15 +2338,28 @@ impl GitRepository for GixRepo {
 
     fn blame_file(&self, path: &Path, rev: Option<&str>) -> Result<Vec<BlameLine>> {
         let _operation = self.operation_lease()?;
-        let _scope = git_ops_trace::scope(GitOpTraceKind::Blame);
-        self.blame_file_impl(path, rev)
+        let source = gitcomet_core::domain::BlameSource::Revision(rev.map(str::to_owned));
+        self.blame_source_impl(path, &source, &CancellationToken::new())
     }
 
     fn blame_worktree_file(&self, path: &Path, area: DiffArea) -> Result<Vec<BlameLine>> {
-        let _operation = self.operation_lease()?;
-        self.require_working_tree()?;
-        let _scope = git_ops_trace::scope(GitOpTraceKind::Blame);
-        self.blame_worktree_file_impl(path, area)
+        let operation = self.operation_lease()?;
+        self.require_leased_working_tree(&operation)?;
+        let source = gitcomet_core::domain::BlameSource::WorkingTree(area);
+        self.blame_source_impl(path, &source, &CancellationToken::new())
+    }
+
+    fn blame_cancellable(
+        &self,
+        path: &Path,
+        source: &gitcomet_core::domain::BlameSource,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<BlameLine>> {
+        let operation = self.operation_lease()?;
+        if matches!(source, gitcomet_core::domain::BlameSource::WorkingTree(_)) {
+            self.require_leased_working_tree(&operation)?;
+        }
+        self.blame_source_impl(path, source, cancellation)
     }
 
     fn resolve_file_path_at_commit(

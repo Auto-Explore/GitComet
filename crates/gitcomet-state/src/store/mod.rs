@@ -11,6 +11,7 @@ use std::sync::{Arc, RwLock, mpsc};
 use std::thread;
 use std::time::Instant;
 
+pub mod agent_watch;
 mod auto_fetch;
 mod auto_fetch_admission;
 mod bare_conversion;
@@ -1016,6 +1017,14 @@ impl AppStore {
                         dispatch_epoch = Some(epoch);
                         (*msg, stamp)
                     }
+                    StoreWorkerCommand::NavigationReply { msg, epoch, stamp } => {
+                        // Check at dequeue. A newer click may already be queued
+                        // when the worker finishes resolving a renamed path.
+                        if thread_state.read().unwrap_or_else(|e| e.into_inner()).nav_dispatch_ack != epoch {
+                            continue;
+                        }
+                        (*msg, stamp)
+                    }
                     StoreWorkerCommand::Msg(msg) => (*msg, None),
                     StoreWorkerCommand::ForgetRecent(removal) => {
                         effects::forget_recent(&session_persist_executor, thread_msg_tx.clone(), removal);
@@ -1105,18 +1114,7 @@ impl AppStore {
 
                 thread_msg_tx.refresh_open_preferences(&mut msg);
 
-                // Effects scheduled while handling this message inherit its
-                // operation, and so do the messages their tasks send back.
-                let _op_scope = stamp.map(|stamp| {
-                    gitcomet_core::op_trace::record(
-                        gitcomet_core::op_trace::Stage::Received,
-                        stamp.op,
-                        repo_load_trace::stage_label(&msg),
-                        stamp.waited_ns(),
-                        deferred_commands.len() as u64,
-                    );
-                    gitcomet_core::op_trace::scope(stamp.op)
-                });
+                let _op_scope = stamp.map(|stamp| repo_load_trace::received(&msg, stamp, deferred_commands.len()));
 
                 if repo_load_trace::enabled() {
                     let msg_repo_id = repo_load_trace::msg_repo_id(&msg);

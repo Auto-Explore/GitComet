@@ -37,6 +37,18 @@ pub(super) fn repo_load_context(
     Some((msg_tx, token.cancellation))
 }
 
+pub(super) fn navigation_sender(
+    thread_state: &Arc<RwLock<Arc<AppState>>>,
+    repos: &mut RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+) -> Option<StoreWorkerSender> {
+    let (mut sender, _) = repo_load_context(thread_state, repos, msg_tx, repo_id)?;
+    let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
+    sender.navigation_epoch = Some(state.nav_dispatch_ack);
+    Some(sender)
+}
+
 pub(super) fn commit_details_load_context(
     thread_state: &Arc<RwLock<Arc<AppState>>>,
     repos: &mut RepositoryRuntimes,

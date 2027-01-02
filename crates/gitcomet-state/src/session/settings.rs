@@ -56,6 +56,34 @@ pub fn persist_ui_settings(settings: UiSettings) -> io::Result<()> {
     persist_ui_settings_to_path(settings, &path)
 }
 
+/// Chooses (or with `None`, forgets) the Linux Git for a repository inside a
+/// WSL distribution, by its share path.
+pub fn persist_wsl_git_program(repository: &Path, program: Option<&str>) -> io::Result<()> {
+    let Some(path) = default_session_file_path() else {
+        return Ok(());
+    };
+    persist_wsl_git_program_to_path(repository, program, &path)
+}
+
+pub(super) fn persist_wsl_git_program_to_path(
+    repository: &Path,
+    program: Option<&str>,
+    path: &Path,
+) -> io::Result<()> {
+    let key = repository.to_string_lossy().into_owned();
+    let program = program.map(str::trim).filter(|program| !program.is_empty());
+    update_session_file(path, |file| {
+        if file.wsl_git_programs.get(&key).map(String::as_str) == program {
+            return SessionUpdate::Unchanged;
+        }
+        match program {
+            Some(program) => file.wsl_git_programs.insert(key, program.to_owned()),
+            None => file.wsl_git_programs.remove(&key),
+        };
+        SessionUpdate::Write
+    })
+}
+
 pub fn persist_font_fallback_families(families: Vec<String>) -> io::Result<()> {
     let Some(path) = default_session_file_path() else {
         return Ok(());

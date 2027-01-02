@@ -41,7 +41,9 @@ impl DeferredCommands {
             Command::Shutdown | Command::SetAutoFetchAllowed(_) | Command::Repository { .. } => {
                 Order::Control
             }
-            Command::ActivationRefresh(_) | Command::WatchCoverage { .. } => Order::Completion,
+            Command::NavigationReply { .. }
+            | Command::ActivationRefresh(_)
+            | Command::WatchCoverage { .. } => Order::Completion,
             Command::Barrier(_) | Command::ForgetRecent(_) => Order::Barrier,
             #[cfg(any(test, feature = "test-support"))]
             Command::InsertRepoForTest { .. } | Command::DisableRepoMonitorsForTest => {
