@@ -123,6 +123,7 @@ mod navigation;
 mod picker;
 mod refs;
 mod remote_branch_picker;
+mod repo_search;
 mod repository_switcher;
 mod section_menus;
 mod sidebar_details;

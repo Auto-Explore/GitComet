@@ -128,6 +128,7 @@ commands! {
     ShowReflog => "show-reflog",
     FileHistory => "file-history",
     KeyboardShortcuts => "keyboard-shortcuts",
+    SearchRepositories => "search-repositories",
     LfsDownloadAll => "lfs-download-all",
     LfsFetchAll => "lfs-fetch-all",
     LfsPrune => "lfs-prune",
@@ -252,6 +253,7 @@ impl Command {
             | Self::ShowReflog
             | Self::FileHistory
             | Self::KeyboardShortcuts
+            | Self::SearchRepositories
             | Self::LfsFetchAll
             | Self::LfsPrune
             | Self::LfsFsck

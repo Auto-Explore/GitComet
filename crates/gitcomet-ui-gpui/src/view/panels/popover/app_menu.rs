@@ -183,6 +183,16 @@ pub(super) fn model_with_update_checks_disabled(
         AppMenuAction::OpenRemoteInBrowser,
     );
 
+    push_entry(
+        &mut items,
+        &mut debug_selectors,
+        "app_menu_search_repositories",
+        "Search repositories",
+        Shortcut::Keystrokes("secondary-alt-g"),
+        None,
+        AppMenuAction::SearchRepositories,
+    );
+
     // Sits with the other repository-scoped views rather than the app-wide rows
     // above: it opens a panel about *this* repo's history.
     push_entry(
@@ -342,6 +352,10 @@ pub(super) fn activate(
                     .request(RootRequest::OpenInExternalEditor(path), None, cx);
             }
             this.close_popover_and_restore_focus(window, cx);
+        }
+        AppMenuAction::SearchRepositories => {
+            this.close_popover_and_restore_focus(window, cx);
+            window.dispatch_action(Box::new(crate::app::SearchRepositories), cx);
         }
         AppMenuAction::ShowReflog { repo_id } => {
             this.close_popover_and_restore_focus(window, cx);

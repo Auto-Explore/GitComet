@@ -760,3 +760,40 @@ fn app_menu_cannot_add_a_repository_without_git(cx: &mut gpui::TestAppContext) {
         ]
     );
 }
+
+#[gpui::test]
+fn app_menu_search_repositories_opens_the_search_panel(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = app_menu_view_with_remotes(cx, Vec::new());
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                host.open_popover_at(
+                    PopoverKind::AppMenu,
+                    gpui::point(gpui::px(120.0), gpui::px(72.0)),
+                    window,
+                    cx,
+                );
+            });
+        });
+        let _ = window.draw(app);
+    });
+
+    let center = cx
+        .debug_bounds("app_menu_search_repositories")
+        .expect("app menu should offer Search repositories")
+        .center();
+    cx.simulate_mouse_move(center, None, gpui::Modifiers::default());
+    cx.simulate_mouse_down(center, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.simulate_mouse_up(center, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.run_until_parked();
+
+    cx.update(|_window, app| {
+        assert!(
+            view.read(app)
+                .popover_host
+                .read(app)
+                .is_kind_open(&PopoverKind::RepoSearch),
+            "the app menu row should open Search repositories"
+        );
+    });
+}

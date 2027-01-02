@@ -1308,6 +1308,7 @@ impl GitCometView {
             command_palette_open: false,
             reveal_commit_dialog,
             reveal_commit_open: false,
+            search_return: Default::default(),
             pre_palette_focus: None,
             focused_diff_pane,
             focused_mergetool_bootstrap,

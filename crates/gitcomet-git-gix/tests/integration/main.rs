@@ -21,6 +21,7 @@ mod cherry_pick;
 mod commit_authors;
 #[cfg(unix)]
 mod commit_diff_header;
+mod commit_search;
 mod commit_signature;
 mod comparison;
 mod conflict_base_checkout;

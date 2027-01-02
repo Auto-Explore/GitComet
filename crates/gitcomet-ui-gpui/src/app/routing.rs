@@ -676,6 +676,24 @@ pub(super) fn toggle_reveal_commit_in_active_window(cx: &mut App) {
     }
 }
 
+/// Open Search repositories in the front normal window.
+pub(super) fn search_repositories_in_active_window(cx: &mut App) {
+    let Some(window) =
+        active_normal_gitcomet_window(cx).or_else(|| find_normal_gitcomet_window(cx))
+    else {
+        return;
+    };
+    let _ = window.handle.update(cx, |root_view, window, cx| {
+        let Ok(view) = root_view.downcast::<GitCometView>() else {
+            return;
+        };
+        view.update(cx, |view, cx| view.open_repo_search(window, cx));
+    });
+    if cx.active_window().map(|active| active.window_id()) != Some(window.handle.window_id()) {
+        activate_gitcomet_window(cx, window.handle);
+    }
+}
+
 /// Open the front normal window's remote in the browser. With no normal window
 /// there is no repository, so the chord is a no-op.
 pub(super) fn open_remote_in_browser_in_active_window(cx: &mut App) {

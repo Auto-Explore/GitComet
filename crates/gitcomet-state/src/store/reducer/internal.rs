@@ -321,6 +321,16 @@ pub(super) fn reduce(
         InternalMsg::SubmodulesLoaded { repo_id, result } => {
             effects::submodules_loaded(inputs, state, repo_id, result)
         }
+        InternalMsg::RepoSearchFinished {
+            request,
+            target,
+            result,
+        } => super::repo_search::finished(state, request, target, result),
+        InternalMsg::RepoSearchPreviewLoaded {
+            request,
+            path,
+            result,
+        } => super::repo_search::preview_loaded(state, request, path, result),
         InternalMsg::FileBrowserLoaded {
             cancellation,
             repo_id,

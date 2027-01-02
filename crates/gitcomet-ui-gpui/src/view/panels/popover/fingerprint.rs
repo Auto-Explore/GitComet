@@ -83,6 +83,10 @@ pub(super) fn notify_fingerprint(
                 }
             }
         },
+        PopoverKind::RepoSearch => {
+            state.repo_search.rev.hash(&mut hasher);
+            state.repos.len().hash(&mut hasher);
+        }
         PopoverKind::RepoPicker { .. } => {
             state.active_repo.hash(&mut hasher);
             state.repos.len().hash(&mut hasher);
@@ -182,6 +186,7 @@ fn repo_for_popover<'a>(
         | PopoverKind::Hosted { .. }
         | PopoverKind::ErrorDetails { .. }
         | PopoverKind::KeyboardShortcuts
+        | PopoverKind::RepoSearch
         | PopoverKind::RepoTabGroupMenu(_)
         | PopoverKind::CloseRepoGroupConfirm(_)
         | PopoverKind::FilesystemConflict(_)
@@ -525,6 +530,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::ReflogEntryMenu { .. }
         | PopoverKind::ErrorDetails { .. }
         | PopoverKind::KeyboardShortcuts
+        | PopoverKind::RepoSearch
         | PopoverKind::Hosted { .. }
         // A menu repaints when its model changes, whatever state that read.
         | PopoverKind::BranchMenu { .. }

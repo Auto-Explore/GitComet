@@ -160,6 +160,7 @@ fn messages_without_selected_diff_work_skip_the_selection_index() {
             metadata_executor: &executor,
             signature_executor: &executor,
             history_find_executor: &std::sync::LazyLock::new(|| TaskExecutor::new(1)),
+            repo_search_executor: &std::sync::LazyLock::new(|| TaskExecutor::new(1)),
             session_persist_executor: &executor,
             filesystem_executor: &crate::store::executor::FILESYSTEM_QUEUE,
         },
