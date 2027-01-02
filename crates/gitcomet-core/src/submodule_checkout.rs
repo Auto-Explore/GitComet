@@ -106,13 +106,19 @@ pub struct SubmoduleFollowReport {
     pub checked_out: Vec<SubmodulePointer>,
     /// Left where they were: uncommitted changes inside would be at risk.
     pub left_with_changes: Vec<SubmodulePointer>,
+    /// Left where they were: Git would fetch the commit from a place on this
+    /// computer that the user has not approved.
+    pub awaiting_approval: Vec<SubmodulePointer>,
     /// Could not be checked out at the new pointer, with Git's reason.
     pub failed: Vec<(SubmodulePointer, String)>,
 }
 
 impl SubmoduleFollowReport {
     pub fn is_empty(&self) -> bool {
-        self.checked_out.is_empty() && self.left_with_changes.is_empty() && self.failed.is_empty()
+        self.checked_out.is_empty()
+            && self.left_with_changes.is_empty()
+            && self.awaiting_approval.is_empty()
+            && self.failed.is_empty()
     }
 }
 

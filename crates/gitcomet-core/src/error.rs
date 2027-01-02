@@ -355,6 +355,10 @@ pub enum ErrorKind {
     UnpushedSubmodulePointers(crate::submodule_push::UnpushedSubmodulePointers),
     #[error("{0}")]
     SubmoduleCheckoutBlocked(crate::submodule_checkout::SubmoduleCheckoutBlocked),
+    /// Git would read a submodule from a place on this computer that the user
+    /// has not approved.
+    #[error("{0}")]
+    SubmoduleSourceNotApproved(String),
     #[error("{0}")]
     Backend(String),
 }

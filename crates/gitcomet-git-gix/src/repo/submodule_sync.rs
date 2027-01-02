@@ -5,9 +5,9 @@
 
 use super::GixRepo;
 use crate::util::{
-    git_index_write_cmd_for, git_workdir_cmd_for, path_buf_from_git_bytes, push_literal_paths,
-    run_git_background_output, run_git_capture, run_git_simple, run_git_with_output,
-    submodule_script_path, validate_hex_commit_id, validate_ref_like_arg,
+    git_index_write_cmd_for, git_remote_cmd_for, git_workdir_cmd_for, path_buf_from_git_bytes,
+    push_literal_paths, run_git_background_output, run_git_capture, run_git_simple,
+    run_git_with_output, submodule_script_path, validate_hex_commit_id, validate_ref_like_arg,
 };
 use gitcomet_core::commit_identity::CommitIdentity;
 use gitcomet_core::domain::{
@@ -15,6 +15,7 @@ use gitcomet_core::domain::{
     SubmoduleStatus, SubmoduleSync, short_commit_id,
 };
 use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::remote_url::current_remote_url_policy;
 use gitcomet_core::services::{
     CancellationToken, CommandOutput, CommitOperationOutcome, GitHooks, Result,
 };
@@ -129,7 +130,7 @@ impl GixRepo {
         validate_ref_like_arg(&branch.remote, "remote name")?;
         validate_ref_like_arg(&branch.refname, "branch name")?;
         validate_ref_like_arg(&branch.remote_ref, "branch name")?;
-        let mut push = git_workdir_cmd_for(&workdir);
+        let mut push = git_remote_cmd_for(&workdir, current_remote_url_policy());
         push.arg("push")
             .arg("--")
             .arg(&branch.remote)
@@ -507,6 +508,9 @@ impl GixRepo {
             // fetched, say) does not stop the rest.
             match self.check_out_submodule_at(&row, &pointer.commit, None) {
                 Ok(_) => report.checked_out.push(pointer),
+                Err(error) if matches!(error.kind(), ErrorKind::SubmoduleSourceNotApproved(_)) => {
+                    report.awaiting_approval.push(pointer);
+                }
                 Err(error) => report.failed.push((pointer, error.to_string())),
             }
         }
@@ -562,8 +566,13 @@ impl GixRepo {
         let submodule_workdir = self.spec.workdir.join(&row.path);
         let moves = row.checked_out_head.as_ref() != Some(target);
         // Read before anything is kept, so the answer does not depend on
-        // what the stash below takes out of the checkout.
-        let target_fetched = !moves || commit_exists(&submodule_workdir, target);
+        // what the stash below takes out of the checkout, and a source the
+        // user has not approved leaves the checkout alone.
+        let fetch = if !moves || commit_exists(&submodule_workdir, target) {
+            None
+        } else {
+            Some(self.first_level_submodule_update_command(&row.path)?)
+        };
         let mut done = CheckedOut::default();
         if risk.is_some_and(|risk| risk.has_inner_changes) {
             done.stashed = self.stash_for_checkout(&submodule_workdir, target)?;
@@ -584,7 +593,13 @@ impl GixRepo {
         if !moves {
             return Ok(done);
         }
-        let moved = if target_fetched {
+        let moved = if let Some(mut update) = fetch {
+            // Not fetched yet: Git fetches it the way `submodule update`
+            // does, still without forcing over local changes.
+            update.arg("--checkout");
+            push_literal_paths(&mut update, [submodule_script_path(&row.path)]);
+            run_git_simple(update, "git submodule update --checkout")
+        } else {
             let mut checkout = git_index_write_cmd_for(&submodule_workdir);
             checkout
                 .arg("checkout")
@@ -593,17 +608,6 @@ impl GixRepo {
                 .arg(target.as_ref())
                 .arg("--");
             run_git_simple(checkout, "git checkout --detach")
-        } else {
-            // Not fetched yet: Git fetches it the way `submodule update`
-            // does, still without forcing over local changes.
-            let mut update = self.git_index_write_cmd();
-            update
-                .arg("submodule")
-                .arg("update")
-                .arg("--checkout")
-                .arg("--");
-            push_literal_paths(&mut update, [submodule_script_path(&row.path)]);
-            run_git_simple(update, "git submodule update --checkout")
         };
         // The checkout stayed where it was, so the changes kept for the move
         // go back into it rather than wait in a stash.
@@ -958,7 +962,7 @@ fn remote_names(workdir: &Path) -> Result<Vec<String>> {
 /// The tags `remote` has, as (name, object id), or `None` when it cannot be
 /// asked.
 fn remote_tags(workdir: &Path, remote: &str) -> Option<Vec<(String, String)>> {
-    let mut cmd = git_workdir_cmd_for(workdir);
+    let mut cmd = git_remote_cmd_for(workdir, current_remote_url_policy());
     cmd.arg("ls-remote")
         .arg("--tags")
         .arg("--refs")

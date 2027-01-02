@@ -31,9 +31,9 @@ fn-lines crates/gitcomet-state/src/msg/class.rs::msg_class 264 one row per messa
 fn-lines crates/gitcomet-state/src/msg/message_debug.rs::fmt 720 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; one arm for the tab sweep reply
 fn-lines crates/gitcomet-state/src/msg/repo_command.rs::failed 419 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/msg/repository_requirement.rs::repository_requirement 313 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; commit reveal: the missing row History reports for a commit outside the log; a clone asked to update its submodules is opened by a message of its own
-fn-lines crates/gitcomet-state/src/store/auto_fetch.rs::sync 200 -
+fn-lines crates/gitcomet-state/src/store/auto_fetch.rs::sync 201 the transport rule a background fetch follows
 fn-lines crates/gitcomet-state/src/store/auto_fetch/worker.rs::finish 151 -
-fn-lines crates/gitcomet-state/src/store/effects.rs::schedule_effect 973 one arm per submodule sync message or effect; one arm for the tab sweep read
+fn-lines crates/gitcomet-state/src/store/effects.rs::schedule_effect 979 one arm per submodule sync message or effect; one arm for the tab sweep read; the transport rule an effect's Git commands follow
 fn-lines crates/gitcomet-state/src/store/effects/clone.rs::schedule_clone_repo 190 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::repo_command_context 175 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 638 one arm per submodule sync message or effect

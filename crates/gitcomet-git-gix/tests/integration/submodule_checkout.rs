@@ -579,6 +579,91 @@ fn submodules_in_sync_follow_their_pointer_after_a_parent_checkout() {
     assert_eq!(parent.submodule_pointer_snapshot().unwrap(), None);
 }
 
+/// Commits `file` in `source` and records that commit for `mods/child`.
+fn record_commit_of(fixture: &Fixture, source: &Path, file: &str) -> String {
+    let commit = commit_in(source, file, "new\n");
+    let pointer = format!("160000,{commit},mods/child");
+    run_git(&fixture.parent, &["update-index", "--cacheinfo", &pointer]);
+    run_git(&fixture.parent, &["commit", "-q", "-m", file]);
+    commit
+}
+
+#[test]
+fn a_missing_commit_is_fetched_only_from_an_approved_local_source() {
+    if !in_isolated_submodule_config_of(
+        module_path!(),
+        "a_missing_commit_is_fetched_only_from_an_approved_local_source",
+    ) {
+        return;
+    }
+    let fixture = fixture();
+    let (child, path) = (fixture.child(), Path::new("mods/child"));
+    let root = fixture.parent.parent().unwrap();
+    let replacement = root.join("replacement");
+    run_git(root, &["clone", "-q", "child", "replacement"]);
+    crate::git_cli::configure_test_commits(&replacement);
+    let url = replacement.to_str().unwrap();
+    run_git(&child, &["remote", "set-url", "origin", url]);
+    // Git alone would allow the fetch.
+    run_git(&child, &["config", "protocol.file.allow", "always"]);
+    let original = head_of(&child);
+    let parent = fixture.open_parent();
+    let snapshot = parent.submodule_pointer_snapshot().unwrap().unwrap();
+    let newer = record_commit_of(&fixture, &replacement, "a.txt");
+
+    let report = parent.follow_submodule_pointers(&snapshot).unwrap();
+    assert_eq!(report.awaiting_approval.len(), 1, "{report:?}");
+    assert_eq!(report.awaiting_approval[0].commit.as_ref(), newer);
+    assert!(report.checked_out.is_empty() && report.failed.is_empty());
+
+    fs::write(child.join("child.txt"), "edited\n").unwrap();
+    let error = parent
+        .update_submodule_to_recorded(path, SubmoduleCheckoutPolicy::KeepWorkAndCheckOut)
+        .expect_err("the source is not approved");
+    assert!(
+        matches!(error.kind(), ErrorKind::SubmoduleSourceNotApproved(_)),
+        "{error:?}"
+    );
+    assert_eq!(git_stdout(&child, &["stash", "list"]), "");
+    assert_eq!(
+        fs::read_to_string(child.join("child.txt")).unwrap(),
+        "edited\n"
+    );
+    assert_eq!(head_of(&child), original);
+    let fetched = crate::git_cli::git_output(&child, &["cat-file", "-e", &newer]);
+    assert!(!fetched.status.success(), "nothing was fetched");
+
+    fs::write(child.join("child.txt"), "child\n").unwrap();
+    let policy = RemoteUrlPolicy::default();
+    let SubmoduleTrustDecision::Prompt { sources } =
+        parent.check_submodule_load_trust(path, policy).unwrap()
+    else {
+        panic!("the source needs approval");
+    };
+    assert!(
+        sources
+            .iter()
+            .any(|source| source.local_source_path == replacement)
+    );
+    parent
+        .load_submodule_with_output(path, &sources, policy)
+        .expect("approve the source");
+    assert_eq!(head_of(&child), newer);
+
+    // The approval is enough, whatever Git's own setting says.
+    run_git(&child, &["config", "--unset", "protocol.file.allow"]);
+    let snapshot = parent.submodule_pointer_snapshot().unwrap().unwrap();
+    let followed = record_commit_of(&fixture, &replacement, "b.txt");
+    let report = parent.follow_submodule_pointers(&snapshot).unwrap();
+    assert_eq!(report.checked_out.len(), 1, "{report:?}");
+    assert_eq!(head_of(&child), followed);
+    let recorded = record_commit_of(&fixture, &replacement, "c.txt");
+    parent
+        .update_submodule_to_recorded(path, SubmoduleCheckoutPolicy::Guarded)
+        .expect("update to the recorded commit");
+    assert_eq!(head_of(&child), recorded);
+}
+
 #[test]
 fn a_dirty_submodule_stays_put_when_its_pointer_moves() {
     let fixture = fixture();
