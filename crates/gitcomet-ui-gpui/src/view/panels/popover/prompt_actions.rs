@@ -535,6 +535,9 @@ impl PopoverHost {
             PopoverKind::BranchMenu { repo_id, target } => {
                 self.context_menu_view(PopoverKind::BranchMenu { repo_id, target }, cx)
             }
+            PopoverKind::BranchDropMenu(drop) => {
+                self.context_menu_view(PopoverKind::BranchDropMenu(drop), cx)
+            }
             PopoverKind::BranchSectionMenu { repo_id, section } => {
                 self.context_menu_view(PopoverKind::BranchSectionMenu { repo_id, section }, cx)
             }

@@ -538,6 +538,52 @@ fn a_rebase_confirmation_closes_when_its_local_target_is_pruned(cx: &mut gpui::T
     assert!(popover_kind(&view, cx).is_none());
 }
 
+/// Its entries were made for this pair and this checkout.
+#[gpui::test]
+fn a_drop_menu_closes_when_the_checkout_or_either_branch_goes(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let repo = repo_with_default_branch(repo_id);
+    let (view, cx) = open_view(cx, repo.clone(), repo_id);
+    let push = |cx: &mut gpui::VisualTestContext, repo: RepoState| {
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                push_test_state(view, app_state_with_repo(repo, repo_id), cx)
+            })
+        });
+        redraw(cx);
+    };
+    let without = |name: &str| {
+        let mut repo = repo.clone();
+        let Loadable::Ready(branches) = &mut repo.branches else {
+            unreachable!()
+        };
+        Arc::make_mut(branches).retain(|branch| branch.name != name);
+        repo.branches_rev += 1;
+        repo
+    };
+    let mut switched = repo.clone();
+    switched.head_branch = Loadable::Ready("feat/free".to_string());
+    switched.head_branch_rev += 1;
+    let mut busy = repo.clone();
+    busy.local_actions_in_flight = 1;
+    let menu = PopoverKind::BranchDropMenu(BranchDrop {
+        repo_id,
+        source: BranchMenuTarget::local("feat/free"),
+        target: BranchMenuTarget::local("main"),
+    });
+    for (next, stays) in [
+        (busy, true),
+        (switched, false),
+        (without("feat/free"), false),
+        (without("main"), false),
+    ] {
+        push(cx, repo.clone());
+        open_popover(&view, cx, menu.clone());
+        push(cx, next);
+        assert_eq!(popover_kind(&view, cx).is_some(), stays);
+    }
+}
+
 #[gpui::test]
 fn an_open_remote_branch_menu_cannot_fall_back_to_a_different_ref_after_pruning(
     cx: &mut gpui::TestAppContext,

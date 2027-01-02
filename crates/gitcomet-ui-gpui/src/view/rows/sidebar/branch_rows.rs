@@ -1993,7 +1993,7 @@ pub(in crate::view::rows) fn folder_repeats_branch(folder: &str, branch: &str) -
 }
 
 /// The name of a worktree's folder, or its whole path when it has none.
-pub(in crate::view::rows) fn worktree_folder_name(path: &std::path::Path) -> SharedString {
+pub(in crate::view) fn worktree_folder_name(path: &std::path::Path) -> SharedString {
     match path.file_name() {
         Some(name) => name.to_string_lossy().into_owned().into(),
         None => crate::view::path_display::home_relative_display(path),

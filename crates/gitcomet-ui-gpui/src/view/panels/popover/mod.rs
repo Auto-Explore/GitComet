@@ -741,6 +741,7 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::StatusFileMenu { .. }
             | PopoverKind::StatusConflictMenu { .. }
             | PopoverKind::BranchMenu { .. }
+            | PopoverKind::BranchDropMenu(_)
             | PopoverKind::BranchSectionMenu { .. }
             | PopoverKind::SubmoduleInnerDiffMenu { .. }
             | PopoverKind::Repo {
@@ -1394,6 +1395,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::StatusFileMenu { .. }
         | PopoverKind::StatusConflictMenu { .. }
         | PopoverKind::BranchMenu { .. }
+        | PopoverKind::BranchDropMenu(_)
         | PopoverKind::BranchSectionMenu { .. }
         | PopoverKind::SubmoduleInnerDiffMenu { .. }
         | PopoverKind::ChangeFileMenu { .. }

@@ -2,7 +2,8 @@
 //! checkout that supplied a worktree menu's branch actions.
 
 use super::{
-    AppState, PopoverKind, RemoteBranchPurpose, RepoId, RepoPopoverKind, WorktreePopoverKind,
+    AppState, BranchMenuTarget, PopoverKind, RemoteBranchPurpose, RepoId, RepoPopoverKind,
+    WorktreePopoverKind,
 };
 use crate::view::{rows::sidebar::branch_commit_id, worktree_checkouts::WorktreeHead};
 use gitcomet_state::model::RepoState;
@@ -25,12 +26,14 @@ pub(super) fn target_changed(
             };
         }
         Some(PopoverKind::BranchMenu { repo_id, target }) => {
-            let exists = |state: &AppState| {
-                repository(state, *repo_id)
-                    .is_some_and(|repo| branch_commit_id(repo, target).is_some())
-            };
             return destination_changed(before, after, *repo_id)
-                || (!exists(after) && exists(before));
+                || branch_gone(before, after, *repo_id, target);
+        }
+        Some(PopoverKind::BranchDropMenu(drop)) => {
+            let gone = |branch| branch_gone(before, after, drop.repo_id, branch);
+            return destination_changed(before, after, drop.repo_id)
+                || gone(&drop.source)
+                || gone(&drop.target);
         }
         Some(PopoverKind::RebaseOntoConfirm { repo_id, onto }) => {
             return destination_changed(before, after, *repo_id)
@@ -81,6 +84,13 @@ fn checkout_left(before: &AppState, after: &AppState, id: RepoId, branch: &str) 
     }
     repository(after, id)
         .is_none_or(|repo| repo.head_branch.ready().is_some_and(|head| head != branch))
+}
+
+fn branch_gone(before: &AppState, after: &AppState, id: RepoId, branch: &BranchMenuTarget) -> bool {
+    let exists = |state: &AppState| {
+        repository(state, id).is_some_and(|repo| branch_commit_id(repo, branch).is_some())
+    };
+    exists(before) && !exists(after)
 }
 
 fn repository(state: &AppState, id: RepoId) -> Option<&RepoState> {
