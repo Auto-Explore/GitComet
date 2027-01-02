@@ -48,6 +48,24 @@ impl<'r> Batch<'r> {
         if local_tip == upstream_tip {
             return Ok(UpstreamDivergence::default());
         }
+        if self.shallow.is_none()
+            && crate::refs::requires_git_history(self.repo, self.cancellation)?
+        {
+            // Grafts and reftable replacements aren't part of the object
+            // store's cache key. Read their current effect directly from Git.
+            let counts = git_counts(
+                self.repo.workdir().unwrap_or_else(|| self.repo.git_dir()),
+                &local_tip.to_string(),
+                &upstream_tip.to_string(),
+                self.cancellation.unwrap_or(&CancellationToken::new()),
+            )?
+            .ok_or_else(|| {
+                Error::new(ErrorKind::Backend(
+                    "git rev-list could not count divergent commits".into(),
+                ))
+            })?;
+            return Ok(capped(counts));
+        }
         let shallow = match &self.shallow {
             Some(snapshot) => snapshot.clone(),
             None => self
@@ -190,9 +208,13 @@ fn paint(
         counts.ahead += usize::from(color == Flags::COMMIT1);
         counts.behind += usize::from(color == Flags::COMMIT2);
     });
+    Ok(Some(capped(counts)))
+}
+
+fn capped(mut counts: UpstreamDivergence) -> UpstreamDivergence {
     counts.ahead = counts.ahead.min(DIVERGENCE_COUNT_CAP);
     counts.behind = counts.behind.min(DIVERGENCE_COUNT_CAP);
-    Ok(Some(counts))
+    counts
 }
 
 /// Commits reachable from `tip` but not from `hidden_tip`, saturating at
@@ -225,4 +247,50 @@ fn count_unique_commits<'r>(
         }
     }
     Ok(count)
+}
+
+pub(super) fn git_counts(
+    workdir: &std::path::Path,
+    local: &str,
+    upstream: &str,
+    cancellation: &CancellationToken,
+) -> Result<Option<UpstreamDivergence>> {
+    let mut cmd = crate::util::git_workdir_cmd_for(workdir);
+    cmd.args(["rev-list", "--left-right", "--count"])
+        .arg(format!("{local}...{upstream}"))
+        .arg("--");
+    let output = crate::util::run_git_background_output(
+        cmd,
+        "git rev-list --left-right --count",
+        cancellation,
+    )?;
+    Ok(output
+        .status
+        .success()
+        .then(|| parse_left_right_counts(&output.stdout))
+        .flatten())
+}
+
+fn parse_left_right_counts(stdout: &[u8]) -> Option<UpstreamDivergence> {
+    let mut counts = std::str::from_utf8(stdout).ok()?.split_ascii_whitespace();
+    Some(UpstreamDivergence {
+        ahead: counts.next()?.parse().ok()?,
+        behind: counts.next()?.parse().ok()?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn left_right_counts_read_ahead_then_behind() {
+        assert_eq!(
+            parse_left_right_counts(b"2\t1\n"),
+            Some(UpstreamDivergence {
+                ahead: 2,
+                behind: 1
+            })
+        );
+        assert_eq!(parse_left_right_counts(b"garbage"), None);
+    }
 }

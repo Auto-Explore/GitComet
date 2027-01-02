@@ -177,6 +177,9 @@ impl GixRepo {
             // stays open, e.g. after `push -u`. Re-open only while those sections exist so branch
             // listing reflects config edits without paying the reopen cost for ref-only repos.
             let repo = self.reopen_repo()?;
+            if crate::refs::requires_git_history(&repo, Some(cancellation))? {
+                return self.list_branches_cli_with_tracking(cancellation);
+            }
             return collect_local_branches(&repo, &self.divergence_cache, true, cancellation)
                 .or_else(|gix| {
                     cancellation.check_cancelled()?;

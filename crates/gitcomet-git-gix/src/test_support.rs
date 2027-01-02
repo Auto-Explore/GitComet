@@ -247,3 +247,18 @@ impl TestRng {
         (self.0 as usize) % limit
     }
 }
+
+#[cfg(test)]
+pub(crate) fn git_reftable_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let available = git_output(dir.path(), &["init", "--ref-format=reftable"])
+            .status
+            .success();
+        if !available {
+            eprintln!("skipping Git cross-check: reftable is unavailable");
+        }
+        available
+    })
+}
