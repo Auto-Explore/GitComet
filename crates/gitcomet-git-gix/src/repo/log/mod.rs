@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 mod authors;
 pub(in crate::repo) mod cache;
-mod changed_paths;
+pub(in crate::repo) mod changed_paths;
 mod commit_stats;
 mod decode;
 mod extend;

@@ -1,4 +1,4 @@
-use crate::git_cli::{git_cmd, run_git};
+use crate::git_cli::{git_cmd, git_stdout, run_git};
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::process::{GitVersion, refresh_git_runtime};
 use gitcomet_core::services::{GitBackend, MAINTENANCE_CHECK_COMMAND};
@@ -207,6 +207,38 @@ fn commit_graph_chain(repo: &Path) -> PathBuf {
     repo.join(".git/objects/info/commit-graphs/commit-graph-chain")
 }
 
+/// Whether each layer of the commit-graph has a chunk of changed-path filters.
+fn layers_have_filters(repo: &Path) -> Vec<bool> {
+    let chain = commit_graph_chain(repo);
+    fs::read_to_string(&chain)
+        .expect("commit-graph chain")
+        .lines()
+        .map(|id| {
+            let layer = chain.with_file_name(format!("graph-{id}.graph"));
+            let bytes = fs::read(layer).expect("commit-graph layer");
+            let chunks = usize::from(bytes[6]);
+            bytes[8..]
+                .chunks(12)
+                .take(chunks)
+                .any(|chunk| chunk.starts_with(b"BIDX"))
+        })
+        .collect()
+}
+
+/// Writes a commit-graph of `commit` and its ancestors.
+fn write_commit_graph_up_to(repo: &Path, commit: &str, args: &[&str]) {
+    let id = git_stdout(repo, &["rev-parse", commit]);
+    let mut child = git_cmd(repo)
+        .args(["commit-graph", "write", "--split", "--stdin-commits"])
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("write the graph");
+    std::io::Write::write_all(&mut child.stdin.take().expect("stdin"), id.as_bytes())
+        .expect("name the commit");
+    assert!(child.wait().expect("write the graph").success());
+}
+
 /// History reads walk every commit outside the commit-graph, so a repository
 /// with thousands of them is offered maintenance, and Start writes the graph.
 #[test]
@@ -220,7 +252,7 @@ fn many_commits_outside_the_commit_graph_are_recommended_then_covered() {
     let output = opened.run_maintenance_with_output().expect("maintenance");
 
     assert_eq!(output.exit_code, Some(0));
-    assert!(commit_graph_chain(&repo).exists(), "the graph was written");
+    assert_eq!(layers_have_filters(&repo), [true]);
     run_git(&repo, &["commit-graph", "verify"]);
     assert!(!opened.maintenance_needed().expect("check after run"));
 
@@ -228,6 +260,40 @@ fn many_commits_outside_the_commit_graph_are_recommended_then_covered() {
     run_git(&repo, &["checkout", "--quiet", "main"]);
     run_git(&repo, &["commit", "--quiet", "--allow-empty", "-m", "next"]);
     assert!(!opened.maintenance_needed().expect("check after a commit"));
+}
+
+/// A graph from before has no filters, and Git would leave its layers so.
+#[test]
+fn maintenance_gives_filters_to_the_commits_already_in_the_graph() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let repo = repo_with_linear_history(dir.path(), 5_100);
+    write_commit_graph_up_to(&repo, "main~5050", &[]);
+    assert_eq!(layers_have_filters(&repo), [false]);
+
+    let opened = GixBackend.open(&repo).expect("open repo");
+    opened.run_maintenance_with_output().expect("maintenance");
+    assert_eq!(layers_have_filters(&repo), [true]);
+    run_git(&repo, &["commit-graph", "verify"]);
+}
+
+/// Left to itself, Git adds to the filters that a graph already has.
+#[test]
+fn filters_that_are_turned_off_or_go_unread_are_not_written() {
+    for (key, value) in [
+        ("commitGraph.changedPaths", "false"),
+        ("commitGraph.changedPathsVersion", "0"),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = repo_with_linear_history(dir.path(), 15_100);
+        // Too large for Git to merge the next layer into it.
+        write_commit_graph_up_to(&repo, "main~5000", &["--changed-paths"]);
+        assert_eq!(layers_have_filters(&repo), [true]);
+        run_git(&repo, &["config", key, value]);
+        let opened = GixBackend.open(&repo).expect("open repo");
+        opened.run_maintenance_with_output().expect("maintenance");
+        assert_eq!(layers_have_filters(&repo), [true, false], "{key}");
+        run_git(&repo, &["commit-graph", "verify"]);
+    }
 }
 
 #[test]
