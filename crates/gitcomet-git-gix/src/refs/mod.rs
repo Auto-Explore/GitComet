@@ -615,7 +615,7 @@ pub(crate) fn head_name(repo: &gix::Repository) -> Result<Option<gix::refs::Full
     view(repo)?.head_name()
 }
 
-fn replacement_prefix(repo: &gix::Repository) -> Vec<u8> {
+pub(crate) fn replacement_prefix(repo: &gix::Repository) -> Vec<u8> {
     // Git only honors GIT_REPLACE_REF_BASE, which gix maps to this key.
     repo.config_snapshot()
         .plumbing()

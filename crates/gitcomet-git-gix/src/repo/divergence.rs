@@ -20,6 +20,7 @@ const DIRECT_COUNT_LIMIT: u32 = 4096;
 const WALK_LIMIT: usize = 32_768;
 
 type RevisionGraph<'r> = Graph<'r, 'static, Commit<Flags>>;
+const BOTH: Flags = Flags::COMMIT1.union(Flags::COMMIT2);
 
 pub(super) struct Batch<'r> {
     repo: &'r gix::Repository,
@@ -229,25 +230,69 @@ fn paint(
     {
         return Ok(counts);
     }
-    const BOTH: Flags = Flags::COMMIT1.union(Flags::COMMIT2);
+    let (closed, _) = paint_tips(
+        graph,
+        &[local],
+        &[upstream],
+        BOTH,
+        cancellation,
+        graph_limit,
+    )?;
+    // A commit can gain the second color after being popped under clock skew.
+    let mut counts = UpstreamDivergence::default();
+    let mut count = |flags| {
+        let color = flags & BOTH;
+        counts.ahead += usize::from(color == Flags::COMMIT1);
+        counts.behind += usize::from(color == Flags::COMMIT2);
+    };
+    graph.reset_commit_data(&mut count);
+    closed.into_values().for_each(count);
+    Ok(counts)
+}
+
+/// A symmetric comparison excludes shared ancestors. For branches with no
+/// upstream, exclude everything reachable from any remote tip instead.
+fn paint_tips(
+    graph: &mut RevisionGraph<'_>,
+    local: &[ObjectId],
+    remote: &[ObjectId],
+    excluded: Flags,
+    cancellation: Option<&CancellationToken>,
+    graph_limit: usize,
+) -> Result<(IdMap<Flags>, Vec<ObjectId>)> {
     graph.reset_commit_data(drop);
-    let mut queue = Queue::new(graph.commit_graph(), true, BOTH, Flags::ENQUEUED);
-    for (id, side) in [(local, Flags::COMMIT1), (upstream, Flags::COMMIT2)] {
-        queue.insert(graph, id, side).map_err(walk_error)?;
-        if !graph.contains(&id) {
-            return Err(Error::new(ErrorKind::Backend(format!(
-                "missing commit {id}"
-            ))));
+    let mut queue = if excluded == BOTH {
+        Queue::new(graph.commit_graph(), true, excluded, Flags::ENQUEUED)
+    } else {
+        Queue::for_range(graph.commit_graph(), true, excluded, Flags::ENQUEUED)
+    };
+    let mut touched = Vec::with_capacity(local.len() + remote.len());
+    for (tips, side) in [(local, Flags::COMMIT1), (remote, Flags::COMMIT2)] {
+        for &id in tips {
+            if let Some(token) = cancellation {
+                token.check_cancelled()?;
+            }
+            if !graph
+                .get(&id)
+                .is_some_and(|c| c.data.contains(Flags::ENQUEUED))
+            {
+                touched.push(id);
+            }
+            queue.insert(graph, id, side).map_err(walk_error)?;
+            if !graph.contains(&id) {
+                return Err(Error::new(ErrorKind::Backend(format!(
+                    "missing commit {id}"
+                ))));
+            }
         }
     }
 
     // Without generations, the exact walk normally visits all shared ancestry.
     // Before reaching any root, every visited commit has a path to the queue.
-    // If just one shared commit remains, it is therefore below *all* of them.
+    // If just one excluded commit remains, it is therefore below *all* of them.
     // Its parents cannot change any count, even with arbitrarily skewed dates.
     let mut check_boundary = graph.commit_graph().is_none();
-    let mut pending = 2usize;
-    let mut touched = vec![local, upstream];
+    let mut pending = touched.len();
     let mut closed = IdMap::default();
     let mut next_compaction = graph_limit;
     while let Some((_, colors, parents)) = queue.pop(graph) {
@@ -260,7 +305,7 @@ fn paint(
         }
         if check_boundary {
             pending -= 1;
-            if pending == 0 && colors == BOTH {
+            if pending == 0 && colors.contains(excluded) {
                 break;
             }
             check_boundary = !parents.is_empty();
@@ -296,16 +341,52 @@ fn paint(
             }
         }
     }
-    // A commit can gain the second color after being popped under clock skew.
-    let mut counts = UpstreamDivergence::default();
-    let mut count = |flags| {
-        let color = flags & BOTH;
-        counts.ahead += usize::from(color == Flags::COMMIT1);
-        counts.behind += usize::from(color == Flags::COMMIT2);
+    Ok((closed, touched))
+}
+
+/// Keep only parents of commits that no remote reaches. A plain exact
+/// hidden walk can load the entire shared tail without a commit-graph.
+pub(super) fn unpushed_parents(
+    repo: &gix::Repository,
+    local: &[ObjectId],
+    remote: &[ObjectId],
+    cancellation: &CancellationToken,
+) -> Result<IdMap<gix::traverse::commit::ParentIds>> {
+    let mut graph = repo.revision_graph().map_err(walk_error)?;
+    let (closed, touched) = paint_tips(
+        &mut graph,
+        local,
+        remote,
+        Flags::COMMIT2,
+        Some(cancellation),
+        WALK_LIMIT,
+    )?;
+    let mut parents = IdMap::default();
+    let mut record = |id, ids| {
+        parents.insert(id, ids);
+        if parents.len() >= DIVERGENCE_COUNT_CAP {
+            return Err(Error::new(ErrorKind::Backend(format!(
+                "at least {DIVERGENCE_COUNT_CAP} commits are on no remote branch"
+            ))));
+        }
+        Ok(())
     };
-    graph.reset_commit_data(&mut count);
-    closed.into_values().for_each(count);
-    Ok(counts)
+    for id in touched {
+        cancellation.check_cancelled()?;
+        if let Some(commit) = graph.get_mut(&id)
+            && std::mem::take(&mut commit.data) & BOTH == Flags::COMMIT1
+        {
+            record(id, std::mem::take(&mut commit.parents))?;
+        }
+    }
+    for (id, flags) in closed {
+        cancellation.check_cancelled()?;
+        if flags & BOTH == Flags::COMMIT1 {
+            let commit = graph.lookup(&id).map_err(walk_error)?;
+            record(id, commit.to_owned(|| ()).map_err(walk_error)?.parents)?;
+        }
+    }
+    Ok(parents)
 }
 
 /// Only queued commits need their parents. Keep the colors of the others
@@ -378,20 +459,7 @@ fn git_counts(
     upstream: &str,
     cancellation: &CancellationToken,
 ) -> Result<Option<UpstreamDivergence>> {
-    let count = |tips: &[&str]| -> Result<Option<usize>> {
-        cancellation.check_cancelled()?;
-        let mut cmd = crate::util::git_workdir_cmd_for(workdir);
-        cmd.args(["rev-list", "--count", "--end-of-options"])
-            .args(tips)
-            .arg("--");
-        let output =
-            crate::util::run_git_background_output(cmd, "git rev-list --count", cancellation)?;
-        Ok(output
-            .status
-            .success()
-            .then(|| parse_count(&output.stdout))
-            .flatten())
-    };
+    let count = |tips: &[&str]| git_count(workdir, tips, false, cancellation);
     let Some(union) = count(&[local, upstream])? else {
         return Ok(None);
     };
@@ -404,6 +472,29 @@ fn git_counts(
     Ok(Some(UpstreamDivergence { ahead, behind }))
 }
 
+/// Count a positive union, optionally including all remote branches. Grafts
+/// and reftable replacements require Git's interpretation of the parents.
+pub(super) fn git_count(
+    workdir: &std::path::Path,
+    tips: &[&str],
+    include_remotes: bool,
+    cancellation: &CancellationToken,
+) -> Result<Option<usize>> {
+    cancellation.check_cancelled()?;
+    let mut cmd = crate::util::git_workdir_cmd_for(workdir);
+    cmd.args(["rev-list", "--count"]);
+    if include_remotes {
+        cmd.arg("--remotes");
+    }
+    cmd.arg("--end-of-options").args(tips).arg("--");
+    let output = crate::util::run_git_background_output(cmd, "git rev-list --count", cancellation)?;
+    Ok(output
+        .status
+        .success()
+        .then(|| parse_count(&output.stdout))
+        .flatten())
+}
+
 fn parse_count(stdout: &[u8]) -> Option<usize> {
     std::str::from_utf8(stdout).ok()?.trim().parse().ok()
 }
@@ -411,6 +502,46 @@ fn parse_count(stdout: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graphless_unpushed_batch_stops_at_the_shared_remote_tip() {
+        use crate::test_support::{git_command, git_stdout, git_success, init_test_repo, open_gix};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_test_repo(root);
+        git_success(root, &["config", "core.commitGraph", "false"]);
+        for i in 0..6 {
+            let result = git_command()
+                .current_dir(root)
+                .env("GIT_COMMITTER_DATE", format!("{} +0000", 1_500_000_000 + i))
+                .args(["commit", "--allow-empty", "-m", "step"])
+                .output()
+                .unwrap();
+            assert!(result.status.success());
+        }
+        let id =
+            |name| ObjectId::from_hex(git_stdout(root, &["rev-parse", name]).as_bytes()).unwrap();
+        let remote = id("HEAD~2");
+        let local = [id("HEAD"), id("HEAD~1"), remote];
+        let repo = open_gix(root);
+        let mut graph = repo.revision_graph().unwrap();
+        let (closed, _) = paint_tips(
+            &mut graph,
+            &local,
+            &[remote],
+            Flags::COMMIT2,
+            None,
+            WALK_LIMIT,
+        )
+        .unwrap();
+        assert!(closed.is_empty());
+        assert_eq!(graph.len(), 3, "the parents of the remote tip are shared");
+        let parents =
+            unpushed_parents(&repo, &local, &[remote], &CancellationToken::new()).unwrap();
+        assert_eq!(parents.len(), 2);
+        assert_eq!(parents[&local[0]].as_slice(), &local[1..2]);
+        assert_eq!(parents[&local[1]].as_slice(), &[remote]);
+    }
 
     #[test]
     fn indexed_linear_drift_does_not_materialize_each_commit() {

@@ -299,12 +299,12 @@ pub(crate) fn tab_tracking(
 }
 
 /// Commits on no remote branch for the tips the last branch listing asked
-/// about, valid for the remote tips and shallow boundary they were counted
-/// against. Replaced on every listing, so it never outgrows the branch list.
+/// about, valid for the remote tips, replacement refs and shallow boundary
+/// they were counted against. Each listing replaces the previous entries.
 type UnpushedCache = std::sync::Mutex<Option<git_ops::UnpushedCounts>>;
 
-/// Each branch tip's committer date. A commit never changes, so an entry stays
-/// right; replaced on every listing with the tips it asked about.
+/// Each branch tip's committer date keyed by the effective commit after
+/// replacement. Each listing replaces the previous entries.
 type TipTimeCache = std::sync::Mutex<rustc_hash::FxHashMap<gix::ObjectId, i64>>;
 
 /// Each tag's creation time, by the object its ref names: the tag object, or

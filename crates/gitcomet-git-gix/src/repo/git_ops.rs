@@ -5,7 +5,7 @@ use super::remotes::{
 };
 use super::{
     BranchTrackingConfigCacheEntry, DivergenceCache, GixRepo, ShallowSnapshot, TipTimeCache,
-    UnpushedCache, object_id_from_commit_id, repo_file_stamp, with_object_cache,
+    UnpushedCache, object_id_from_commit_id, repo_file_stamp,
 };
 use crate::refs::files::{cached_commit_id, try_collect_loose_local_branches_fast};
 use crate::util::GitOutput;
@@ -164,9 +164,25 @@ impl GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<Vec<Branch>> {
         let mut branches = self.list_branches_unmeasured(cancellation)?;
-        let repo = self.repo();
-        fill_tip_times_best_effort(&repo, &self.tip_time_cache, &mut branches);
-        measure_unpushed_best_effort(&repo, &self.unpushed_cache, &mut branches);
+        let repo = self.repo_with_current_replacements()?;
+        let git_history = crate::refs::requires_git_history(&repo, Some(cancellation))?;
+        let replaced = git_history
+            || (!repo.objects.ignore_replacements
+                && repo.objects.store_ref().replacements().next().is_some());
+        fill_tip_times_best_effort(
+            &repo,
+            &self.tip_time_cache,
+            &mut branches,
+            replaced,
+            cancellation,
+        );
+        measure_unpushed_best_effort(
+            &repo,
+            &self.unpushed_cache,
+            &mut branches,
+            git_history,
+            cancellation,
+        );
         Ok(branches)
     }
 
@@ -277,9 +293,7 @@ impl GixRepo {
     pub(super) fn list_ref_metadata_impl(
         &self,
     ) -> Result<std::sync::Arc<FxHashMap<String, RefMetadata>>> {
-        // Metadata is a function of the refs and their (immutable) commits, so
-        // the namespace fingerprint is an exact cache key.
-        let repo = self.repo();
+        let repo = self.repo_with_current_config()?;
         let fingerprint = ref_namespace_fingerprint(&repo)?;
         if let Some(hit) = self
             .ref_metadata_cache
@@ -337,14 +351,19 @@ pub(super) fn hash_reference_identity(
     }
 }
 
-/// Fingerprint of every branch and remote-tracking ref (tags excluded, as
-/// `for-each-ref refs/heads refs/remotes` excludes them).
+/// A replacement changes the displayed commit without moving the branch.
 fn ref_namespace_fingerprint(repo: &gix::Repository) -> Result<u64> {
     use std::hash::Hasher as _;
     let refs = crate::refs::view(repo).map_err(|e| {
         Error::new(ErrorKind::Backend(format!("gix references: {e}"))).with_source(e)
     })?;
     let mut hasher = rustc_hash::FxHasher::default();
+    let prefix = crate::refs::replacement_prefix(repo);
+    if repo.config_snapshot().boolean("core.useReplaceRefs") != Some(false) {
+        for reference in refs.prefixed(&prefix)? {
+            hash_reference_identity(&mut hasher, &mut reference?);
+        }
+    }
     for iter in [
         refs.local_branches().map_err(|e| {
             Error::new(ErrorKind::Backend(format!("gix local_branches: {e}"))).with_source(e)
@@ -618,6 +637,8 @@ fn fill_tip_times_best_effort(
     repo: &gix::Repository,
     cache: &TipTimeCache,
     branches: &mut [Branch],
+    replaced: bool,
+    cancellation: &CancellationToken,
 ) {
     // Taken out so the reads run unlocked; a listing racing this one reads
     // its tips again, which is harmless.
@@ -630,6 +651,14 @@ fn fill_tip_times_best_effort(
     for branch in branches.iter_mut() {
         let Some(tip) = object_id_from_commit_id(&branch.target, repo.object_hash()) else {
             continue;
+        };
+        let tip = if replaced {
+            let Ok(id) = crate::refs::resolve_replacement(repo, tip, cancellation) else {
+                continue;
+            };
+            id
+        } else {
+            tip
         };
         let seconds = known
             .get(&tip)
@@ -660,6 +689,8 @@ fn measure_unpushed_best_effort(
     repo: &gix::Repository,
     cache: &UnpushedCache,
     branches: &mut [Branch],
+    git_history: bool,
+    cancellation: &CancellationToken,
 ) {
     let unmeasured = |branch: &Branch| {
         branch.upstream.is_none() && branch.publication == BranchPublication::NotMeasured
@@ -680,6 +711,11 @@ fn measure_unpushed_best_effort(
         use std::hash::{Hash as _, Hasher as _};
         let mut hasher = rustc_hash::FxHasher::default();
         remote_tips.hash(&mut hasher);
+        if !repo.objects.ignore_replacements {
+            for entry in repo.objects.store_ref().replacements() {
+                entry.hash(&mut hasher);
+            }
+        }
         hasher.finish()
     };
     let tip_of = |branch: &Branch| object_id_from_commit_id(&branch.target, repo.object_hash());
@@ -698,7 +734,9 @@ fn measure_unpushed_best_effort(
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .take();
     let mut by_tip: FxHashMap<gix::ObjectId, usize> = previous
-        .filter(|old| old.remote_fingerprint == remote_fingerprint && old.shallow == shallow)
+        .filter(|old| {
+            !git_history && old.remote_fingerprint == remote_fingerprint && old.shallow == shallow
+        })
         .map(|old| {
             tips.iter()
                 .filter_map(|tip| Some((*tip, *old.by_tip.get(tip)?)))
@@ -711,7 +749,7 @@ fn measure_unpushed_best_effort(
         .copied()
         .collect();
     if !missing.is_empty()
-        && let Ok(counts) = count_unpushed(&with_object_cache(repo), &missing, &remote_tips)
+        && let Ok(counts) = count_unpushed(repo, &missing, &remote_tips, git_history, cancellation)
     {
         by_tip.extend(counts);
     }
@@ -719,6 +757,10 @@ fn measure_unpushed_best_effort(
         if let Some(&commits) = tip_of(branch).and_then(|tip| by_tip.get(&tip)) {
             branch.publication = BranchPublication::Unpushed { commits };
         }
+    }
+    // Neither legacy grafts nor reftable replacements are in the store key.
+    if git_history {
+        return;
     }
     *cache
         .lock()
@@ -737,30 +779,30 @@ fn count_unpushed(
     repo: &gix::Repository,
     tips: &[gix::ObjectId],
     remote_tips: &[gix::ObjectId],
+    git_history: bool,
+    cancellation: &CancellationToken,
 ) -> Result<FxHashMap<gix::ObjectId, usize>> {
-    let walk = repo
-        .rev_walk(tips.iter().copied())
-        .with_hidden(remote_tips.iter().copied())
-        .all()
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix rev_walk: {e}"))))?;
-    let mut unpushed: FxHashMap<gix::ObjectId, gix::traverse::commit::ParentIds> =
-        FxHashMap::default();
-    for info in walk {
-        let info =
-            info.map_err(|e| Error::new(ErrorKind::Backend(format!("gix rev_walk item: {e}"))))?;
-        unpushed.insert(info.id, info.parent_ids);
-        if unpushed.len() >= DIVERGENCE_COUNT_CAP {
-            return Err(Error::new(ErrorKind::Backend(format!(
-                "more than {DIVERGENCE_COUNT_CAP} commits are on no remote branch"
-            ))));
+    if git_history {
+        let root = repo.workdir().unwrap_or_else(|| repo.git_dir());
+        let count = |tips: &[&str]| super::divergence::git_count(root, tips, true, cancellation);
+        let mut counts = FxHashMap::default();
+        if let Some(remote) = count(&[])? {
+            for &tip in tips {
+                if let Some(n) = count(&[&tip.to_string()])?.and_then(|n| n.checked_sub(remote))
+                    && n < DIVERGENCE_COUNT_CAP
+                {
+                    counts.insert(tip, n);
+                }
+            }
         }
+        return Ok(counts);
     }
-
+    let unpushed = super::divergence::unpushed_parents(repo, tips, remote_tips, cancellation)?;
     let mut seen = rustc_hash::FxHashSet::default();
     let mut pending = Vec::new();
-    Ok(tips
-        .iter()
+    tips.iter()
         .map(|&tip| {
+            cancellation.check_cancelled()?;
             seen.clear();
             pending.clear();
             pending.push(tip);
@@ -772,9 +814,9 @@ fn count_unpushed(
                     pending.extend(parents.iter().copied());
                 }
             }
-            (tip, seen.len())
+            Ok((tip, seen.len()))
         })
-        .collect())
+        .collect()
 }
 
 /// Every remote branch's commit, sorted and deduplicated.

@@ -3,6 +3,8 @@ use gitcomet_core::domain::{HeadTracking, Upstream};
 use gitcomet_core::history_perf::{Work, capture, count};
 use gitcomet_core::services::{GitBackend, GitRepository};
 
+mod publication;
+
 fn tracking_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let root = tempfile::tempdir().unwrap();
     let remote = root.path().join("remote");
