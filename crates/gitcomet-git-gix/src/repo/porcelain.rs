@@ -2,8 +2,8 @@ use super::GixRepo;
 use super::remotes::tracking_refs_for_remote_branch;
 use crate::util::{
     bytes_to_text_preserving_utf8, git_command_failed_error, git_command_failed_error_with_id,
-    git_workdir_cmd_for, path_buf_from_git_bytes, run_git_raw_output, run_git_simple,
-    run_git_simple_with_paths, validate_hex_commit_id, validate_ref_like_arg,
+    git_index_write_cmd_for, path_buf_from_git_bytes, run_git_raw_output, run_git_simple,
+    run_git_with_paths, validate_hex_commit_id, validate_ref_like_arg,
 };
 use gitcomet_core::domain::{CommitId, FileStatusKind, StashEntry, Upstream};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
@@ -433,10 +433,6 @@ impl StashUntrackedRestoreConflicts {
     }
 }
 
-fn paths_may_conflict_on_restore(left: &Path, right: &Path) -> bool {
-    left.starts_with(right) || right.starts_with(left)
-}
-
 fn tree_entry_fingerprints(
     repo: &gix::Repository,
     tree: &gix::Tree<'_>,
@@ -689,7 +685,7 @@ impl GixRepo {
         }
 
         // `new_name` is HEAD here: git refuses `-M`, so reset it in place instead.
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("checkout")
             .arg("--no-track")
             .arg("-B")
@@ -705,7 +701,7 @@ impl GixRepo {
                     "branch '{old_name}' is unexpectedly still checked out here"
                 ))));
             }
-            let mut cmd = git_workdir_cmd_for(&path);
+            let mut cmd = git_index_write_cmd_for(&path);
             cmd.arg("checkout").arg("--detach");
             run_git_simple(cmd, "git checkout --detach")?;
         }
@@ -789,7 +785,7 @@ impl GixRepo {
     pub(super) fn checkout_branch_impl(&self, name: &str) -> Result<()> {
         validate_ref_like_arg(name, "branch name")?;
 
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         // The trailing `--` makes `name` a branch or nothing: without it a
         // branch that no longer exists falls back to restoring a file of that
         // name and silently discards its edits.
@@ -811,7 +807,7 @@ impl GixRepo {
         validate_ref_like_arg(name, "branch name")?;
         validate_ref_like_arg(target.as_ref(), "branch target")?;
 
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("checkout")
             .arg("--no-track")
             .arg("-B")
@@ -838,7 +834,7 @@ impl GixRepo {
         };
         let tracking_ref = self.live_tracking_ref(&upstream, "git checkout --track")?;
 
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("checkout")
             .arg("--track")
             .arg(match mode {
@@ -872,13 +868,13 @@ impl GixRepo {
     pub(super) fn checkout_commit_impl(&self, id: &CommitId) -> Result<()> {
         validate_hex_commit_id(id)?;
 
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("checkout").arg(id.as_ref());
         run_git_simple(cmd, "git checkout <commit>")
     }
 
     pub(super) fn stash_create_impl(&self, message: &str, include_untracked: bool) -> Result<()> {
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("stash").arg("push");
         if include_untracked {
             cmd.arg("-u");
@@ -902,7 +898,7 @@ impl GixRepo {
     pub(super) fn stash_apply_impl(&self, commit: &CommitId) -> Result<()> {
         let stash = self.stash_object_id(commit)?;
         let preflight = self.stash_apply_preflight(stash);
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("-c")
             .arg("core.quotePath=false")
             .arg("stash")
@@ -967,7 +963,7 @@ impl GixRepo {
         // Git implicitly drops a stash named by position, even when a
         // checkout hook has changed which entry occupies that position.
         let stash = self.stash_object_id(commit)?;
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("stash")
             .arg("branch")
             .arg(name)
@@ -977,7 +973,12 @@ impl GixRepo {
 
     pub(super) fn stage_impl(&self, paths: &[&Path]) -> Result<()> {
         if paths.is_empty() {
-            return run_git_simple_with_paths(&self.spec.workdir, "git add", &["add", "-A"], paths);
+            return run_git_with_paths(
+                || self.git_index_write_cmd(),
+                "git add",
+                &["add", "-A"],
+                paths,
+            );
         }
         // As a pathspec, a file's path also names everything under a directory
         // that replaced it, so `git add` would add that directory's files too.
@@ -986,15 +987,20 @@ impl GixRepo {
         let (deletions, others): (Vec<&Path>, Vec<&Path>) =
             paths.iter().partition(|path| replaced.contains(*path));
         if !deletions.is_empty() {
-            run_git_simple_with_paths(
-                &self.spec.workdir,
+            run_git_with_paths(
+                || self.git_index_write_cmd(),
                 "git rm --cached",
                 &["rm", "--cached", "--quiet"],
                 &deletions,
             )?;
         }
         if !others.is_empty() {
-            run_git_simple_with_paths(&self.spec.workdir, "git add", &["add", "-A"], &others)?;
+            run_git_with_paths(
+                || self.git_index_write_cmd(),
+                "git add",
+                &["add", "-A"],
+                &others,
+            )?;
         }
         Ok(())
     }
@@ -1179,11 +1185,11 @@ impl GixRepo {
         let stash_commit = resolve_stash_commit(&repo, stash)?;
         let tracked_change_paths = stash_tracked_change_paths(&repo, &stash_commit)?;
 
-        let would_overwrite_worktree_changes = tracked_change_paths.iter().any(|restore_path| {
-            worktree_overwrite_blockers
-                .iter()
-                .any(|dirty_path| paths_may_conflict_on_restore(dirty_path, restore_path))
-        });
+        let would_overwrite_worktree_changes = super::status::overlapping_index_path(
+            &tracked_change_paths,
+            &worktree_overwrite_blockers,
+        )
+        .is_some();
 
         Ok(StashApplyPreflight {
             would_overwrite_worktree_changes,
@@ -1223,8 +1229,8 @@ impl GixRepo {
                     conflict.display()
                 ))));
             }
-            run_git_simple_with_paths(
-                &self.spec.workdir,
+            run_git_with_paths(
+                || self.git_index_write_cmd(),
                 "git reset HEAD",
                 &["reset", "HEAD"],
                 paths,
@@ -1236,7 +1242,7 @@ impl GixRepo {
                 // A bare `git reset` would also end a conflict-free operation
                 // in progress (a resolved merge, a stopped revert).
                 if conflicted.is_empty() && !self.operation_state_on_disk()? {
-                    let mut cmd = self.git_workdir_cmd();
+                    let mut cmd = self.git_index_write_cmd();
                     cmd.arg("reset");
                     return run_git_simple(cmd, "git reset");
                 }
@@ -1253,7 +1259,7 @@ impl GixRepo {
                 return reset_paths(&staged_paths);
             }
 
-            let mut cmd = self.git_workdir_cmd();
+            let mut cmd = self.git_index_write_cmd();
             cmd.arg("rm").arg("--cached").arg("-r").arg("--").arg(".");
             return run_git_simple(cmd, "git rm --cached -r");
         }
@@ -1272,8 +1278,8 @@ impl GixRepo {
             requested.extend(sources.iter().map(PathBuf::as_path));
             reset_paths(&requested)
         } else {
-            run_git_simple_with_paths(
-                &self.spec.workdir,
+            run_git_with_paths(
+                || self.git_index_write_cmd(),
                 "git rm --cached",
                 &["rm", "--cached"],
                 &requested,
@@ -1289,7 +1295,7 @@ impl GixRepo {
         hooks: GitHooks,
     ) -> Result<()> {
         let merge_in_progress = self.merge_in_progress_for_commit()?;
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("commit");
         if amend {
             self.refuse_amending_annex_adjustment()?;
@@ -1515,7 +1521,7 @@ fn build_untracked_conflict_markers(current: &str, stashed: &str) -> String {
 mod tests {
     use super::{
         GixRepo, StashUntrackedRestoreConflicts, build_untracked_conflict_markers,
-        path_blocks_untracked_restore, paths_may_conflict_on_restore, stash_apply_failure_id,
+        path_blocks_untracked_restore, stash_apply_failure_id,
         untracked_restore_conflict_paths_from_output,
     };
     use gitcomet_core::error::GitFailureId;
@@ -1646,23 +1652,23 @@ mod tests {
     }
 
     #[test]
-    fn paths_may_conflict_on_restore_matches_equal_or_prefix_related_paths() {
-        assert!(paths_may_conflict_on_restore(
-            Path::new("a.txt"),
-            Path::new("a.txt"),
-        ));
-        assert!(paths_may_conflict_on_restore(
-            Path::new("docs"),
-            Path::new("docs/a.txt"),
-        ));
-        assert!(paths_may_conflict_on_restore(
-            Path::new("docs/a.txt"),
-            Path::new("docs"),
-        ));
-        assert!(!paths_may_conflict_on_restore(
-            Path::new("docs/a.txt"),
-            Path::new("docs/b.txt"),
-        ));
+    fn a_restore_overlaps_an_equal_path_or_one_inside_the_other() {
+        let set = |paths: &[&str]| -> rustc_hash::FxHashSet<PathBuf> {
+            paths.iter().map(PathBuf::from).collect()
+        };
+        let overlaps = |restored: &[&str], dirty: &[&str]| {
+            super::super::status::overlapping_index_path(&set(restored), &set(dirty)).is_some()
+        };
+        assert!(overlaps(&["a.txt"], &["a.txt"]));
+        assert!(overlaps(&["docs/a.txt"], &["docs"]));
+        assert!(overlaps(&["docs"], &["docs/a.txt"]));
+        assert!(overlaps(&["x", "deep/er/file.txt"], &["y", "deep"]));
+        assert!(!overlaps(&["docs/a.txt"], &["docs/b.txt"]));
+        // A shared name prefix is not a shared directory.
+        assert!(!overlaps(&["docs2/a.txt"], &["docs"]));
+        assert!(!overlaps(&["docs"], &["docs2/a.txt"]));
+        assert!(!overlaps(&[], &["a.txt"]));
+        assert!(!overlaps(&["a.txt"], &[]));
     }
 
     #[test]

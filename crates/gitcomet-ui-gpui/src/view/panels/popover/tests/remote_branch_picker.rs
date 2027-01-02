@@ -581,6 +581,8 @@ fn navigating_a_cached_branch_picker_does_not_copy_every_ref(cx: &mut gpui::Test
     use super::super::branch_picker;
 
     const N: usize = 4096;
+    // The checkout picker's rows rebuild when the minute turns.
+    let _minute = super::super::rows_cache::HeldDateBucket::hold();
     let repo_id = RepoId(1);
     let branch = "feature/current";
     let mut repo = tracked_repo(repo_id);
@@ -616,14 +618,12 @@ fn navigating_a_cached_branch_picker_does_not_copy_every_ref(cx: &mut gpui::Test
             ));
         };
         navigate();
-        // Allocation tracking is process-wide. Concurrent tests can
-        // inflate a sample, so use the quietest of several warm passes.
-        let mut fewest = u64::MAX;
-        for _ in 0..5 {
-            let (_, metrics) = crate::perf_alloc::measure_allocations(navigate);
-            fewest = fewest.min(metrics.alloc_ops);
-        }
-        assert!(fewest < 200, "{fewest} allocations to navigate one row");
+        let (_, metrics) = crate::perf_alloc::measure_allocations(navigate);
+        assert!(
+            metrics.alloc_ops < 200,
+            "{} allocations to navigate one row",
+            metrics.alloc_ops
+        );
     });
 }
 

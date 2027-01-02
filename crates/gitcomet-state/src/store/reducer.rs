@@ -919,6 +919,9 @@ fn reduce_inner(
         Msg::OpenRepoFromExternalDrop(path) => {
             repo_management::open_repo_from_external_drop(inputs, id_alloc, state, path)
         }
+        Msg::OpenRepoThenUpdateSubmodules(path) => {
+            repo_management::open_repo_then_update_submodules(inputs, id_alloc, state, path)
+        }
         Msg::AcknowledgeRepoOpenFailures { through_revision } => {
             if state
                 .repo_open_failures
@@ -1290,8 +1293,13 @@ fn reduce_inner(
         Msg::BrowseRepositoryAtCommit { repo_id, commit_id } => {
             effects::browse_repository_at_commit(state, repo_id, commit_id)
         }
-        Msg::RevealCommit { repo_id, reference } => {
-            effects::reveal_commit(state, repo_id, reference)
+        Msg::RevealCommit {
+            repo_id,
+            reference,
+            request,
+        } => effects::reveal_commit(state, repo_id, reference, request),
+        Msg::CommitOutsideLog { repo_id, commit_id } => {
+            effects::commit_outside_log(inputs, state, repo_id, commit_id)
         }
         Msg::FinishCommitReveal { repo_id } => effects::finish_commit_reveal(state, repo_id),
         Msg::ResolveCommitLookup {
@@ -1534,7 +1542,7 @@ fn reduce_inner(
                 force,
             }]
         }
-        Msg::CloneRepo { url, dest } => repo_management::clone_repo(state, url, dest),
+        Msg::CloneRepo { request } => repo_management::clone_repo(state, request),
         Msg::AbortCloneRepo { dest } => repo_management::abort_clone_repo(state, dest),
         Msg::ExportPatch {
             repo_id,

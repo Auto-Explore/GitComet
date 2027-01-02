@@ -825,7 +825,7 @@ fn gitignore_change_reinit_unwatches_newly_ignored_dir() {
     let mut gitignore = load_gitignore_rules(&workdir);
 
     // vendor/ is not yet ignored, so the initial setup watches it.
-    let (initial, _, _rx) = gitignore.start_watcher(&workdir);
+    let (initial, _) = gitignore.start_watcher(&workdir);
     assert!(
         gitignore
             .state
@@ -840,7 +840,7 @@ fn gitignore_change_reinit_unwatches_newly_ignored_dir() {
     fs::write(workdir.join(".gitignore"), "vendor/\n").expect("write .gitignore");
     drop(initial);
     gitignore = load_gitignore_rules(&workdir);
-    let (_watcher, _, monitor_rx) = gitignore.start_watcher(&workdir);
+    let (watcher, _) = gitignore.start_watcher(&workdir);
     assert!(
         !gitignore
             .state
@@ -850,8 +850,7 @@ fn gitignore_change_reinit_unwatches_newly_ignored_dir() {
         "rebuilding after the ignore edit must drop vendor/ from the watched set"
     );
 
-    std::thread::sleep(Duration::from_millis(300));
-    while monitor_rx.try_recv().is_ok() {}
+    watcher.events.ready(&workdir);
 
     // Churn under the now-ignored vendor/ and make one real edit under the tracked src/.
     for i in 0..20 {
@@ -861,30 +860,17 @@ fn gitignore_change_reinit_unwatches_newly_ignored_dir() {
         )
         .expect("write vendor churn");
     }
-    fs::write(workdir.join("src").join("main.rs"), b"fn main() {}").expect("write src file");
+    let file = workdir.join("src/main.rs");
+    fs::write(&file, b"fn main() {}").expect("write src file");
 
-    std::thread::sleep(Duration::from_secs(1));
-    let mut vendor_events = 0usize;
-    let mut saw_src = false;
-    while let Ok(msg) = monitor_rx.try_recv() {
-        if let MonitorMsg::Event(Ok(event)) = msg {
-            for path in &event.paths {
-                if path.starts_with(workdir.join("vendor")) {
-                    vendor_events += 1;
-                }
-                saw_src |= path.starts_with(workdir.join("src"));
-            }
-        }
-    }
-
+    let events = watcher.events.collect(vec![file], Duration::from_secs(1));
+    let vendor = workdir.join("vendor");
     assert!(
-        saw_src,
-        "a real edit under the tracked src/ must still be delivered"
-    );
-    assert_eq!(
-        vendor_events, 0,
-        "vendor/ is now gitignored; re-initiating the watches must unwatch it so its churn \
-         produces no events (got {vendor_events})"
+        events
+            .iter()
+            .flat_map(|event| &event.paths)
+            .all(|path| !path.starts_with(&vendor)),
+        "newly ignored vendor directory still generated events: {events:?}"
     );
 }
 

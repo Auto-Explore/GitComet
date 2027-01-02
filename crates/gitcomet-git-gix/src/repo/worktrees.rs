@@ -1,6 +1,6 @@
 use super::GixRepo;
 use crate::util::{
-    git_workdir_cmd_for, path_buf_from_git_bytes, run_git_capture_bytes_cancellable,
+    git_index_write_cmd_for, path_buf_from_git_bytes, run_git_capture_bytes_cancellable,
     run_git_with_output, validate_ref_like_arg,
 };
 use gitcomet_core::domain::{CommitId, Worktree};
@@ -87,7 +87,7 @@ impl GixRepo {
         path: &Path,
         checkout: &WorktreeCheckout,
     ) -> Result<CommandOutput> {
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         let label = match checkout {
             WorktreeCheckout::Existing { reference } => {
                 push_worktree_args(&mut cmd, &["add"], path, Some(reference))?
@@ -154,7 +154,7 @@ impl GixRepo {
     }
 
     pub(super) fn detach_worktree_head_impl(&self, path: &Path) -> Result<CommandOutput> {
-        let mut cmd = git_workdir_cmd_for(path);
+        let mut cmd = git_index_write_cmd_for(path);
         cmd.arg("checkout").arg("--detach");
         run_git_with_output(cmd, "git checkout --detach")
     }

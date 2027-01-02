@@ -29,6 +29,7 @@ tempfile = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+socket2 = { workspace = true }
 gitcomet-core = { workspace = true, features = ["test-support"] }
 gitcomet-git-gix = { workspace = true, features = ["test-support"] }
 gitcomet-state = { workspace = true, features = ["test-support"] }

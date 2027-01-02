@@ -512,6 +512,40 @@ fn metadata_output_observes_attached_cancellation_before_spawn() {
 }
 
 #[test]
+fn a_command_cancelled_while_its_credentials_are_looked_up_is_never_started() {
+    fn cancelled_during_the_lookup(run: impl FnOnce(Command, &CancellationToken) -> Error) {
+        const WORKDIR: &str = "/work/cancelled-during-lookup";
+        let cancellation = CancellationToken::new();
+        let cancelling = cancellation.clone();
+        let _installed =
+            gitcomet_core::test_support::git_credentials::install(Some(Arc::new(move |request| {
+                if matches!(
+                    request.target,
+                    GitCredentialTarget::Repository(workdir) if workdir == Path::new(WORKDIR)
+                ) {
+                    cancelling.cancel();
+                }
+                gitcomet_core::auth::provided::GitCredentialAnswer::default()
+            })));
+        let mut fetch = Command::new("gitcomet-command-that-must-not-be-spawned");
+        fetch.args(["-C", WORKDIR, "fetch"]);
+
+        let error = run(fetch, &cancellation);
+
+        assert!(matches!(error.kind(), ErrorKind::Cancelled), "{error:?}");
+    }
+
+    cancelled_during_the_lookup(|fetch, cancellation| {
+        run_git_background_output(fetch, "git fetch", cancellation)
+            .expect_err("the fetch was cancelled")
+    });
+    cancelled_during_the_lookup(|fetch, cancellation| {
+        run_git_parsed_stdout_cancellable(fetch, "git fetch", false, cancellation, |_| Ok(()))
+            .expect_err("the fetch was cancelled")
+    });
+}
+
+#[test]
 fn run_git_with_output_failure_preserves_structured_details() {
     let err = run_git_with_output(failing_command_with_streams(), "git synthetic")
         .expect_err("expected failing command");
@@ -1387,6 +1421,118 @@ fn repository_config_cannot_reenable_the_ext_protocol() {
     );
 }
 
+/// A committed `f` with an unstaged edit, in a repository whose config names
+/// a file monitor program that leaves `marker` behind when Git starts it.
+fn repo_with_file_monitor_marker() -> (tempfile::TempDir, PathBuf) {
+    let repo = tempfile::tempdir().expect("tempdir");
+    crate::test_support::init_test_repo(repo.path());
+    crate::test_support::write_file(repo.path(), "f", "one\n");
+    git_success(repo.path(), &["add", "f"]);
+    git_success(repo.path(), &["commit", "--quiet", "-m", "f"]);
+    crate::test_support::write_file(repo.path(), "f", "one\ntwo\n");
+
+    let marker =
+        gitcomet_core::test_support::git_fixture::configure_file_monitor_marker(repo.path());
+    (repo, marker)
+}
+
+#[test]
+fn workdir_commands_do_not_start_a_file_monitor_the_repository_configures() {
+    let (repo, marker) = repo_with_file_monitor_marker();
+    for (args, expected) in [
+        (&["status", "--porcelain"][..], 0),
+        (&["diff", "--quiet"], 1),
+        (&["diff-tree", "-r", "HEAD"], 0),
+        (&["ls-files", "--modified"], 0),
+        (&["check-attr", "--all", "--", "f"], 0),
+        (&["blame", "--porcelain", "--", "f"], 0),
+    ] {
+        let output = git_workdir_cmd_for(repo.path())
+            .args(args)
+            .output()
+            .expect("run git");
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!marker.exists(), "git {args:?} started the file monitor");
+    }
+
+    // The marker is able to appear: the same command starts the monitor when
+    // it is built to keep it.
+    let output = git_index_write_cmd_for(repo.path())
+        .args(["status", "--porcelain"])
+        .output()
+        .expect("run git");
+    assert!(output.status.success());
+    assert!(marker.exists());
+}
+
+fn repo_with_touched_file() -> tempfile::TempDir {
+    let repo = tempfile::tempdir().expect("tempdir");
+    crate::test_support::init_test_repo(repo.path());
+    crate::test_support::write_file(repo.path(), "f", "one\n");
+    git_success(repo.path(), &["add", "f"]);
+    git_success(repo.path(), &["commit", "--quiet", "-m", "f"]);
+    // Same content at another time: Git has to read the file to see that it
+    // is unchanged, and would record the new time in the index.
+    crate::test_support::set_file_mtime(
+        repo.path().join("f"),
+        filetime::FileTime::from_unix_time(1_000_000_000, 0),
+    )
+    .expect("set the file time");
+    repo
+}
+
+#[test]
+fn workdir_status_leaves_the_index_file_alone() {
+    let repo = repo_with_touched_file();
+    let index = repo.path().join(".git/index");
+    let recorded = std::fs::read(&index).expect("read the index");
+
+    let status = git_workdir_cmd_for(repo.path())
+        .env("GIT_OPTIONAL_LOCKS", "1")
+        .args(["status", "--porcelain"])
+        .output()
+        .expect("run git status");
+    assert!(status.status.success());
+    assert_eq!(String::from_utf8_lossy(&status.stdout), "");
+    assert_eq!(std::fs::read(&index).expect("read the index"), recorded);
+
+    // Let Git take optional locks even if the test runner disabled them.
+    let status = git_index_write_cmd_for(repo.path())
+        .env("GIT_OPTIONAL_LOCKS", "1")
+        .args(["status", "--porcelain"])
+        .status()
+        .expect("run git status");
+    assert!(status.success());
+    assert_ne!(std::fs::read(&index).expect("read the index"), recorded);
+}
+
+#[test]
+fn only_display_diffs_disable_index_refresh() {
+    let repo = repo_with_touched_file();
+    let index = repo.path().join(".git/index");
+    let recorded = std::fs::read(&index).unwrap();
+    let mut display = git_workdir_cmd_for(repo.path());
+    push_display_diff_flags(&mut display);
+    let patch = display.arg("diff").output().unwrap();
+    assert!(patch.status.success());
+    assert!(patch.stdout.is_empty());
+    assert_eq!(std::fs::read(&index).unwrap(), recorded);
+
+    // This checks the default answer only. A plain diff may refresh the
+    // index despite --no-optional-locks, so decision diffs use the writer.
+    let names = git_workdir_cmd_for(repo.path())
+        .args(["diff", "--name-only"])
+        .output()
+        .unwrap();
+    assert!(names.status.success());
+    assert!(names.stdout.is_empty());
+}
+
 #[test]
 fn configure_git_auth_prompt_sets_username_password_env() {
     let askpass = create_askpass_script().expect("askpass script creation");
@@ -1807,6 +1953,54 @@ fn process_group_liveness_ignores_unreaped_zombies() {
     );
 }
 
+/// Bash holds back TERM while it forks: the shell exits, and the program that
+/// it started after the listing was taken runs on without the signal.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_started_during_the_liveness_scan_keeps_the_group_alive() {
+    const GIT: i32 = 10;
+    let state_and_group = |pid| match pid {
+        1 => Some(('S', 1)),
+        10 | 11 => Some(('Z', GIT)),
+        12 => Some(('S', GIT)),
+        _ => None,
+    };
+    let listings = [vec![1, 10, 11], vec![1, 10, 11, 12]];
+
+    let mut taken = listings.iter().cloned();
+    assert_eq!(
+        process_group_has_live_member_in(GIT, || taken.next(), state_and_group),
+        Some(true),
+        "the program that the exited shell started is still running"
+    );
+    assert_eq!(
+        process_group_has_live_member_in(GIT, || Some(listings[0].clone()), state_and_group),
+        Some(false),
+        "a second listing without anything new ends the scan"
+    );
+}
+
+/// Members that start one another and exit show a new exited member in every
+/// listing. The caller's grace period ends only between two scans.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_liveness_scan_ends_while_members_keep_exiting() {
+    const GIT: i32 = 10;
+    let listings = std::cell::Cell::new(0);
+    let process_ids = || {
+        let listing = listings.replace(listings.get() + 1);
+        // A scan that goes on is stopped here: it would never end by itself.
+        (listing < 100).then(|| vec![GIT, GIT + 1 + listing])
+    };
+
+    assert_eq!(
+        process_group_has_live_member_in(GIT, process_ids, |_| Some(('Z', GIT))),
+        Some(true),
+        "a member that exited since the listing before ran until then"
+    );
+    assert_eq!(listings.get(), 2, "one listing confirms the other");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn process_tree_termination_returns_promptly_past_unreaped_zombies() {
@@ -1865,6 +2059,39 @@ fn process_tree_termination_keeps_the_group_grace_when_the_leader_exits() {
         elapsed >= GIT_PROCESS_TERMINATE_GRACE.saturating_sub(Duration::from_millis(100)),
         "termination returned after {elapsed:?}, before TERM-resistant descendants received the final KILL"
     );
+}
+
+/// A scan of the processes cannot see a member that was started while it ran
+/// by a parent that is gone already. Cancelling still leaves none running.
+#[cfg(unix)]
+#[test]
+fn process_group_termination_ends_a_member_that_the_scan_did_not_see() {
+    use rustix::process::{Pid, Signal, kill_process_group};
+    use std::io::BufRead as _;
+
+    let mut cmd = shell_command(
+        "trap 'exit 0' TERM; (trap '' TERM; echo ready; sleep 30) & while :; do sleep 1; done",
+    );
+    configure_git_process_tree(&mut cmd);
+    cmd.stdout(std::process::Stdio::piped());
+    let mut child = cmd.spawn().expect("synthetic process group should start");
+    let group = Pid::from_raw(child.id() as i32).expect("group id should be a valid pid");
+    let mut ready = String::new();
+    std::io::BufReader::new(child.stdout.take().expect("piped output"))
+        .read_line(&mut ready)
+        .expect("the member that ignores TERM should report in");
+
+    let result = terminate_process_group_and_wait(&mut child, |_| false);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while process_group_has_live_member(group) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let outlived = process_group_has_live_member(group);
+    let _ = kill_process_group(group, Signal::KILL);
+    result.expect("process-group termination should reap the leader");
+    assert_eq!(ready, "ready\n");
+    assert!(!outlived, "a member that ignores TERM kept running");
 }
 
 #[test]

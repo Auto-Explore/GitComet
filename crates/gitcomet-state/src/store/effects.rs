@@ -1011,11 +1011,10 @@ pub(super) fn schedule_effect(
             repo_actions::schedule_delete_branches(executor, repos, msg_tx, repo_id, names, force);
         }
         Effect::CloneRepo {
-            url,
-            dest,
+            request,
             remote_url_policy,
             auth,
-        } => clone::schedule_clone_repo(executor, msg_tx, url, dest, remote_url_policy, auth),
+        } => clone::schedule_clone_repo(executor, msg_tx, request, remote_url_policy, auth),
         Effect::Stage { repo_id, request } => {
             repo_actions::schedule_stage(executor, repos, msg_tx, repo_id, request)
         }

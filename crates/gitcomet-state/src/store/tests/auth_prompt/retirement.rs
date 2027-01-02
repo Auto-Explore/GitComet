@@ -57,7 +57,6 @@ fn challenge(repo_id: RepoId) -> Msg {
 
 #[test]
 fn closing_releases_owned_prompts_and_validation() {
-    let _lock = super::super::staged_auth_test_lock();
     for close in close_actions() {
         let (mut repos, mut state) = setup();
         let ids = AtomicU64::new(4);
@@ -132,7 +131,6 @@ fn closing_releases_owned_prompts_and_validation() {
 
 #[test]
 fn a_late_challenge_cannot_claim_the_prompt_after_close() {
-    let _lock = super::super::staged_auth_test_lock();
     for close in close_actions() {
         let (mut repos, mut state) = setup();
         let ids = AtomicU64::new(4);
@@ -155,8 +153,11 @@ fn closing_preserves_surviving_and_clone_prompts() {
             command: RepoCommandKind::Push,
         },
         AuthRetryOperation::Clone {
-            url: "https://example.com/repo".into(),
-            dest: "/new".into(),
+            request: crate::model::CloneRequest {
+                url: "https://example.com/repo".into(),
+                dest: "/new".into(),
+                options: Default::default(),
+            },
         },
     ] {
         for close in close_actions() {

@@ -261,7 +261,6 @@ fn a_partial_push_names_its_commit_and_a_refusal_shows_as_the_error() {
 
 #[test]
 fn a_sign_in_failure_retries_the_same_request_with_the_credentials() {
-    let _lock = super::super::staged_auth_test_lock();
     let (mut repos, ids, mut state) = setup();
     finish(
         &mut repos,

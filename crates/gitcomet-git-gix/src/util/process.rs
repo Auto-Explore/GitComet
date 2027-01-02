@@ -87,18 +87,58 @@ pub(crate) fn push_literal_pathspec_file(cmd: &mut Command, pathspec_file: &Path
         .arg(arg);
 }
 
-/// Global flags for a read-only `git diff` or `show` that may compare against
-/// the worktree; without them git writes refreshed stat data to the index.
-pub(crate) fn push_read_only_diff_flags(cmd: &mut Command) {
-    cmd.args(["--no-optional-locks", "-c", "diff.autoRefreshIndex=false"]);
-    disable_fsmonitor(cmd);
+/// For a `git diff` that is only shown: without it Git writes refreshed stat
+/// data to the index. With it, `--name-only` and `--raw` also list a file
+/// whose stat data alone moved, so a diff that decides something must not
+/// use it.
+pub(crate) fn push_display_diff_flags(cmd: &mut Command) {
+    cmd.args(["-c", "diff.autoRefreshIndex=false"]);
 }
 
-pub(crate) fn disable_fsmonitor(cmd: &mut Command) {
-    cmd.args(["-c", "core.fsmonitor=false"]);
+const DISABLE_FSMONITOR: &str = "core.fsmonitor=false";
+
+/// gix starts clean and process filters itself, outside our Git command.
+/// A filter such as Git LFS may read the index through Git. Append the
+/// equivalent of `git -c` to inherited settings for the whole filter script.
+pub(crate) fn guard_read_filter(command: &[u8]) -> Vec<u8> {
+    // Let gix launch simple commands like `git-lfs filter-process` directly
+    // on Windows. Compound scripts need the export for every command.
+    let simple = command
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || b" -_./".contains(b));
+    let prefix = if simple && std::env::var_os("GIT_CONFIG_PARAMETERS").is_none() {
+        format!(r#"GIT_CONFIG_PARAMETERS="'{DISABLE_FSMONITOR}'" GIT_OPTIONAL_LOCKS=0 "#)
+    } else {
+        format!(
+            r#"export GIT_CONFIG_PARAMETERS="${{GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }}'{DISABLE_FSMONITOR}'" GIT_OPTIONAL_LOCKS=0; "#
+        )
+    };
+    let mut guarded = prefix.into_bytes();
+    guarded.extend_from_slice(command);
+    guarded
 }
 
+/// `git -C <workdir>` for a command that leaves the checkout's index alone.
+///
+/// `core.fsmonitor` can name a program, and a repository's own config can set
+/// it, so looking at a repository must not start it. Off, Git checks the
+/// files itself. `--no-optional-locks` keeps `status` from writing the index,
+/// which would drop the monitor's data from it. Neither flag changes what a
+/// command answers.
 pub(crate) fn git_workdir_cmd_for(workdir: &Path) -> Command {
+    let mut cmd = git_index_write_cmd_for(workdir);
+    cmd.args(["--no-optional-locks", "-c", DISABLE_FSMONITOR]);
+    cmd
+}
+
+/// `git -C <workdir>` for a command that rewrites a checkout's index: stage,
+/// commit, checkout, reset, stash, merge, rebase, `write-tree`, a git-lfs or
+/// git-annex checkout and the like.
+///
+/// The file monitor stays as configured: switched off, Git would drop its
+/// data from the index it writes, and these commands already run the
+/// repository's hooks and filters.
+pub(crate) fn git_index_write_cmd_for(workdir: &Path) -> Command {
     let mut cmd = git_command();
     if super::background::background_git_enabled() {
         credentials_without_prompts(&mut cmd);
@@ -115,25 +155,18 @@ pub(super) fn command_may_require_auth(cmd: &Command) -> bool {
     // which also obtains its passphrase through askpass. Git LFS and git-annex
     // reach their servers through Git's credentials.
     git_subcommand(cmd, false).is_some_and(|(subcommand, _)| {
-        matches!(
-            subcommand,
-            "clone"
-                | "fetch"
-                | "pull"
-                | "push"
-                | "submodule"
-                | "ls-remote"
-                | "commit"
-                | "commit-tree"
-                | "tag"
-                | "merge"
-                | "rebase"
-                | "cherry-pick"
-                | "revert"
-                | "am"
-                | "lfs"
-                | "annex"
-        )
+        subcommand_reaches_a_server(subcommand)
+            || matches!(
+                subcommand,
+                "commit"
+                    | "commit-tree"
+                    | "tag"
+                    | "merge"
+                    | "rebase"
+                    | "cherry-pick"
+                    | "revert"
+                    | "am"
+            )
     })
 }
 
@@ -450,8 +483,8 @@ impl GitChild {
 
 /// Report whether a process group still holds a member that can run.
 ///
-/// `kill(-pgid, 0)` — what `test_kill_process_group` performs — also succeeds
-/// for zombies, and a descendant that outlives our leader is reparented to the
+/// On Linux, `kill(-pgid, 0)` — what `test_kill_process_group` performs — also
+/// succeeds for zombies, and a descendant that outlives our leader goes to the
 /// init process, which in a container frequently never reaps (GitHub Actions
 /// runs job containers with `tail -f /dev/null` as init). Such a zombie answers
 /// the signal probe forever and would keep every cancellation waiting out the
@@ -481,29 +514,58 @@ pub(super) fn process_group_has_live_member(pgid: rustix::process::Pid) -> bool 
 /// trusting the signal probe rather than declaring a group finished that an
 /// unreadable, filtered, or racing `/proc` merely failed to show.
 #[cfg(target_os = "linux")]
-pub(super) fn proc_process_group_has_live_member(pgid: i32) -> Option<bool> {
-    let mut saw_member = false;
-    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<i32>().ok())
-        else {
-            continue;
-        };
-        let Some((state, group)) = proc_process_state_and_group(pid) else {
-            // The process exited mid-scan, or its stat line is unreadable.
-            continue;
-        };
-        if group != pgid {
-            continue;
+fn proc_process_group_has_live_member(pgid: i32) -> Option<bool> {
+    process_group_has_live_member_in(pgid, proc_process_ids, proc_process_state_and_group)
+}
+
+/// [`proc_process_group_has_live_member`] over any process table.
+///
+/// A listing does not show what a member starts after it. Bash holds back TERM
+/// while it forks, so it can start a program after the listing and be gone
+/// when its own state is read, and that program never got the signal. What an
+/// exited member started is in the next listing, so the group is finished only
+/// when a second listing names no member that the first did not show exited.
+/// A member that exited in between ran until then, and the caller asks again.
+#[cfg(target_os = "linux")]
+pub(super) fn process_group_has_live_member_in(
+    pgid: i32,
+    mut process_ids: impl FnMut() -> Option<Vec<i32>>,
+    state_and_group: impl Fn(i32) -> Option<(char, i32)>,
+) -> Option<bool> {
+    let mut exited = Vec::new();
+    for _ in 0..2 {
+        let mut members = Vec::new();
+        for pid in process_ids()? {
+            let Some((state, group)) = state_and_group(pid) else {
+                // The process exited mid-scan, or its stat line is unreadable.
+                continue;
+            };
+            if group != pgid {
+                continue;
+            }
+            if state != 'Z' && state != 'X' {
+                return Some(true);
+            }
+            members.push(pid);
         }
-        if state != 'Z' && state != 'X' {
-            return Some(true);
+        if members.iter().all(|pid| exited.contains(pid)) {
+            return (!exited.is_empty()).then_some(false);
         }
-        saw_member = true;
+        exited = members;
     }
-    saw_member.then_some(false)
+    Some(true)
+}
+
+/// The ids of the processes that `/proc` shows now.
+#[cfg(target_os = "linux")]
+fn proc_process_ids() -> Option<Vec<i32>> {
+    Some(
+        std::fs::read_dir("/proc")
+            .ok()?
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .collect(),
+    )
 }
 
 /// Read the process state and process-group id out of `/proc/<pid>/stat`.
@@ -525,38 +587,7 @@ pub(super) fn terminate_process_tree_and_wait(
 ) -> io::Result<std::process::ExitStatus> {
     #[cfg(unix)]
     {
-        use rustix::process::{Pid, Signal, kill_process_group};
-
-        if let Some(pid) = Pid::from_raw(child.id() as i32) {
-            let _ = kill_process_group(pid, Signal::TERM);
-            let deadline = Instant::now() + GIT_PROCESS_TERMINATE_GRACE;
-            let mut leader_status = None;
-            loop {
-                if leader_status.is_none() {
-                    leader_status = child.try_wait()?;
-                }
-                // The process-group leader can exit before a TERM-resistant
-                // hook descendant. Keep managing the group until nothing in it
-                // can run instead of using the leader's status as a proxy.
-                if !process_group_has_live_member(pid) {
-                    return match leader_status {
-                        Some(status) => Ok(status),
-                        None => child.wait(),
-                    };
-                }
-                if Instant::now() >= deadline {
-                    let _ = kill_process_group(pid, Signal::KILL);
-                    break;
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-            if let Some(status) = leader_status {
-                return Ok(status);
-            }
-        } else {
-            let _ = child.kill();
-        }
-        child.wait()
+        terminate_process_group_and_wait(child, process_group_has_live_member)
     }
 
     #[cfg(windows)]
@@ -572,6 +603,51 @@ pub(super) fn terminate_process_tree_and_wait(
     {
         let _ = child.kill();
         child.wait()
+    }
+}
+
+/// Ends the process group that `child` leads: with TERM, and with KILL once
+/// `has_live_member` finds none or the grace period is over. KILL also ends a
+/// member that `has_live_member` could not see: a program that was started
+/// during the search by a parent that is gone since.
+#[cfg(unix)]
+pub(super) fn terminate_process_group_and_wait(
+    child: &mut std::process::Child,
+    has_live_member: impl Fn(rustix::process::Pid) -> bool,
+) -> io::Result<std::process::ExitStatus> {
+    use rustix::process::{Pid, Signal, kill_process_group};
+
+    let Some(group) = Pid::from_raw(child.id() as i32) else {
+        let _ = child.kill();
+        return child.wait();
+    };
+    let _ = kill_process_group(group, Signal::TERM);
+    let deadline = Instant::now() + GIT_PROCESS_TERMINATE_GRACE;
+    let mut leader_status = None;
+    loop {
+        if leader_status.is_none() {
+            leader_status = child.try_wait()?;
+        }
+        // The leader can exit before a TERM-resistant hook descendant, so wait
+        // for the group and not for its leader.
+        if !has_live_member(group) || Instant::now() >= deadline {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    // Linux signals the whole group at once. macOS can miss a program that a
+    // member is just starting, so repeat KILL there until it finds nobody. It
+    // finds no zombies, so the leader needs no reaping first.
+    let deadline = Instant::now() + GIT_PROCESS_TERMINATE_GRACE;
+    while kill_process_group(group, Signal::KILL).is_ok()
+        && cfg!(not(target_os = "linux"))
+        && Instant::now() < deadline
+    {
+        thread::sleep(Duration::from_millis(10));
+    }
+    match leader_status {
+        Some(status) => Ok(status),
+        None => child.wait(),
     }
 }
 
@@ -703,36 +779,70 @@ pub(super) fn run_command_with_timeout_auth(
     )
 }
 
-/// The askpass helper and staged auth for a command that may prompt.
-struct AskpassContext {
-    script: gitcomet_core::auth::askpass::AskPassScript,
-    auth: Option<PromptAuth>,
+/// The askpass helper and staged auth for a command that may prompt, and
+/// the credentials an extension provided for it.
+struct CommandCredentials {
+    prompt: Option<(
+        gitcomet_core::auth::askpass::AskPassScript,
+        Option<PromptAuth>,
+    )>,
+    provided: Option<ProvidedGitCredentials>,
 }
 
-impl AskpassContext {
-    fn configure(cmd: &mut Command, allow_auth: bool) -> Result<Option<Self>> {
-        if !command_may_require_auth(cmd) {
-            return Ok(None);
-        }
-        let auth = if allow_auth { command_git_auth() } else { None };
-        let script = create_askpass_script()
-            .map_err(|error| Error::from(error).with_context("create Git askpass helper", None))?;
-        configure_git_auth_prompt(cmd, auth.as_ref(), &script);
-        Ok(Some(Self { script, auth }))
+impl CommandCredentials {
+    fn configure(
+        cmd: &mut Command,
+        allow_auth: bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Self>> {
+        let workdir = git_invocation(cmd, false)
+            .and_then(|invocation| invocation.directory.map(Path::to_path_buf));
+        let credentials = git_credential_source(cmd, || {
+            workdir.as_deref().is_some_and(crate::repository_uses_lfs)
+        });
+        let prompt = if command_may_require_auth(cmd) {
+            let auth = if allow_auth { command_git_auth() } else { None };
+            let script = create_askpass_script().map_err(|error| {
+                Error::from(error).with_context("create Git askpass helper", None)
+            })?;
+            configure_git_auth_prompt(cmd, auth.as_ref(), &script);
+            Some((script, auth))
+        } else {
+            None
+        };
+        let provided = match (credentials, workdir.as_deref()) {
+            (Some(credentials), Some(workdir)) => credentials.provide(
+                cmd,
+                &GitCredentialRequest::new(GitCredentialTarget::Repository(workdir), cancelled),
+                prompt.as_ref().and_then(|(_, auth)| auth.as_ref()),
+            )?,
+            _ => None,
+        };
+        Ok((prompt.is_some() || provided.is_some()).then_some(Self { prompt, provided }))
     }
 
     /// The command's auth outcome; appends the host prompt git saw and, when
     /// a passphrase was asked for, its trailer to `stderr`.
-    fn finish(&self, stderr: &mut Vec<u8>, success: bool) -> AuthOutcome {
-        let outcome = resolve_auth_outcome(self.auth.as_ref(), &self.script, stderr, success);
-        append_host_prompt_to_stderr(stderr, &self.script);
+    fn finish(&self, stdout: &[u8], stderr: &mut Vec<u8>, success: bool) -> AuthOutcome {
+        let Some((script, auth)) = &self.prompt else {
+            if let Some(provided) = &self.provided {
+                provided.note_failure(stdout, stderr, success);
+            }
+            return AuthOutcome::NotRequested;
+        };
+        let outcome = resolve_auth_outcome(auth.as_ref(), script, stderr, success);
+        let outcome = match &self.provided {
+            Some(provided) => provided.finish(outcome, stdout, stderr, success),
+            None => outcome,
+        };
+        append_host_prompt_to_stderr(stderr, script);
         // On a failure with another cause, such as a pull refused for local
         // changes, a passphrase trailer would mislead.
         if matches!(
             outcome,
             AuthOutcome::NeedsInput(_) | AuthOutcome::Rejected(_)
         ) {
-            append_passphrase_prompt_to_stderr(stderr, &self.script);
+            append_passphrase_prompt_to_stderr(stderr, script);
         }
         outcome
     }
@@ -768,7 +878,12 @@ fn run_command_with_timeout_auth_activity(
     };
     let trace2 = Trace2Monitor::start(&mut cmd, activity, &liveness);
     let lfs_progress = LfsProgressMonitor::start(&mut cmd, activity, &liveness);
-    let askpass_context = AskpassContext::configure(&mut cmd, allow_auth)?;
+    let command_credentials = CommandCredentials::configure(&mut cmd, allow_auth, &|| {
+        command_cancellation_requested(
+            cancellation,
+            operation.as_ref().map(GitOperationContext::cancellation),
+        )
+    })?;
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     // Meters stream to the operation's progress; the captured stderr reads as
     // it would without them.
@@ -824,10 +939,10 @@ fn run_command_with_timeout_auth_activity(
     drop(lfs_progress);
     timing.stage("trace-finish");
 
-    let auth_outcome = askpass_context
+    let auth_outcome = command_credentials
         .as_ref()
         .map_or(AuthOutcome::NotRequested, |context| {
-            context.finish(&mut stderr, status.success())
+            context.finish(&stdout, &mut stderr, status.success())
         });
 
     if cancelled {
@@ -1027,6 +1142,24 @@ where
     )
 }
 
+/// Hands the command's output to `parse_stdout` as it comes, for output too
+/// large to hold. The usual silence deadline applies.
+pub(crate) fn run_git_parsed_stdout<T, F>(cmd: Command, label: &str, parse_stdout: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce(ActivityReader<ChildStdout>) -> Result<T> + Send + 'static,
+{
+    run_git_parsed_stdout_maybe_cancellable(
+        cmd,
+        label,
+        false,
+        None,
+        None,
+        git_command_timeout(),
+        parse_stdout,
+    )
+}
+
 pub(crate) fn run_git_parsed_stdout_cancellable<T, F>(
     cmd: Command,
     label: &str,
@@ -1076,7 +1209,12 @@ where
     )?;
     let liveness = LivenessClock::new();
     let trace2 = Trace2Monitor::start(&mut cmd, operation.as_ref(), &liveness);
-    let askpass_context = AskpassContext::configure(&mut cmd, true)?;
+    let command_credentials = CommandCredentials::configure(&mut cmd, true, &|| {
+        command_cancellation_requested(
+            cancellation,
+            operation.as_ref().map(GitOperationContext::cancellation),
+        )
+    })?;
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
     timing.stage("prepare");
@@ -1128,10 +1266,10 @@ where
     }
     timing.stage("trace-finish");
 
-    let auth_outcome = askpass_context
+    let auth_outcome = command_credentials
         .as_ref()
         .map_or(AuthOutcome::NotRequested, |context| {
-            context.finish(&mut stderr, status.success())
+            context.finish(b"", &mut stderr, status.success())
         });
 
     if cancelled {
@@ -1198,8 +1336,9 @@ pub(super) fn command_path_budget_len(path: &Path) -> usize {
     }
 }
 
-pub(crate) fn run_git_simple_with_paths(
-    workdir: &Path,
+/// Run a Git command over literal paths in batches that fit a command line.
+pub(crate) fn run_git_with_paths(
+    make_command: impl Fn() -> Command,
     label: &str,
     args: &[&str],
     paths: &[&Path],
@@ -1208,7 +1347,7 @@ pub(crate) fn run_git_simple_with_paths(
     const MAX_PATHS_PER_CMD: usize = 1024;
 
     let run_batch = |batch: &[&Path]| -> Result<()> {
-        let mut cmd = git_workdir_cmd_for(workdir);
+        let mut cmd = make_command();
         cmd.args(args);
         if !batch.is_empty() {
             push_literal_paths(&mut cmd, batch);

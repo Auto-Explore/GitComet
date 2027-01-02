@@ -24,6 +24,7 @@ mod commit_diff_header;
 mod commit_signature;
 mod comparison;
 mod conflict_base_checkout;
+mod file_monitor;
 mod git_cli_scoreboard;
 mod git_flow;
 mod git_flow_finish;
@@ -44,6 +45,8 @@ mod operation_identity;
 mod operation_lease_guard;
 mod patch;
 mod pathspec_api_guard;
+#[cfg(unix)]
+mod provided_credentials;
 mod ref_name_confusion;
 mod refs;
 mod refs_api_guard;
@@ -65,9 +68,4 @@ mod upstream;
 mod upstream_divergence;
 mod worktrees;
 
-// Staged auth and cached passphrases are process-wide: hold this while staging
-// or clearing either.
-pub(crate) fn auth_test_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|error| error.into_inner())
-}
+pub(crate) use gitcomet_core::test_support::child_test::in_isolated_auth_test;

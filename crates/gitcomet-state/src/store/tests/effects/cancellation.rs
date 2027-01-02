@@ -113,69 +113,19 @@ fn signature_work_survives_repo_load_cancellation_and_does_not_use_primary_worke
     }
 }
 
-fn write_deterministic_blob(path: &Path, total_bytes: usize) {
-    use std::io::Write as _;
-
-    let mut file = std::fs::File::create(path).expect("blob file should be creatable");
-    let mut remaining = total_bytes;
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut buf = [0u8; 8192];
-
-    while remaining > 0 {
-        for byte in &mut buf {
-            state ^= state << 7;
-            state ^= state >> 9;
-            state = state.wrapping_mul(0x2545_f491_4f6c_dd1d);
-            *byte = (state >> 24) as u8;
-        }
-
-        let chunk_len = remaining.min(buf.len());
-        file.write_all(&buf[..chunk_len])
-            .expect("blob chunk should be writable");
-        remaining -= chunk_len;
-    }
-}
-
-fn local_file_url(path: &Path) -> String {
-    let normalized = path.to_string_lossy().replace('\\', "/");
-    if normalized.starts_with('/') {
-        format!("file://{normalized}")
-    } else {
-        format!("file:///{normalized}")
-    }
-}
-
 #[test]
 fn clone_repo_effect_abort_removes_partially_created_destination() {
-    struct Backend;
-    impl GitBackend for Backend {
-        fn open(&self, _path: &Path) -> std::result::Result<Arc<dyn GitRepository>, Error> {
-            Err(Error::new(ErrorKind::Unsupported("test backend")))
-        }
-    }
-
-    const LARGE_BLOB_BYTES: usize = 64 * 1024 * 1024;
-
-    let temp = tempfile::tempdir().expect("tempdir");
-    let src = temp.path().join("src");
+    // Git creates the destination before connecting. Withhold the remote's
+    // response so even the fastest clone is still in progress at cancellation.
+    let remote = smol::block_on(smol::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let url = format!("git://{}/repo.git", remote.local_addr().unwrap());
+    let temp = tempfile::tempdir().unwrap();
     let dest = temp.path().join("dest");
-    std::fs::create_dir_all(&src).expect("source dir");
-
-    run_git(&src, &["init"]);
-    run_git(&src, &["config", "user.email", "you@example.com"]);
-    run_git(&src, &["config", "user.name", "You"]);
-    run_git(&src, &["config", "commit.gpgsign", "false"]);
-    write_deterministic_blob(&src.join("payload.bin"), LARGE_BLOB_BYTES);
-    run_git(&src, &["add", "payload.bin"]);
-    run_git(
-        &src,
-        &["-c", "commit.gpgsign=false", "commit", "-m", "init"],
-    );
 
     let executor = super::super::executor::TaskExecutor::new(1);
-    let backend: Arc<dyn GitBackend> = Arc::new(Backend);
-    let mut repos: RepositoryRuntimes = Default::default();
-    let (msg_tx, msg_rx) = std::sync::mpsc::channel::<Msg>();
+    let backend: Arc<dyn GitBackend> = Arc::new(FailingBackend);
+    let mut repos = RepositoryRuntimes::default();
+    let (msg_tx, msg_rx) = std::sync::mpsc::channel();
 
     schedule_effect_for_test(
         &executor,
@@ -184,66 +134,38 @@ fn clone_repo_effect_abort_removes_partially_created_destination() {
         &mut repos,
         msg_tx.clone(),
         Effect::CloneRepo {
-            url: local_file_url(&src),
-            dest: dest.clone(),
+            request: crate::model::CloneRequest {
+                url,
+                dest: dest.clone(),
+                options: Default::default(),
+            },
             remote_url_policy: Default::default(),
             auth: None,
         },
     );
 
-    let start = Instant::now();
-    let mut abort_sent = false;
-    let mut saw_finished_err = false;
-    let mut saw_open_repo = false;
+    let (connection, _) = smol::block_on(smol::future::or(remote.accept(), async {
+        smol::Timer::after(gitcomet_core::test_support::IO_TIMEOUT).await;
+        panic!("git clone did not connect to the test remote");
+    }))
+    .expect("accept clone connection");
+    assert!(dest.join(".git").is_dir(), "expected a partial clone");
 
-    while start.elapsed() < Duration::from_secs(30) {
-        if !abort_sent && dest.exists() {
-            schedule_effect_for_test(
-                &executor,
-                &executor,
-                &backend,
-                &mut repos,
-                msg_tx.clone(),
-                Effect::Control(ControlEffect::AbortCloneRepo { dest: dest.clone() }),
-            );
-            abort_sent = true;
-        }
+    schedule_effect_for_test(
+        &executor,
+        &executor,
+        &backend,
+        &mut repos,
+        msg_tx,
+        Effect::Control(ControlEffect::AbortCloneRepo { dest: dest.clone() }),
+    );
+    drop(connection);
 
-        let msg = match msg_rx.recv_timeout(Duration::from_millis(10)) {
-            Ok(m) => m,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(e) => panic!("channel closed: {e:?}"),
-        };
-
-        match msg {
-            Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-                dest: finished_dest,
-                result,
-                ..
-            }) if finished_dest == dest => {
-                assert!(abort_sent, "clone finished before abort could be sent");
-                let err = result.expect_err("aborted clone should not succeed");
-                // A plain abort, unless removing the partial clone failed.
-                assert!(
-                    matches!(err.kind(), ErrorKind::Cancelled)
-                        || err.to_string().contains("clone aborted"),
-                    "unexpected abort error: {err}"
-                );
-                saw_finished_err = true;
-                break;
-            }
-            Msg::OpenRepo(path) if path == dest => {
-                saw_open_repo = true;
-            }
-            _ => {}
-        }
-    }
-
-    assert!(abort_sent, "did not send abort request");
-    assert!(saw_finished_err, "did not observe CloneRepoFinished error");
+    let err = recv_clone_result(&msg_rx, &dest).expect_err("aborted clone should not succeed");
+    executor.join();
     assert!(
-        !saw_open_repo,
-        "aborted clone should not open the repository"
+        matches!(err.kind(), ErrorKind::Cancelled),
+        "unexpected abort error: {err}"
     );
     assert!(
         !dest.exists(),

@@ -282,12 +282,20 @@ impl DiffWrapByteRange {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) struct DiffTextWrapSlice {
     pub(in crate::view) wrap_ix: usize,
-    pub(in crate::view) wrap_columns: usize,
+    pub(in crate::view) primary_is_last: bool,
+    pub(in crate::view) secondary_is_last: bool,
     pub(in crate::view) primary_range: DiffWrapByteRange,
     pub(in crate::view) secondary_range: DiffWrapByteRange,
 }
 
 impl DiffTextWrapSlice {
+    fn is_last_for_region(self, region: DiffTextRegion) -> bool {
+        match region {
+            DiffTextRegion::Inline | DiffTextRegion::SplitLeft => self.primary_is_last,
+            DiffTextRegion::SplitRight => self.secondary_is_last,
+        }
+    }
+
     pub(in crate::view) fn range_for_region(self, region: DiffTextRegion) -> Range<usize> {
         match region {
             DiffTextRegion::Inline | DiffTextRegion::SplitLeft => self.primary_range.range(),
@@ -1183,34 +1191,65 @@ struct WorktreePreviewRowPrepaintState {
     blame: Option<BlameColumn>,
 }
 
-/// Width of one wrapped diff-text column, measured in `editor_font_family`.
-///
-/// The family must be passed in rather than taken from the ambient text style:
-/// wrap columns are computed while the diff pane builds its element tree, which
-/// is before the rows container pushes `.font_family(editor_font)` onto the
-/// window text style stack. `window.text_style()` still resolves to the
-/// proportional UI font at that point, and measuring the `W` sample there
-/// overestimates the column width by ~1.5x (IBM Plex Sans `W` is 0.891em vs
-/// Lilex 0.600em), so every line wrapped at about two thirds of the width it
-/// actually had.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(in crate::view) struct DiffWrapMetrics {
+    pub(in crate::view) tab_width: usize,
+    pub(in crate::view) column: Pixels,
+    pub(in crate::view) font_size: Pixels,
+    font_hash: u64,
+}
+
+impl DiffWrapMetrics {
+    pub(in crate::view) fn columns(self, width: Pixels) -> usize {
+        ((f32::from(width) / f32::from(self.column)).floor() as usize).max(1)
+    }
+
+    #[cfg(test)]
+    pub(in crate::view) fn monospace(tab_width: usize) -> Self {
+        Self {
+            tab_width,
+            column: px(1.0),
+            font_size: px(1.0),
+            font_hash: 0,
+        }
+    }
+}
+
+pub(in crate::view) fn diff_text_wrap_metrics(
+    window: &mut Window,
+    editor_font_family: impl Into<gpui::SharedString>,
+    editor_font_size_px: u32,
+    tab_width: usize,
+) -> (DiffWrapMetrics, gpui::TextRun) {
+    let mut style = diff_text_style(window);
+    style.font_family = editor_font_family.into();
+    let font_size = crate::ui_scale::design_px_from_window(editor_font_size_px as f32, window);
+    let sample = DIFF_TEXT_WRAP_WIDTH_SAMPLE;
+    let run = style.to_run(sample.len());
+    let width = window
+        .text_system()
+        .layout_line(sample, font_size, std::slice::from_ref(&run))
+        .width;
+    let mut hasher = FxHasher::default();
+    run.font.hash(&mut hasher);
+    let metrics = DiffWrapMetrics {
+        tab_width,
+        column: (width / sample.len() as f32).max(px(1.0)),
+        font_size,
+        font_hash: hasher.finish(),
+    };
+    (metrics, run)
+}
+
+#[cfg(test)]
 pub(in crate::view) fn diff_text_wrap_char_width(
     window: &mut Window,
     editor_font_family: impl Into<gpui::SharedString>,
     editor_font_size_px: u32,
 ) -> Pixels {
-    let mut style = diff_text_style(window);
-    style.font_family = editor_font_family.into();
-    let font_size = crate::ui_scale::design_px_from_window(editor_font_size_px as f32, window);
-    let run = style.to_run(DIFF_TEXT_WRAP_WIDTH_SAMPLE.len());
-    let layout =
-        window
-            .text_system()
-            .shape_line(DIFF_TEXT_WRAP_WIDTH_SAMPLE.into(), font_size, &[run]);
-    if DIFF_TEXT_WRAP_WIDTH_SAMPLE.is_empty() {
-        px(1.0)
-    } else {
-        (layout.width / DIFF_TEXT_WRAP_WIDTH_SAMPLE.len() as f32).max(px(1.0))
-    }
+    diff_text_wrap_metrics(window, editor_font_family, editor_font_size_px, 4)
+        .0
+        .column
 }
 
 fn px_2(window: &Window) -> Pixels {
@@ -1374,8 +1413,8 @@ fn paint_selectable_diff_text(
 ) {
     let base_style = diff_text_base_style(window, base_fg);
     let row_extra = diff_row_text_extra(numbers, ui_scale_percent, theme, window);
+    let streamed_spec = streamed_spec.filter(|spec| should_stream_diff_text(Some(spec)));
     let mut total_text_len = streamed_spec
-        .filter(|spec| should_stream_diff_text(Some(spec)))
         .map(|spec| streamed_drawn_len(&spec.raw_text, reveal_whitespace_chars))
         .unwrap_or_else(|| text.len());
     let source_text_len = offset_map
@@ -1394,22 +1433,19 @@ fn paint_selectable_diff_text(
 
     let mut streamed_styled = None;
     let mut streamed_slice_range = None;
-    let mut streamed_slice_is_wrap = false;
+    let streamed_slice_is_wrap = streamed_spec.is_some() && wrap.is_some();
     let mut streamed_visible_slice_len = 0;
     let mut paint_x = bounds.left();
     let mut hitbox_cell_width = None;
     let mut pending_prepared_syntax = false;
 
-    let (layout_key, layout, shaped_new, required_row_w) = if let Some(spec) =
-        streamed_spec.filter(|spec| should_stream_diff_text(Some(spec)))
-    {
+    let (layout_key, layout, shaped_new, required_row_w) = if let Some(spec) = streamed_spec {
         let cell_width =
             streamed_diff_text_ascii_cell_width(&base_style, metrics.font_size, window);
         let clip_bounds = window.content_mask().bounds;
         let overscan_columns = STREAMED_DIFF_TEXT_OVERSCAN_COLUMNS.max(spec.query.as_ref().len());
         let wrap_range = wrap.map(|wrap| wrap.range_for_region(region));
-        streamed_slice_is_wrap = wrap_range.is_some();
-        let slice_range = wrap_range.clone().unwrap_or_else(|| {
+        let slice_range = wrap_range.unwrap_or_else(|| {
             streamed_diff_text_visible_slice_range(
                 bounds,
                 clip_bounds,
@@ -1428,6 +1464,7 @@ fn paint_selectable_diff_text(
             spec.raw_text.len(),
             total_text_len,
             reveal_whitespace_chars,
+            wrap.is_none_or(|wrap| wrap.is_last_for_region(region)),
         );
         total_text_len = prepared.total_display_len;
         streamed_visible_slice_len = prepared.visible_source_len;
@@ -1444,7 +1481,7 @@ fn paint_selectable_diff_text(
             window,
             cx,
         );
-        paint_x = if wrap_range.is_some() {
+        paint_x = if streamed_slice_is_wrap {
             bounds.left()
         } else {
             bounds.left() + cell_width * resolved_slice_range.start as f32
@@ -1801,7 +1838,11 @@ impl RowTextEnd {
                     let range = wrap.range_for_region(self.region);
                     range.start.min(len)..range.end.min(len)
                 });
-                let cells = streamed_text_cells(len, range, self.reveal_whitespace_chars);
+                let include_eol = self.reveal_whitespace_chars
+                    && self
+                        .wrap
+                        .is_none_or(|wrap| wrap.is_last_for_region(self.region));
+                let cells = streamed_text_cells(len, range, include_eol);
                 (cell_width * cells as f32, None)
             }
             None => {

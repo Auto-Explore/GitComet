@@ -22,6 +22,8 @@ pub enum Slot {
     Details,
     BottomPanel,
     RepositoryTabs,
+    /// Home's lists.
+    Home,
 }
 
 impl Slot {
@@ -38,6 +40,7 @@ impl Slot {
         Self::Details,
         Self::BottomPanel,
         Self::RepositoryTabs,
+        Self::Home,
     ];
 
     pub const fn mask(self) -> u64 {

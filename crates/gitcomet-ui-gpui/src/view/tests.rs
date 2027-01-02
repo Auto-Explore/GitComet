@@ -219,6 +219,22 @@ fn command_palette_is_open(
     cx.update(|_window, app| view.read(app).command_palette_open)
 }
 
+/// Whether the Clone dialog is open, and what its address field holds.
+fn clone_dialog(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) -> (bool, String) {
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    cx.update(|_window, app| {
+        let host = view.read(app).popover_host.read(app);
+        (
+            host.is_kind_open(&PopoverKind::CloneRepo),
+            host.clone_address_for_test(app),
+        )
+    })
+}
+
 fn available_git_runtime_state() -> GitRuntimeState {
     GitRuntimeState {
         preference: GitExecutablePreference::SystemPath,
@@ -367,6 +383,7 @@ mod extension_views;
 mod extensions;
 mod focused_diff_host;
 mod grouped_repo_tabs;
+mod home_listed_repositories;
 mod hosted_file_lists;
 mod hosted_panes;
 mod hosted_progress;

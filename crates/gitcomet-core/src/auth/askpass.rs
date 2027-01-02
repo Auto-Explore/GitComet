@@ -2,7 +2,7 @@
 //! clone effect.
 //!
 //! Git and SSH run an askpass helper to obtain credentials without a TTY.
-//! GitComet stages the user's credentials in [`super::stage_git_auth`] and
+//! GitComet stages the user's credentials with [`super::ScopedStagedGitAuth`] and
 //! hands them to the helper through environment variables, so secrets never
 //! appear on a command line. Prompt text the helper echoes back to its log
 //! files records whether each request received a response. Independently
@@ -452,7 +452,20 @@ fn credential_prompt_pair(
     challenge_prompt: &str,
     username: Option<&str>,
 ) -> Option<(String, String)> {
-    let prompt = challenge_prompt.trim_end();
+    let (scheme, host_and_path) = prompted_address_and_path(challenge_prompt)?;
+    let username_prompt = format!("Username for '{scheme}://{host_and_path}': ");
+    let password_prompt = match username.filter(|username| !username.is_empty()) {
+        Some(username) => format!(
+            "Password for '{scheme}://{}@{host_and_path}': ",
+            crate::url_encoding::encode_component(username)
+        ),
+        None => format!("Password for '{scheme}://{host_and_path}': "),
+    };
+    Some((username_prompt, password_prompt))
+}
+
+pub(super) fn prompted_address_and_path(prompt: &str) -> Option<(&str, &str)> {
+    let prompt = prompt.trim_end();
     let url = prompt
         .strip_prefix("Username for '")
         .or_else(|| prompt.strip_prefix("Password for '"))?
@@ -463,15 +476,7 @@ fn credential_prompt_pair(
         Some(at) => &rest[at + 1..],
         None => rest,
     };
-    let username_prompt = format!("Username for '{scheme}://{host_and_path}': ");
-    let password_prompt = match username.filter(|username| !username.is_empty()) {
-        Some(username) => format!(
-            "Password for '{scheme}://{}@{host_and_path}': ",
-            crate::url_encoding::encode_component(username)
-        ),
-        None => format!("Password for '{scheme}://{host_and_path}': "),
-    };
-    Some((username_prompt, password_prompt))
+    Some((scheme, host_and_path))
 }
 
 /// OpenSSH names the host and the address it reached, `'github.com

@@ -16,6 +16,33 @@ pub(super) struct PresentedHistory {
     height: Pixels,
 }
 
+/// What a scroll offset rests on: a commit, or a worktree row some rows above
+/// its commit.
+pub(super) struct ViewportAnchor<'a> {
+    pub visible_ix: usize,
+    pub commit: CommitId,
+    worktree_path: Option<&'a std::path::Path>,
+    rows_to_commit: usize,
+}
+
+impl ViewportAnchor<'_> {
+    /// The top row that keeps this anchor in place in `plan`. If its worktree
+    /// row is gone, the commit, now at `commit_ix`, stays where it was.
+    pub(super) fn list_ix(
+        &self,
+        plan: &HistoryListPlan,
+        repo: &RepoState,
+        commit_ix: Option<usize>,
+    ) -> Option<usize> {
+        self.worktree_path
+            .and_then(|path| worktree_row_list_ix(plan, Some(repo), path))
+            .or_else(|| {
+                let commit = plan.list_ix_for_visible(commit_ix?);
+                Some(commit.saturating_sub(self.rows_to_commit))
+            })
+    }
+}
+
 /// An append preserves the drawn edge, even if its projection is still building.
 pub(super) fn extends_history_page(shown: &LogPage, live: &LogPage) -> bool {
     let len = shown.commits.len();
@@ -28,6 +55,58 @@ pub(super) fn extends_history_page(shown: &LogPage, live: &LogPage) -> bool {
 }
 
 impl HistoryView {
+    /// At the very top, follow new rows. Otherwise, resolve the offset against
+    /// the rows it was drawn with, whatever has loaded since. Rows drawn for
+    /// another scope still name the right commit, or one not listed.
+    pub(super) fn viewport_anchor(&self, top: usize, within: f64) -> Option<ViewportAnchor<'_>> {
+        if top == 0 && within == 0.0 {
+            return None;
+        }
+        let row_in = |plan: &HistoryListPlan| {
+            let (visible_ix, worktree_ix) = match plan.row_at(top)? {
+                HistoryListRow::WorkingTreeSummary => return None,
+                HistoryListRow::Commit { visible_ix } => (visible_ix, None),
+                HistoryListRow::WorktreeUncommitted {
+                    visible_ix,
+                    worktree_ix,
+                } => (visible_ix, Some(worktree_ix)),
+            };
+            let rows_to_commit = plan.list_ix_for_visible(visible_ix) - top;
+            Some((visible_ix, worktree_ix, rows_to_commit))
+        };
+        if let Some(shown) = &self.indexed.presentation {
+            let (visible_ix, worktree_ix, rows_to_commit) = row_in(&self.indexed.plan)?;
+            return Some(ViewportAnchor {
+                visible_ix,
+                commit: shown.graph.projection.commit_id(visible_ix)?,
+                worktree_path: worktree_ix
+                    .and_then(|ix| self.indexed.worktrees.get(ix))
+                    .map(|worktree| worktree.path.as_path()),
+                rows_to_commit,
+            });
+        }
+        let shown = self.presented_history.as_ref()?;
+        let (visible_ix, worktree_ix, rows_to_commit) = row_in(&shown.plan)?;
+        let raw = shown.visible_indices.get(visible_ix)?;
+        Some(ViewportAnchor {
+            visible_ix,
+            commit: shown.page.commits.get(raw)?.id.clone(),
+            worktree_path: worktree_ix
+                .and_then(|ix| shown.worktree_paths.get(ix))
+                .map(PathBuf::as_path),
+            rows_to_commit,
+        })
+    }
+
+    /// Every tab scrolls the same paged list. Take it to the top as a tab
+    /// opens, since a diff can keep the list from being drawn.
+    pub(in crate::view) fn reset_paged_list(&mut self) {
+        self.presented_history = None;
+        let mut scroll = self.history_scroll.0.borrow_mut();
+        scroll.deferred_scroll_to_item = None;
+        scroll.base_handle.set_offset(point(px(0.0), px(0.0)));
+    }
+
     pub(super) fn opening_tip_pending(&self) -> bool {
         self.pending_history_reveal
             .as_ref()
@@ -98,6 +177,7 @@ impl HistoryView {
                 commit_id,
                 fallback_scope: Some(LogScope::FullReachable),
                 target: HistoryRevealTarget::OpeningTip,
+                store_request: None,
             });
         } else if !matches!(&repo.history_state.log, Loadable::Error(_))
             && (!status_known || waiting_for_history_head(repo))

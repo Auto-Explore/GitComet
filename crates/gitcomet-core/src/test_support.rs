@@ -11,6 +11,9 @@
 //! the unsupported fallbacks, so only the required operations have to be
 //! spelled out.
 
+// Links the setup that runs before `main` in every test binary using this module.
+use gitcomet_test_startup as _;
+
 use crate::domain::{
     Branch, CommitDetails, CommitId, DiffTarget, LogCursor, LogPage, ReflogEntry, Remote,
     RemoteBranch, RepoSpec, RepoStatus, StashEntry,
@@ -20,12 +23,24 @@ use crate::services::{CommandOutput, GitRepository, PullMode, Result};
 use std::path::{Path, PathBuf};
 
 pub mod child_test;
+pub mod git_credentials;
 pub mod git_fixture;
+pub mod git_lfs;
 pub mod git_tool;
+pub mod http_remote;
 #[cfg(unix)]
 pub mod localized_git;
 pub mod script;
 pub mod symlink;
+
+/// Deadlock guard for tests awaiting real disk or Git work, including time
+/// queued behind other writers. With parallel Git for Windows processes,
+/// even starting each command in a multi-step operation can take seconds.
+pub const IO_TIMEOUT: std::time::Duration = if cfg!(windows) {
+    std::time::Duration::from_secs(60)
+} else {
+    std::time::Duration::from_secs(10)
+};
 
 fn unsupported<T>() -> Result<T> {
     Err(Error::new(ErrorKind::Unsupported(
@@ -204,6 +219,38 @@ mod tests {
     use crate::error::ErrorKind;
     use crate::services::GitRepository;
     use std::path::PathBuf;
+
+    #[cfg(unix)]
+    #[test]
+    fn test_binaries_start_with_a_raised_descriptor_limit() {
+        use rustix::process::{Resource, getrlimit};
+
+        const INITIAL_LIMIT: &str = "GITCOMET_TEST_INITIAL_NOFILE";
+        let limit = getrlimit(Resource::Nofile);
+        if let Ok(initial) = std::env::var(INITIAL_LIMIT) {
+            let initial: u64 = initial.parse().unwrap();
+            assert!(
+                limit.current.is_none_or(|soft| soft > initial),
+                "started at {initial}, got {limit:?}"
+            );
+            return;
+        }
+
+        // Leave room for an increase even when the hard limit is 256 or less.
+        let hard = limit.maximum.unwrap_or(u64::MAX);
+        let initial = hard.saturating_sub(1).min(256);
+        let mut command = std::process::Command::new("sh");
+        command
+            .env(INITIAL_LIMIT, initial.to_string())
+            .arg("-c")
+            .arg(format!(r#"ulimit -Sn {initial} && exec "$0" "$@""#))
+            .arg(std::env::current_exe().unwrap());
+        super::child_test::run(
+            &mut command,
+            module_path!(),
+            "test_binaries_start_with_a_raised_descriptor_limit",
+        );
+    }
 
     #[test]
     fn unconfigured_repository_reports_its_spec_and_refuses_everything_else() {

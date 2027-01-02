@@ -4,7 +4,7 @@ use super::follow::{Change, FollowedCommit, Name};
 use super::topology::TopologyWalk;
 use super::walk::{CancellableLogWalkFind, FirstParentChains, LogWalkCancellation};
 use crate::repo::ShallowSnapshot;
-use crate::repo::config::{ConfigInputs, ConfigStamp};
+use crate::repo::config::{ConfigInputs, ConfigStamp, reload_changed_packed_refs};
 use crate::repo::shared::SharedStore;
 use gitcomet_core::domain::{Commit, CommitId, HistoryMode, LogPage};
 use gitcomet_core::services::Result;
@@ -61,12 +61,8 @@ impl HistoryCache {
             return None;
         }
         let repo = handle.repo.to_thread_local();
-        let packed_refs = ConfigStamp::read(&repo.refs.packed_refs_path()).ok();
-        if packed_refs != handle.packed_refs {
-            if packed_refs.is_some() {
-                repo.refs.force_refresh_packed_buffer().ok()?;
-            }
-            handle.packed_refs = packed_refs;
+        if !reload_changed_packed_refs(&repo, &mut handle.packed_refs) {
+            return None;
         }
         installed
             .is_current(&repo, private_scope)

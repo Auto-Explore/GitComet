@@ -10,8 +10,8 @@ use super::GixRepo;
 use super::log::diff_range_files;
 use super::patch::write_pathspec_file;
 use crate::util::{
-    git_workdir_cmd_for, path_buf_from_git_bytes, push_literal_pathspec_file,
-    push_read_only_diff_flags, run_git_capture_bytes_cancellable, run_git_simple,
+    git_workdir_cmd_for, path_buf_from_git_bytes, push_display_diff_flags,
+    push_literal_pathspec_file, run_git_capture_bytes_cancellable, run_git_simple,
 };
 use gitcomet_core::domain::{CommitFileChange, CommitId, FileMode, FileStatusKind, ObjectHash};
 use gitcomet_core::error::{Error, ErrorKind};
@@ -81,7 +81,7 @@ fn range_diff_command(
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
     }
-    push_read_only_diff_flags(&mut command);
+    push_display_diff_flags(&mut command);
     command
         .arg("diff")
         .args(["--no-ext-diff", "--no-textconv"])
@@ -226,9 +226,7 @@ pub(super) fn git_range_numstat_counts(
 /// Untracked, not ignored files in the working tree.
 fn untracked_paths(workdir: &Path, cancellation: &CancellationToken) -> Result<Vec<PathBuf>> {
     let mut command = git_workdir_cmd_for(workdir);
-    crate::util::disable_fsmonitor(&mut command);
     command
-        .arg("--no-optional-locks")
         .arg("ls-files")
         .arg("--others")
         .arg("--exclude-standard")
@@ -269,7 +267,6 @@ pub(super) fn intent_to_add_index(
     let copy = tempfile::NamedTempFile::new().ok()?.into_temp_path();
     std::fs::copy(index, &copy).ok()?;
     let mut command = git_workdir_cmd_for(workdir);
-    crate::util::disable_fsmonitor(&mut command);
     command
         .env("GIT_INDEX_FILE", &copy)
         .args(["add", "--intent-to-add"]);

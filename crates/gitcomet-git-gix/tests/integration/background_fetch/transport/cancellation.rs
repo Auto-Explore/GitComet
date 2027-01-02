@@ -2,6 +2,7 @@ use super::*;
 use gitcomet_core::error::ErrorKind;
 use gitcomet_core::services::{CommandOutput, Result};
 use std::fs::{File, OpenOptions};
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;

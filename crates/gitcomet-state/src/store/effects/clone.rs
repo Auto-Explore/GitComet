@@ -1,8 +1,12 @@
+use crate::model::{CloneOptions, CloneRequest};
 use crate::msg::Msg;
 use gitcomet_core::auth::askpass::{
     AskPassScript, GIT_COMMAND_TIMEOUT_ENV, PromptAuth, append_host_prompt_to_stderr,
     configure_git_auth_prompt, create_askpass_script, git_command_timeout, resolve_auth_outcome,
     resolve_git_auth,
+};
+use gitcomet_core::auth::provided::{
+    GitCredentialRequest, GitCredentialTarget, ProvidedGitCredentials, git_credential_source,
 };
 use gitcomet_core::auth::{AuthOutcome, StagedGitAuth};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
@@ -118,22 +122,51 @@ fn active_clones() -> &'static Mutex<FxHashMap<PathBuf, Arc<ActiveCloneHandle>>>
 
 /// The label shown in the command log and in failure messages; the URL is
 /// masked there because a pasted `https://user:token@host` must not be echoed.
-fn clone_command_label(url: &str, dest: &Path) -> String {
-    format!(
-        "git clone --progress {} {}",
-        redact_url_userinfo(url),
-        dest.display()
-    )
+fn clone_command_label(url: &str, dest: &Path, options: &CloneOptions) -> String {
+    let mut words = vec!["git clone --progress".to_owned()];
+    words.extend(clone_option_arguments(options));
+    words.push(redact_url_userinfo(url));
+    words.push(dest.display().to_string());
+    words.join(" ")
+}
+
+/// Each value rides in its option's own argument, so one that starts with
+/// `-` cannot be read as another option.
+fn clone_option_arguments(options: &CloneOptions) -> Vec<String> {
+    let mut arguments = Vec::new();
+    if let Some(branch) = &options.branch {
+        arguments.push(format!("--branch={branch}"));
+    }
+    if options.single_branch {
+        arguments.push("--single-branch".to_owned());
+    }
+    if let Some(depth) = options.depth {
+        arguments.push(format!("--depth={depth}"));
+        // Git copies a repository on this machine whole, whatever the depth.
+        arguments.push("--no-local".to_owned());
+        // A depth alone makes Git fetch one branch, which was not asked for.
+        if !options.single_branch {
+            arguments.push("--no-single-branch".to_owned());
+        }
+    }
+    if options.no_tags {
+        arguments.push("--no-tags".to_owned());
+    }
+    if let Some(remote_name) = &options.remote_name {
+        arguments.push(format!("--origin={remote_name}"));
+    }
+    arguments
 }
 
 /// `--` keeps a URL or destination that starts with `-` from being parsed as
 /// a `git clone` option (`--upload-pack=<cmd>` would run `<cmd>` locally).
-fn build_clone_command(url: &str, dest: &Path) -> Command {
+fn build_clone_command(url: &str, dest: &Path, options: &CloneOptions) -> Command {
     let mut cmd = git_command();
     cmd.arg("-c")
         .arg("color.ui=false")
         .arg("clone")
         .arg("--progress")
+        .args(clone_option_arguments(options))
         .arg("--")
         .arg(url)
         .arg(dest);
@@ -284,34 +317,124 @@ impl std::error::Error for CloneCleanupError {
     }
 }
 
+struct CloneCredentials {
+    askpass: AskPassScript,
+    prompt: Option<PromptAuth>,
+    provided: Option<ProvidedGitCredentials>,
+}
+
+impl CloneCredentials {
+    fn configure(
+        cmd: &mut Command,
+        auth: Option<StagedGitAuth>,
+        url: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, Error> {
+        let prompt = resolve_git_auth(auth);
+        let askpass = create_askpass_script().map_err(|e| {
+            Error::from(e).with_context("create Git authentication prompt script", None)
+        })?;
+        configure_git_auth_prompt(cmd, prompt.as_ref(), &askpass);
+        let provided = match git_credential_source(cmd, || false) {
+            Some(credentials) => credentials.provide(
+                cmd,
+                &GitCredentialRequest::new(GitCredentialTarget::Clone(url), cancelled),
+                prompt.as_ref(),
+            )?,
+            None => None,
+        };
+        Ok(Self {
+            askpass,
+            prompt,
+            provided,
+        })
+    }
+
+    fn outcome(&self, stdout: &[u8], stderr: &mut Vec<u8>, success: bool) -> AuthOutcome {
+        let outcome = resolve_auth_outcome(self.prompt.as_ref(), &self.askpass, stderr, success);
+        match &self.provided {
+            Some(provided) => provided.finish(outcome, stdout, stderr, success),
+            None => outcome,
+        }
+    }
+
+    /// For a failed clone that cannot run again: it names the provided
+    /// credentials it used and asks for no login.
+    fn note_failure(&self, stdout: &[u8], stderr: &mut Vec<u8>) {
+        if let Some(provided) = &self.provided {
+            provided.note_failure(stdout, stderr, false);
+        }
+    }
+}
+
+/// Reads the clone's stderr to its end, sending each progress line as it
+/// comes and noting when the clone was last heard from. Returns all of it.
+fn forward_clone_progress(
+    stderr: Option<ChildStderr>,
+    start: Instant,
+    last_activity: &AtomicU64,
+    msg_tx: &StoreWorkerSender,
+    dest: Arc<PathBuf>,
+) -> Vec<u8> {
+    let progress = |line| {
+        Msg::Internal(crate::msg::InternalMsg::CloneRepoProgress {
+            dest: Arc::clone(&dest),
+            line,
+        })
+    };
+    let mut stderr_bytes = Vec::new();
+    let mut pending = Vec::new();
+    if let Some(mut stderr) = stderr {
+        let mut buf = [0u8; 4096];
+        loop {
+            match stderr.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    last_activity.fetch_max(millis, Ordering::Relaxed);
+                    let chunk = &buf[..n];
+                    stderr_bytes.extend_from_slice(chunk);
+                    pending.extend_from_slice(chunk);
+                    for line in take_clone_progress_fragments(&mut pending, false) {
+                        send_or_log(msg_tx, progress(line));
+                    }
+                }
+            }
+        }
+    }
+    for line in take_clone_progress_fragments(&mut pending, true) {
+        send_or_log(msg_tx, progress(line));
+    }
+    stderr_bytes
+}
+
 pub(super) fn schedule_clone_repo(
     executor: &TaskExecutor,
     msg_tx: StoreWorkerSender,
-    url: String,
-    dest: PathBuf,
+    request: CloneRequest,
     remote_url_policy: RemoteUrlPolicy,
     auth: Option<StagedGitAuth>,
 ) {
     let active_clone = Arc::new(ActiveCloneHandle::new());
-    let registration = ActiveCloneRegistration::new(dest.clone(), Arc::clone(&active_clone));
-    let dest_preexisted = dest.exists();
+    let registration =
+        ActiveCloneRegistration::new(request.dest.clone(), Arc::clone(&active_clone));
 
     executor.spawn(move || {
         let _registration = registration;
+        let (url, dest, options) = (&request.url, &request.dest, &request.options);
+        let finished = |result| {
+            Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
+                request: request.clone(),
+                result,
+            })
+        };
 
-        if let Err(err) = validate_remote_url_with_policy(&url, remote_url_policy) {
-            send_or_log(
-                &msg_tx,
-                Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-                    url,
-                    dest,
-                    result: Err(err),
-                }),
-            );
+        if let Err(err) = validate_remote_url_with_policy(url, remote_url_policy) {
+            send_or_log(&msg_tx, finished(Err(err)));
             return;
         }
 
-        let mut cmd = build_clone_command(&url, &dest);
+        let mut cmd = build_clone_command(url, dest, options);
         // git-lfs is silent on a non-terminal stderr; its progress file is the
         // only sign of life while a large checkout downloads.
         let lfs_progress = tempfile::Builder::new()
@@ -327,43 +450,26 @@ pub(super) fn schedule_clone_repo(
             .stdin(Stdio::null())
             .env("GIT_TERMINAL_PROMPT", "0");
 
-        let (askpass_script, prompt_auth) = match (|| {
-            let auth = resolve_git_auth(auth);
-            let script = create_askpass_script().map_err(|e| {
-                Error::from(e).with_context("create Git authentication prompt script", None)
-            })?;
-            configure_git_auth_prompt(&mut cmd, auth.as_ref(), &script);
-            Ok::<(AskPassScript, Option<PromptAuth>), Error>((script, auth))
-        })() {
-            Ok(context) => context,
+        let credentials = match CloneCredentials::configure(&mut cmd, auth, url, &|| {
+            active_clone.cancel_requested()
+        }) {
+            Ok(credentials) => credentials,
             Err(err) => {
-                send_or_log(
-                    &msg_tx,
-                    Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-                        url: url.clone(),
-                        dest: dest.clone(),
-                        result: Err(err),
-                    }),
-                );
+                send_or_log(&msg_tx, finished(Err(err)));
                 return;
             }
         };
 
-        let command_str = clone_command_label(&url, &dest);
+        let command_str = clone_command_label(url, dest, options);
 
+        let dest_preexisted = dest.exists();
+        let had_repository = dest.join(".git").exists();
         let child = match cmd.spawn() {
             Ok(child) => child,
             Err(e) => {
                 let err = Error::from(e)
                     .with_context("start git clone", Some(Path::new(cmd.get_program())));
-                send_or_log(
-                    &msg_tx,
-                    Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-                        url,
-                        dest,
-                        result: Err(err),
-                    }),
-                );
+                send_or_log(&msg_tx, finished(Err(err)));
                 return;
             }
         };
@@ -386,44 +492,7 @@ pub(super) fn schedule_clone_repo(
         let progress_tx = msg_tx.clone();
         let stderr_activity = Arc::clone(&last_activity);
         let stderr_handle = std::thread::spawn(move || {
-            let mut stderr_bytes = Vec::new();
-            let mut pending = Vec::new();
-            if let Some(mut stderr) = stderr {
-                let mut buf = [0u8; 4096];
-                loop {
-                    match stderr.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(n) => {
-                            let millis =
-                                u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-                            stderr_activity.fetch_max(millis, Ordering::Relaxed);
-                            let chunk = &buf[..n];
-                            stderr_bytes.extend_from_slice(chunk);
-                            pending.extend_from_slice(chunk);
-                            for line in take_clone_progress_fragments(&mut pending, false) {
-                                send_or_log(
-                                    &progress_tx,
-                                    Msg::Internal(crate::msg::InternalMsg::CloneRepoProgress {
-                                        dest: Arc::clone(&progress_dest),
-                                        line,
-                                    }),
-                                );
-                            }
-                        }
-                        Err(_) => break,
-                    }
-                }
-            }
-            for line in take_clone_progress_fragments(&mut pending, true) {
-                send_or_log(
-                    &progress_tx,
-                    Msg::Internal(crate::msg::InternalMsg::CloneRepoProgress {
-                        dest: Arc::clone(&progress_dest),
-                        line,
-                    }),
-                );
-            }
-            stderr_bytes
+            forward_clone_progress(stderr, start, &stderr_activity, &progress_tx, progress_dest)
         });
 
         let timeout = git_command_timeout();
@@ -458,17 +527,21 @@ pub(super) fn schedule_clone_repo(
         };
         let stdout_str = stdout_handle.join().unwrap_or_default();
         let mut stderr_bytes = stderr_handle.join().unwrap_or_default();
+        let success = status.as_ref().is_ok_and(|status| status.success());
+        // Git removes what a failed transfer made, and keeps the repository
+        // once it has fetched it. A login would clone into it again.
+        let kept = (!success && !had_repository)
+            .then(|| kept_repository_failure(dest))
+            .flatten();
         let auth_outcome = if timed_out || active_clone.cancel_requested() {
             AuthOutcome::Unknown
+        } else if kept.is_some() {
+            credentials.note_failure(stdout_str.as_bytes(), &mut stderr_bytes);
+            AuthOutcome::NotRequested
         } else {
-            resolve_auth_outcome(
-                prompt_auth.as_ref(),
-                &askpass_script,
-                &stderr_bytes,
-                status.as_ref().is_ok_and(|status| status.success()),
-            )
+            credentials.outcome(stdout_str.as_bytes(), &mut stderr_bytes, success)
         };
-        append_host_prompt_to_stderr(&mut stderr_bytes, &askpass_script);
+        append_host_prompt_to_stderr(&mut stderr_bytes, &credentials.askpass);
         let stderr_acc = bytes_to_text_preserving_utf8(&stderr_bytes);
 
         let mut result = match status {
@@ -494,7 +567,7 @@ pub(super) fn schedule_clone_repo(
                         Err(Error::new(ErrorKind::Git(
                             GitFailure::new(
                                 out.command,
-                                GitFailureId::CommandFailed,
+                                kept.unwrap_or(GitFailureId::CommandFailed),
                                 out.exit_code,
                                 out.stdout.into_bytes(),
                                 out.stderr.into_bytes(),
@@ -505,27 +578,54 @@ pub(super) fn schedule_clone_repo(
                     }
                 }
             }
-            Err(e) => Err(Error::from(e).with_context("wait for git clone", Some(&dest))),
+            Err(e) => Err(Error::from(e).with_context("wait for git clone", Some(dest))),
         };
 
-        if active_clone.cancel_requested() {
-            result = clean_up_aborted_clone(result, &dest, dest_preexisted);
+        let aborted = active_clone.cancel_requested();
+        if aborted {
+            result = clean_up_aborted_clone(result, dest, dest_preexisted);
         }
 
-        let ok = result.is_ok();
-        send_or_log(
-            &msg_tx,
-            Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-                url: url.clone(),
-                dest: dest.clone(),
-                result,
-            }),
-        );
-
-        if ok {
-            send_or_log(&msg_tx, Msg::OpenRepo(dest));
+        let cloned = result.is_ok();
+        send_or_log(&msg_tx, finished(result));
+        if let Some(open) = repository_to_open(request, cloned, kept.filter(|_| !aborted)) {
+            send_or_log(&msg_tx, open);
         }
     });
+}
+
+/// How a clone failed that left a repository at `dest`, or `None` where it
+/// left none. Git writes the index once every file is written, so a
+/// repository without one stopped during the checkout, and one with it
+/// failed after that.
+fn kept_repository_failure(dest: &Path) -> Option<GitFailureId> {
+    let git_dir = dest.join(".git");
+    git_dir.exists().then(|| {
+        if git_dir.join("index").exists() {
+            GitFailureId::CloneFailedAfterCheckout
+        } else {
+            GitFailureId::CloneCheckoutFailed
+        }
+    })
+}
+
+/// What opens once a clone has ended: the clone, or the repository Git kept
+/// once it had fetched it. One that is whole has its submodules updated
+/// where that was asked for. One stopped during its checkout may not have
+/// its `.gitmodules` yet.
+fn repository_to_open(
+    request: CloneRequest,
+    cloned: bool,
+    kept: Option<GitFailureId>,
+) -> Option<Msg> {
+    let whole = cloned || kept == Some(GitFailureId::CloneFailedAfterCheckout);
+    match (whole, kept) {
+        (true, _) if request.options.update_submodules => {
+            Some(Msg::OpenRepoThenUpdateSubmodules(request.dest))
+        }
+        (true, _) | (false, Some(_)) => Some(Msg::OpenRepo(request.dest)),
+        (false, None) => None,
+    }
 }
 
 pub(super) fn schedule_abort_clone_repo(_msg_tx: StoreWorkerSender, dest: PathBuf) {
@@ -604,11 +704,12 @@ mod tests {
     #[test]
     fn clone_command_label_masks_credentials_in_the_url() {
         let dest = Path::new("/tmp/gitcomet-clone-dest");
+        let plain = CloneOptions::default();
         assert_eq!(
-            clone_command_label("https://user:s3cret@example.com/org/repo.git", dest),
+            clone_command_label("https://user:s3cret@example.com/org/repo.git", dest, &plain),
             "git clone --progress https://user:***@example.com/org/repo.git /tmp/gitcomet-clone-dest"
         );
-        let cmd = build_clone_command("https://user:s3cret@example.com/org/repo.git", dest);
+        let cmd = build_clone_command("https://user:s3cret@example.com/org/repo.git", dest, &plain);
         assert!(
             cmd.get_args()
                 .any(|arg| arg == "https://user:s3cret@example.com/org/repo.git"),
@@ -617,9 +718,102 @@ mod tests {
     }
 
     #[test]
+    fn a_clones_options_go_before_the_separator_and_into_its_label() {
+        let dest = Path::new("/tmp/gitcomet-clone-dest");
+        let options = CloneOptions {
+            branch: Some("release".to_owned()),
+            single_branch: true,
+            depth: std::num::NonZeroU32::new(5),
+            no_tags: true,
+            remote_name: Some("upstream".to_owned()),
+            update_submodules: true,
+        };
+        let cmd = build_clone_command("https://example.com/org/repo.git", dest, &options);
+        let after_clone: Vec<_> = cmd
+            .get_args()
+            .skip_while(|argument| *argument != "clone")
+            .collect();
+        assert_eq!(
+            after_clone,
+            [
+                std::ffi::OsStr::new("clone"),
+                std::ffi::OsStr::new("--progress"),
+                std::ffi::OsStr::new("--branch=release"),
+                std::ffi::OsStr::new("--single-branch"),
+                std::ffi::OsStr::new("--depth=5"),
+                std::ffi::OsStr::new("--no-local"),
+                std::ffi::OsStr::new("--no-tags"),
+                std::ffi::OsStr::new("--origin=upstream"),
+                std::ffi::OsStr::new("--"),
+                std::ffi::OsStr::new("https://example.com/org/repo.git"),
+                dest.as_os_str(),
+            ]
+        );
+        assert_eq!(
+            clone_command_label("https://example.com/org/repo.git", dest, &options),
+            "git clone --progress --branch=release --single-branch --depth=5 --no-local --no-tags --origin=upstream https://example.com/org/repo.git /tmp/gitcomet-clone-dest"
+        );
+    }
+
+    #[test]
+    fn a_depth_fetches_one_branch_only_where_that_was_asked_for() {
+        let arguments = |single_branch| {
+            clone_option_arguments(&CloneOptions {
+                single_branch,
+                depth: std::num::NonZeroU32::new(2),
+                ..CloneOptions::default()
+            })
+        };
+        assert_eq!(
+            arguments(false),
+            ["--depth=2", "--no-local", "--no-single-branch"]
+        );
+        assert_eq!(
+            arguments(true),
+            ["--single-branch", "--depth=2", "--no-local"]
+        );
+        assert_eq!(
+            clone_option_arguments(&CloneOptions::default()),
+            [] as [String; 0],
+            "a clone with no depth says nothing of its branches"
+        );
+    }
+
+    #[test]
+    fn an_option_value_that_starts_with_a_dash_stays_that_options_value() {
+        let options = CloneOptions {
+            branch: Some("--upload-pack=touch /tmp/owned".to_owned()),
+            remote_name: Some("--config=core.fsmonitor=evil".to_owned()),
+            ..CloneOptions::default()
+        };
+        let cmd = build_clone_command(
+            "https://example.com/org/repo.git",
+            Path::new("/tmp/gitcomet-clone-dest"),
+            &options,
+        );
+        let between: Vec<_> = cmd
+            .get_args()
+            .skip_while(|argument| *argument != "--progress")
+            .skip(1)
+            .take_while(|argument| *argument != "--")
+            .collect();
+        assert_eq!(
+            between,
+            [
+                std::ffi::OsStr::new("--branch=--upload-pack=touch /tmp/owned"),
+                std::ffi::OsStr::new("--origin=--config=core.fsmonitor=evil"),
+            ]
+        );
+    }
+
+    #[test]
     fn build_clone_command_separates_positionals_from_options() {
         let dest = Path::new("/tmp/gitcomet-clone-dest");
-        let cmd = build_clone_command("git@github.com:org/repo.git", dest);
+        let cmd = build_clone_command(
+            "git@github.com:org/repo.git",
+            dest,
+            &CloneOptions::default(),
+        );
         let args: Vec<_> = cmd.get_args().collect();
         assert_eq!(
             args,
@@ -831,5 +1025,478 @@ mod tests {
         cleanup_aborted_clone_destination(&dest, false).expect("cleanup succeeds");
 
         assert!(!dest.exists(), "partial file should be removed");
+    }
+
+    fn run_clone(
+        url: &str,
+        dest: &Path,
+        options: CloneOptions,
+        remote_url_policy: RemoteUrlPolicy,
+    ) -> Result<CommandOutput, Error> {
+        how_it_finished(clone_messages(url, dest, options, remote_url_policy))
+    }
+
+    fn how_it_finished(messages: Vec<Msg>) -> Result<CommandOutput, Error> {
+        messages
+            .into_iter()
+            .find_map(|message| match message {
+                Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished { result, .. }) => {
+                    Some(result)
+                }
+                _ => None,
+            })
+            .expect("the clone reports how it finished")
+    }
+
+    /// Everything a clone tells the store, in order, until it has ended.
+    fn clone_messages(
+        url: &str,
+        dest: &Path,
+        options: CloneOptions,
+        remote_url_policy: RemoteUrlPolicy,
+    ) -> Vec<Msg> {
+        let executor = TaskExecutor::new(1);
+        let (sender, messages) = std::sync::mpsc::channel();
+        schedule_clone_repo(
+            &executor,
+            StoreWorkerSender::for_test_msg_sender(sender),
+            CloneRequest {
+                url: url.to_owned(),
+                dest: dest.to_path_buf(),
+                options,
+            },
+            remote_url_policy,
+            None,
+        );
+        messages.into_iter().collect()
+    }
+
+    fn opened(messages: &[Msg]) -> Vec<&Path> {
+        messages
+            .iter()
+            .filter_map(|message| match message {
+                Msg::OpenRepo(path) | Msg::OpenRepoThenUpdateSubmodules(path) => {
+                    Some(path.as_path())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_depth_limits_the_history_of_a_clone_made_from_a_path_on_this_machine() {
+        use gitcomet_core::test_support::git_tool::{
+            commit_all, init_repo, output_text, run_git_capture, write_file,
+        };
+        let root = tempfile::tempdir().expect("fixture directory");
+        let source = root.path().join("source");
+        fs::create_dir(&source).expect("create the source repository");
+        init_repo(&source);
+        for revision in ["first", "second", "third", "fourth"] {
+            write_file(&source, "file.txt", revision);
+            commit_all(&source, revision);
+        }
+        let dest = root.path().join("clone");
+
+        run_clone(
+            source.to_str().expect("a UTF-8 fixture path"),
+            &dest,
+            CloneOptions {
+                depth: std::num::NonZeroU32::new(1),
+                ..CloneOptions::default()
+            },
+            RemoteUrlPolicy::default(),
+        )
+        .expect("the clone succeeds");
+
+        let answer = |arguments: &[&str]| {
+            output_text(&run_git_capture(&dest, arguments))
+                .trim()
+                .to_owned()
+        };
+        assert_eq!(answer(&["rev-list", "--count", "HEAD"]), "1");
+        assert_eq!(answer(&["rev-parse", "--is-shallow-repository"]), "true");
+    }
+
+    #[test]
+    fn a_kept_repository_has_its_submodules_updated_only_where_it_is_whole() {
+        let asked_to_update = || CloneRequest {
+            url: "https://example.com/team/example.git".to_owned(),
+            dest: PathBuf::from("/tmp/example"),
+            options: CloneOptions {
+                update_submodules: true,
+                ..CloneOptions::default()
+            },
+        };
+        let opens = |cloned, kept| repository_to_open(asked_to_update(), cloned, kept);
+
+        assert!(matches!(
+            opens(true, None),
+            Some(Msg::OpenRepoThenUpdateSubmodules(_))
+        ));
+        assert!(matches!(
+            opens(false, Some(GitFailureId::CloneFailedAfterCheckout)),
+            Some(Msg::OpenRepoThenUpdateSubmodules(_))
+        ));
+        assert!(matches!(
+            opens(false, Some(GitFailureId::CloneCheckoutFailed)),
+            Some(Msg::OpenRepo(_))
+        ));
+        assert!(opens(false, None).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_clone_whose_hook_fails_after_the_checkout_is_whole_and_says_so() {
+        use gitcomet_core::test_support::git_tool::{commit_all, init_repo, write_file};
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut fixture = None;
+        let with_the_hook_as_the_users_own = gitcomet_core::test_support::child_test::in_child(
+            "GITCOMET_CLONE_TEST_HOOK_FAILS",
+            module_path!(),
+            "a_clone_whose_hook_fails_after_the_checkout_is_whole_and_says_so",
+            |child| {
+                let root = tempfile::tempdir().expect("fixture directory");
+                let hooks = root.path().join("template/hooks");
+                fs::create_dir_all(&hooks).expect("a template directory");
+                let hook = hooks.join("post-checkout");
+                fs::write(&hook, "#!/bin/sh\nexit 1\n").expect("a hook that fails");
+                fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))
+                    .expect("make the hook runnable");
+                let users_config = root.path().join("gitconfig");
+                fs::write(
+                    &users_config,
+                    format!(
+                        "[init]\n\ttemplateDir = {}\n",
+                        root.path().join("template").display()
+                    ),
+                )
+                .expect("the user's Git configuration");
+                child
+                    .env("GIT_CONFIG_GLOBAL", &users_config)
+                    .env("GIT_CONFIG_NOSYSTEM", "1");
+                fixture = Some(root);
+            },
+        );
+        if !with_the_hook_as_the_users_own {
+            return;
+        }
+        let root = tempfile::tempdir().expect("fixture directory");
+        let source = root.path().join("source");
+        fs::create_dir(&source).expect("create the source repository");
+        init_repo(&source);
+        write_file(&source, "file.txt", "first\n");
+        commit_all(&source, "a file");
+        let dest = root.path().join("clone");
+
+        let told = clone_messages(
+            &source.to_string_lossy(),
+            &dest,
+            CloneOptions::default(),
+            RemoteUrlPolicy::default(),
+        );
+
+        assert_eq!(
+            fs::read_to_string(dest.join("file.txt")).expect("the checked out file"),
+            "first\n"
+        );
+        assert_eq!(opened(&told), [dest.as_path()]);
+        let failed = how_it_finished(told).expect_err("the hook failed the clone");
+        let ErrorKind::Git(failure) = failed.kind() else {
+            panic!("a Git failure: {failed:?}");
+        };
+        assert_eq!(failure.id(), GitFailureId::CloneFailedAfterCheckout);
+        assert_eq!(failure.auth_outcome(), Some(&AuthOutcome::NotRequested));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_clone_aborted_during_its_checkout_opens_nothing() {
+        use gitcomet_core::test_support::git_tool::{commit_all, init_repo, write_file};
+        // The filter says it has started and then waits to be let go, so
+        // the checkout lasts until the clone has been aborted. Aborting
+        // stops Git alone, and its output stays open while the filter runs.
+        let mut fixture = None;
+        let with_the_filter_as_the_users_own = gitcomet_core::test_support::child_test::in_child(
+            "GITCOMET_CLONE_TEST_HOLDS_CHECKOUT",
+            module_path!(),
+            "a_clone_aborted_during_its_checkout_opens_nothing",
+            |child| {
+                let root = tempfile::tempdir().expect("fixture directory");
+                let pipe = |name: &str| {
+                    let pipe = root.path().join(name);
+                    let made = std::process::Command::new("mkfifo")
+                        .arg(&pipe)
+                        .status()
+                        .expect("run mkfifo");
+                    assert!(made.success());
+                    pipe
+                };
+                let users_config = root.path().join("gitconfig");
+                fs::write(
+                    &users_config,
+                    format!(
+                        "[filter \"held\"]\n\tsmudge = \"echo > '{}'; read line < '{}'\"\n",
+                        pipe("started").display(),
+                        pipe("let-go").display()
+                    ),
+                )
+                .expect("the user's Git configuration");
+                child
+                    .env("GIT_CONFIG_GLOBAL", &users_config)
+                    .env("GIT_CONFIG_NOSYSTEM", "1");
+                fixture = Some(root);
+            },
+        );
+        if !with_the_filter_as_the_users_own {
+            return;
+        }
+        let users_config = PathBuf::from(std::env::var_os("GIT_CONFIG_GLOBAL").expect("set above"));
+        let root = users_config.parent().expect("the fixture directory");
+        let (started, let_go) = (root.join("started"), root.join("let-go"));
+        let source = root.join("source");
+        fs::create_dir(&source).expect("create the source repository");
+        init_repo(&source);
+        write_file(&source, ".gitattributes", "*.bin filter=held\n");
+        write_file(&source, "a.bin", "held\n");
+        commit_all(&source, "a held file");
+
+        for was_there in [false, true] {
+            let dest = root.join(format!("clone-{was_there}"));
+            if was_there {
+                fs::create_dir(&dest).expect("an empty destination");
+            }
+            let (started, let_go, aborted) = (started.clone(), let_go.clone(), dest.clone());
+            let abort = std::thread::spawn(move || {
+                fs::read(started).expect("the checkout has started");
+                let (sender, _messages) = std::sync::mpsc::channel();
+                schedule_abort_clone_repo(StoreWorkerSender::for_test_msg_sender(sender), aborted);
+                fs::write(let_go, "\n").expect("let the filter go");
+            });
+
+            let told = clone_messages(
+                &source.to_string_lossy(),
+                &dest,
+                CloneOptions::default(),
+                RemoteUrlPolicy::default(),
+            );
+
+            assert_eq!(opened(&told), [] as [&Path; 0], "{was_there}");
+            let finished = how_it_finished(told).expect_err("the clone was aborted");
+            assert!(
+                matches!(finished.kind(), ErrorKind::Cancelled),
+                "{was_there}: {finished:?}"
+            );
+            abort.join().expect("the abort ran");
+            assert_eq!(dest.exists(), was_there, "only what the clone made goes");
+        }
+    }
+
+    #[cfg(unix)]
+    mod provided_credentials {
+        use super::*;
+        use gitcomet_core::auth::AuthChallenge;
+        use gitcomet_core::auth::provided::{GitCredentialAnswer, ProvidedGitCredential};
+        use gitcomet_core::remote_url::RemoteProtocol;
+        use gitcomet_core::test_support::git_credentials;
+        use gitcomet_core::test_support::git_tool::{commit_all, init_repo, write_file};
+        use gitcomet_core::test_support::http_remote::HttpRemote;
+        use std::sync::Arc;
+
+        const USERNAME: &str = "x-access-token";
+        const TOKEN: &str = "accepted-test-token";
+
+        fn served(root: &Path) -> HttpRemote {
+            let remote = root.join("remote");
+            fs::create_dir(&remote).expect("create the fixture remote");
+            init_repo(&remote);
+            write_file(&remote, "file.txt", "first\n");
+            commit_all(&remote, "first");
+            HttpRemote::start(&remote, USERNAME, TOKEN)
+        }
+
+        fn signing_in(
+            server: &HttpRemote,
+            token: &str,
+        ) -> git_credentials::InstalledGitCredentialProvider {
+            let asked_for = server.url();
+            let credential = ProvidedGitCredential::new(
+                server.url(),
+                USERNAME,
+                token,
+                "Git signed in as alice through a test connection.",
+            )
+            .expect("a valid credential");
+            git_credentials::install(Some(Arc::new(move |request| {
+                let credentials = match request.target {
+                    GitCredentialTarget::Clone(url) if url == asked_for => {
+                        vec![credential.clone()]
+                    }
+                    _ => Vec::new(),
+                };
+                GitCredentialAnswer::new(credentials)
+            })))
+        }
+
+        fn clone(url: &str, dest: &Path) -> Result<CommandOutput, Error> {
+            how_it_finished(clone_telling(url, dest))
+        }
+
+        fn clone_telling(url: &str, dest: &Path) -> Vec<Msg> {
+            clone_messages(
+                url,
+                dest,
+                CloneOptions::default(),
+                RemoteUrlPolicy::default().with_allowed(RemoteProtocol::Http, true),
+            )
+        }
+
+        #[test]
+        fn a_clone_signs_in_with_the_provided_credential() {
+            let root = tempfile::tempdir().expect("fixture directory");
+            let server = served(root.path());
+            let _installed = signing_in(&server, TOKEN);
+            let dest = root.path().join("clone");
+
+            clone(&server.url(), &dest).expect("the provided credential permits the clone");
+
+            assert_eq!(
+                fs::read_to_string(dest.join("file.txt")).expect("the cloned file"),
+                "first\n"
+            );
+            assert!(!server.authorized_requests().is_empty());
+        }
+
+        #[test]
+        fn a_clone_whose_provided_credential_is_rejected_asks_for_a_login() {
+            let root = tempfile::tempdir().expect("fixture directory");
+            let server = served(root.path());
+            let _installed = signing_in(&server, "revoked-test-token");
+
+            let rejected = clone(&server.url(), &root.path().join("clone"))
+                .expect_err("the server refuses the revoked token");
+
+            let ErrorKind::Git(failure) = rejected.kind() else {
+                panic!("a Git failure: {rejected:?}");
+            };
+            assert_eq!(
+                failure.auth_outcome(),
+                Some(&AuthOutcome::Rejected(
+                    AuthChallenge::for_refused_credential(&server.url())
+                ))
+            );
+        }
+
+        #[test]
+        fn a_clone_aborted_while_its_credentials_are_looked_up_leaves_the_destination_alone() {
+            const URL: &str = "https://forge.test/team/aborted-during-lookup.git";
+            let root = tempfile::tempdir().expect("fixture directory");
+            let dest = root.path().join("clone");
+            let appeared = dest.clone();
+            let _installed = git_credentials::install(Some(Arc::new(move |request| {
+                if matches!(request.target, GitCredentialTarget::Clone(url) if url == URL) {
+                    fs::create_dir(&appeared).expect("someone else makes the directory");
+                    fs::write(appeared.join("theirs.txt"), "kept\n").expect("and a file in it");
+                    let (sender, _messages) = std::sync::mpsc::channel();
+                    schedule_abort_clone_repo(
+                        StoreWorkerSender::for_test_msg_sender(sender),
+                        appeared.clone(),
+                    );
+                }
+                GitCredentialAnswer::default()
+            })));
+
+            let aborted = clone(URL, &dest).expect_err("the clone was aborted");
+
+            assert!(
+                matches!(aborted.kind(), ErrorKind::Cancelled),
+                "{aborted:?}"
+            );
+            assert_eq!(
+                fs::read_to_string(dest.join("theirs.txt")).expect("the other file"),
+                "kept\n"
+            );
+        }
+
+        #[test]
+        fn a_clone_whose_large_files_are_refused_keeps_its_repository_and_asks_for_no_login() {
+            use gitcomet_core::test_support::git_fixture::{append_config, append_config_file};
+            use gitcomet_core::test_support::git_lfs::{LFS_FILTER, git_lfs_available};
+            if !git_lfs_available() {
+                return;
+            }
+            let users_git = tempfile::tempdir().expect("the user's Git home");
+            let users_config = users_git.path().join("gitconfig");
+            fs::write(&users_config, "").expect("the user's Git configuration");
+            append_config_file(&users_config, &LFS_FILTER);
+            let with_the_lfs_filter_as_the_users_own =
+                gitcomet_core::test_support::child_test::in_child(
+                    "GITCOMET_CLONE_TEST_USES_LFS",
+                    module_path!(),
+                    "a_clone_whose_large_files_are_refused_keeps_its_repository_and_asks_for_no_login",
+                    |child| {
+                        child
+                            .env("GIT_CONFIG_GLOBAL", &users_config)
+                            .env("GIT_CONFIG_NOSYSTEM", "1");
+                    },
+                );
+            if !with_the_lfs_filter_as_the_users_own {
+                return;
+            }
+            let root = tempfile::tempdir().expect("fixture directory");
+            let remote = root.path().join("remote");
+            fs::create_dir(&remote).expect("create the fixture remote");
+            init_repo(&remote);
+            append_config(&remote, &LFS_FILTER);
+            write_file(&remote, ".gitattributes", "*.bin filter=lfs -text\n");
+            write_file(&remote, "a.bin", "a large file\n");
+            commit_all(&remote, "a large file");
+            let server = HttpRemote::start_refusing_large_files(&remote, USERNAME, TOKEN);
+            let dest = root.path().join("clone");
+            let _installed = signing_in(&server, TOKEN);
+
+            let told = clone_telling(&server.url(), &dest);
+
+            assert!(dest.join(".git").is_dir(), "the repository Git made stays");
+            assert_eq!(
+                opened(&told),
+                [dest.as_path()],
+                "and is opened, where its checkout can be finished"
+            );
+            let failed = how_it_finished(told).expect_err("no large file can be downloaded");
+            let ErrorKind::Git(failure) = failed.kind() else {
+                panic!("a Git failure: {failed:?}");
+            };
+            assert_eq!(failure.id(), GitFailureId::CloneCheckoutFailed);
+            assert!(
+                !matches!(
+                    failure.auth_outcome(),
+                    Some(AuthOutcome::Rejected(_) | AuthOutcome::NeedsInput(_))
+                ),
+                "a login would run the clone again, into the repository it left: {:?}",
+                failure.auth_outcome()
+            );
+            let said = String::from_utf8_lossy(failure.stderr());
+            assert!(
+                said.contains("Git signed in as alice through a test connection."),
+                "{said}"
+            );
+        }
+
+        #[test]
+        fn without_a_provider_the_same_clone_is_refused() {
+            let root = tempfile::tempdir().expect("fixture directory");
+            let server = served(root.path());
+            let _nothing = git_credentials::install(None);
+
+            let told = clone_telling(&server.url(), &root.path().join("clone"));
+
+            assert_eq!(opened(&told), [] as [&Path; 0], "Git kept no repository");
+            assert!(
+                how_it_finished(told).is_err(),
+                "nothing signs this clone in"
+            );
+            assert_eq!(server.authorized_requests(), [] as [String; 0]);
+        }
     }
 }

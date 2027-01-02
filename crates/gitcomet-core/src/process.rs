@@ -78,6 +78,13 @@ impl GitVersion {
         minor: 53,
     };
 
+    /// First git whose blame reads `.git-blame-ignore-revs` without being told,
+    /// and drops the lists before an empty `blame.ignoreRevsFile` unread.
+    pub const BLAME_DEFAULT_IGNORE_REVS: Self = Self {
+        major: 2,
+        minor: 98,
+    };
+
     /// The first version token of `git --version` output, e.g.
     /// `git version 2.45.1.windows.1`.
     pub fn parse(raw: &str) -> Option<Self> {
@@ -334,12 +341,6 @@ pub fn wait_for_git_runtime_probe(timeout: Duration) -> Option<GitRuntimeState> 
     }
 }
 
-#[cfg(test)]
-fn git_runtime_test_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
-
 /// Create a background subprocess command preconfigured to avoid creating a
 /// visible console window on Windows.
 pub fn background_command(program: impl AsRef<OsStr>) -> Command {
@@ -350,6 +351,56 @@ pub fn background_command(program: impl AsRef<OsStr>) -> Command {
 
 pub fn git_command() -> Command {
     git_command_for_preference(&current_git_executable_preference())
+}
+
+/// Skips Git's global options and returns the subcommand with the arguments
+/// after it. `None` for a non-UTF-8 argument or no subcommand. `strict` also
+/// rejects global options outside a known side-effect-free set.
+pub fn git_subcommand(
+    cmd: &Command,
+    strict: bool,
+) -> Option<(&str, std::process::CommandArgs<'_>)> {
+    git_invocation(cmd, strict).map(|invocation| (invocation.subcommand, invocation.arguments))
+}
+
+pub struct GitInvocation<'a> {
+    pub directory: Option<&'a Path>,
+    pub subcommand: &'a str,
+    pub arguments: std::process::CommandArgs<'a>,
+}
+
+pub fn git_invocation(cmd: &Command, strict: bool) -> Option<GitInvocation<'_>> {
+    let mut arguments = cmd.get_args();
+    let mut directory = None;
+    while let Some(argument) = arguments.next() {
+        match argument.to_str()? {
+            "-C" => directory = Some(Path::new(arguments.next()?)),
+            "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
+                arguments.next()?;
+            }
+            "--no-optional-locks" | "--no-pager" => {}
+            value if value.starts_with('-') => {
+                if strict {
+                    return None;
+                }
+            }
+            subcommand => {
+                return Some(GitInvocation {
+                    directory,
+                    subcommand,
+                    arguments,
+                });
+            }
+        }
+    }
+    None
+}
+
+pub fn subcommand_reaches_a_server(subcommand: &str) -> bool {
+    matches!(
+        subcommand,
+        "clone" | "fetch" | "pull" | "push" | "ls-remote" | "submodule" | "lfs" | "annex"
+    )
 }
 
 pub fn current_git_runtime() -> GitRuntimeState {
@@ -640,13 +691,6 @@ pub fn bytes_to_text_preserving_utf8(bytes: &[u8]) -> String {
 /// from Explorer has no stderr at all and a panic here would kill the very
 /// worker the recovery exists to keep alive.
 pub use gitcomet_base::write_stderr_line;
-
-#[cfg(test)]
-pub fn lock_git_runtime_test() -> std::sync::MutexGuard<'static, ()> {
-    git_runtime_test_lock()
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-}
 
 #[cfg(test)]
 mod tests;

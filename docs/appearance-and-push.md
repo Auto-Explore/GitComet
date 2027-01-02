@@ -387,6 +387,8 @@ An arrow at the right edge opens a submenu. Hover briefly or click to open
 it. The submenu stays alongside its parent when there is room. In a narrow
 window, use the back row to return.
 
+### Compare, rebase and merge
+
 Choose **Compare** on a commit, branch or tag to mark it or compare it
 with the working tree. Once you have a mark you can clear it here, compare
 another revision with it or compare from the merge base.
@@ -396,6 +398,18 @@ commit is not HEAD. **Merge** offers the default and no-fast-forward
 modes. On another branch, **Merge** also includes **Squash into current**.
 The history action **Squash N commits** stays on the main menu because it
 rewrites the selected commits.
+
+### Copy commit messages
+
+**Copy commit message** copies the clicked commit's whole message. Right-click
+one of several selected commits and it becomes **Copy N commit messages**: the
+messages are copied oldest first, with a blank line between them.
+
+If you start another copy of commit changes or messages in any GitComet
+window, it cancels the earlier request. If you copy something else while
+GitComet reads a commit, GitComet keeps the newer clipboard contents.
+
+### Export
 
 In history or file history, open **Export** to save changes as a patch.
 **Patch** asks for a folder and writes the clicked commit to
@@ -412,15 +426,16 @@ paths, line ranges and added and removed lines. A merge is compared with
 its first parent. A renamed file, a mode change or a binary change can
 appear without any text lines. GitComet confirms the copy with a
 notification. Empty or truncated results leave your clipboard unchanged.
-If you start another commit copy in any GitComet window, it cancels the
-earlier request. If you copy something else while GitComet reads the
-commit, GitComet keeps the newer clipboard contents.
+
+### Reset
 
 In the history, file history and reflog menus, choose **Reset** and then
 **Reset soft**, **Reset mixed** or **Reset hard**. The red icons indicate
 that each mode moves HEAD. Hard reset can also discard working tree changes.
 Each opens the reset dialog for the commit you clicked. Check the target
 and mode before confirming.
+
+### Keyboard
 
 Use Up and Down to navigate, Right to open and Left to go back. Enter or
 Space activates the selected row. Escape closes one submenu at a time,

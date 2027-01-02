@@ -177,6 +177,7 @@ impl Msg {
             | Self::ShowFileChangesAtCommit { repo_id, .. }
             | Self::BrowseRepositoryAtCommit { repo_id, .. }
             | Self::RevealCommit { repo_id, .. }
+            | Self::CommitOutsideLog { repo_id, .. }
             | Self::FinishCommitReveal { repo_id, .. }
             | Self::ResolveCommitLookup { repo_id, .. }
             | Self::ResetBrowseToLive { repo_id, .. }
@@ -295,6 +296,7 @@ impl Msg {
             | Self::HistoryFind(..)
             | Self::OpenRepo(..)
             | Self::OpenRepoFromExternalDrop(..)
+            | Self::OpenRepoThenUpdateSubmodules(..)
             | Self::AcknowledgeRepoOpenFailures { .. }
             | Self::AcknowledgeNotifications { .. }
             | Self::RestoreSession { .. }

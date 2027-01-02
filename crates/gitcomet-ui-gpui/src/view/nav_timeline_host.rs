@@ -945,7 +945,7 @@ impl GitCometView {
             Some(Presentation::Extension(show)) => show(window, cx),
             Some(Presentation::History(action)) => {
                 let key = pending.entry.repo;
-                cx.defer_in(window, move |root, _, cx| {
+                cx.defer_in(window, move |root, window, cx| {
                     root.consume_visits_before_input();
                     if root.store.navigation_input_epoch() == input_epoch
                         && root.active_repo().map(repo_key) == Some(key)
@@ -956,7 +956,7 @@ impl GitCometView {
                             .timeline
                             .continue_accepted_history(request)
                     {
-                        root.apply_history_action(key, action, Some(group), cx);
+                        root.apply_history_action(key, action, Some(group), window, cx);
                     } else {
                         root.repositories
                             .navigation
@@ -1244,7 +1244,7 @@ impl GitCometView {
         };
         self.show_repository_canvas(cx);
         self.select_repository_view(repository, None, window, cx);
-        self.apply_history_action(key, action, group, cx);
+        self.apply_history_action(key, action, group, window, cx);
     }
 
     fn apply_history_action(
@@ -1252,10 +1252,15 @@ impl GitCometView {
         repo: RepoKey,
         action: HistoryAction,
         group: Option<NavRequestId>,
+        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
         match action {
             HistoryAction::Reveal(reference) => {
+                if let Some(active) = self.active_repo().cloned() {
+                    self.select_routed_for_repo(active, RoutedArea::Details, None, window, cx);
+                    self.set_details_collapsed(false, cx);
+                }
                 if let Some(request) = group {
                     self.repositories.navigation.reveal = Some(RevealJump {
                         repo,

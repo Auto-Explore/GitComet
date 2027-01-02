@@ -1,4 +1,4 @@
-use super::MainPaneView;
+use super::{DiffRenderer, MainPaneView};
 use crate::theme::AppTheme;
 use crate::view::{
     DiffPlacement, ResizeDividerDrag, clamp_vertical_split_height, components,
@@ -110,7 +110,7 @@ impl MainPaneView {
             .w_full()
             .flex_1()
             .min_h(px(0.0))
-            .child(stable_cached_fill_view(self.diff_renderer.clone()))
+            .child(DiffRenderer::measured_view(self.diff_renderer.clone()))
             .into_any_element();
         div()
             .id("main_split")

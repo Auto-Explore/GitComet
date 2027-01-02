@@ -1,3 +1,4 @@
+use crate::model::CloneRequest;
 use crate::model::GitLogTagFetchMode;
 use crate::model::{
     BranchExistsPromptState, CommitRequest, ConflictFileLoadMode, DefaultTagType,
@@ -419,6 +420,9 @@ pub enum Msg {
     /// The candidate is not persisted until the backend has opened it
     /// successfully, and any open failure discards its temporary tab.
     OpenRepoFromExternalDrop(PathBuf),
+    /// Opens a repository just cloned with its submodules asked for, and
+    /// updates them once it has opened.
+    OpenRepoThenUpdateSubmodules(PathBuf),
     /// Release failure receipts already observed by the window, retaining any
     /// newer failures that arrived while the acknowledgement was queued.
     AcknowledgeRepoOpenFailures {
@@ -825,9 +829,19 @@ pub enum Msg {
     /// `reference` may be abbreviated. It is resolved against the object
     /// database, so an ambiguous or unknown reference is reported instead of
     /// sending the log on a walk that can only end in silence.
+    ///
+    /// `request` grows with each reveal the UI starts. The store acknowledges
+    /// it in `HistoryState::reveal_ack`, so History can tell when `reference`
+    /// has resolved to the commit whose row it looks for.
     RevealCommit {
         repo_id: RepoId,
         reference: CommitId,
+        request: u64,
+    },
+    /// History has no row for the commit the pending reveal resolved to.
+    CommitOutsideLog {
+        repo_id: RepoId,
+        commit_id: CommitId,
     },
     /// The history view has finished (or given up on) the pending reveal.
     FinishCommitReveal {
@@ -970,8 +984,7 @@ pub enum Msg {
         force: bool,
     },
     CloneRepo {
-        url: String,
-        dest: PathBuf,
+        request: CloneRequest,
     },
     AbortCloneRepo {
         dest: PathBuf,
@@ -1601,8 +1614,7 @@ pub enum InternalMsg {
         line: String,
     },
     CloneRepoFinished {
-        url: String,
-        dest: PathBuf,
+        request: CloneRequest,
         result: Result<CommandOutput, Error>,
     },
     RepoLoadFinished {
