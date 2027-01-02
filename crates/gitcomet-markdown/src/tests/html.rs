@@ -70,6 +70,28 @@ fn html_release_notes_render_lists_quotes_and_original_source_lines() {
 }
 
 #[test]
+fn html_preformatted_block_ends_at_its_closing_tag_in_any_case() {
+    let code_lines = |source: &str| {
+        code_rows(&parse(source))
+            .iter()
+            .map(|row| row.text.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(code_lines("<pre>α</😀>β</pRe>\n"), ["α</😀>β"]);
+    // Upper case, and whitespace before the `>`.
+    assert_eq!(code_lines("<PRE>one\ntwo</PRE>\n"), ["one", "two"]);
+    assert_eq!(code_lines("<pre>one</pre >\n"), ["one"]);
+    // A longer tag name that starts the same way does not end the block.
+    assert_eq!(code_lines("<pre>a </prefix> b</pre>\n"), ["a </prefix> b"]);
+    // The code wrapper's closing tag is dropped in any case, and only there.
+    assert_eq!(
+        code_lines("<pre><code>x</CODE></pre>\n<pre><code>y</code>  \n</pre>\n"),
+        ["x", "y"]
+    );
+    assert_eq!(code_lines("<pre><code>a</code>b</pre>\n"), ["a</code>b"]);
+}
+
+#[test]
 fn html_preformatted_code_preserves_spaces_entities_and_literal_tags() {
     let doc = parse(
         "<blockquote><pre><code class=\"language-rust\">\n  let value = &lt;Type&gt;;\n\n  <unfinished\n</code></pre></blockquote>\n\nAfter\n",
