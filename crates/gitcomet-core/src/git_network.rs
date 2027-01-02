@@ -7,7 +7,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -443,26 +442,11 @@ pub fn apply_proxy_policy(command: &mut Command, policy: &ProxyPolicy) {
 /// Adds one configuration value through `GIT_CONFIG_COUNT`, after any the
 /// command or GitComet's own environment already carries.
 fn push_config(command: &mut Command, key: &str, value: &str) {
-    let set = command
-        .get_envs()
-        .find(|(name, _)| env_name_eq(name, "GIT_CONFIG_COUNT"))
-        .map(|(_, value)| value.map(OsStr::to_owned));
-    let count = set
-        .unwrap_or_else(|| std::env::var_os("GIT_CONFIG_COUNT"))
-        .and_then(|count| count.to_str()?.trim().parse::<usize>().ok())
-        .unwrap_or(0);
+    let count = crate::auth::provided::existing_setting_count(command);
     command
         .env(format!("GIT_CONFIG_KEY_{count}"), key)
         .env(format!("GIT_CONFIG_VALUE_{count}"), value)
         .env("GIT_CONFIG_COUNT", (count + 1).to_string());
-}
-
-fn env_name_eq(name: &OsStr, expected: &str) -> bool {
-    if cfg!(windows) {
-        name.eq_ignore_ascii_case(expected)
-    } else {
-        name == expected
-    }
 }
 
 /// Why the proxy could not be reached.

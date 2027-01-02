@@ -390,7 +390,7 @@ pub fn ask_no_configured_helper(cmd: &mut Command) {
     cmd.env(CONFIG_COUNT_ENV, (place + 1).to_string());
 }
 
-fn existing_setting_count(cmd: &Command) -> usize {
+pub(crate) fn existing_setting_count(cmd: &Command) -> usize {
     let set_on_the_command = cmd
         .get_envs()
         .find(|(name, _)| *name == OsStr::new(CONFIG_COUNT_ENV))

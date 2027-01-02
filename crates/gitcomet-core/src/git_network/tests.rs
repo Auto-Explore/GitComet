@@ -12,15 +12,23 @@ fn env(command: &Command) -> BTreeMap<String, Option<String>> {
         .collect()
 }
 
+fn env_name_eq(name: &str, expected: &str) -> bool {
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case(expected)
+    } else {
+        name == expected
+    }
+}
+
 fn value<'a>(env: &'a BTreeMap<String, Option<String>>, name: &str) -> Option<&'a str> {
     env.iter()
-        .find(|(key, _)| env_name_eq(OsStr::new(key), name))
+        .find(|(key, _)| env_name_eq(key, name))
         .and_then(|(_, value)| value.as_deref())
 }
 
 fn removed(env: &BTreeMap<String, Option<String>>, name: &str) -> bool {
     env.iter()
-        .any(|(key, value)| env_name_eq(OsStr::new(key), name) && value.is_none())
+        .any(|(key, value)| env_name_eq(key, name) && value.is_none())
 }
 
 #[test]
