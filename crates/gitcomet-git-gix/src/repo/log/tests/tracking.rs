@@ -599,6 +599,67 @@ fn check_graphless_skew(common_ancestors: usize) {
     );
 }
 
+fn branch_with_redundant_merge_parent() -> tempfile::TempDir {
+    let dir = graphless_skew(0);
+    let root = dir.path();
+    let merge = skewed_merge(root);
+    git_success(root, &["update-ref", "refs/heads/topic", &merge]);
+    git_success(root, &["update-ref", "refs/remotes/origin/main", "right"]);
+    git_success(root, &["remote", "add", "origin", "."]);
+    git_success(root, &["config", "branch.topic.remote", "origin"]);
+    git_success(root, &["config", "branch.topic.merge", "refs/heads/main"]);
+    dir
+}
+
+fn assert_only_the_merge_is_ahead(root: &std::path::Path) {
+    let branches = open_repo(root)
+        .list_branches(&CancellationToken::new())
+        .unwrap();
+    let topic = branches
+        .iter()
+        .find(|branch| branch.name == "topic")
+        .unwrap();
+    assert_eq!(
+        topic.divergence,
+        Some(UpstreamDivergence {
+            ahead: 1,
+            behind: 0
+        })
+    );
+}
+
+#[test]
+fn excluded_fetch_mapping_keeps_the_exact_merge_count_for_an_existing_upstream() {
+    let dir = branch_with_redundant_merge_parent();
+    git_success(
+        dir.path(),
+        &["config", "--add", "remote.origin.fetch", "^refs/heads/main"],
+    );
+    assert_only_the_merge_is_ahead(dir.path());
+}
+
+#[test]
+fn branch_listing_excludes_the_redundant_parent_in_grafted_history() {
+    let dir = branch_with_redundant_merge_parent();
+    let root = dir.path();
+    let base = git_stdout(root, &["rev-parse", "base"]);
+    fs::write(root.join(".git/info/grafts"), format!("{base}\n")).unwrap();
+    assert_only_the_merge_is_ahead(root);
+}
+
+#[test]
+fn branch_listing_excludes_the_redundant_parent_with_reftable_replacements() {
+    if !crate::test_support::git_reftable_available() {
+        return;
+    }
+    let dir = branch_with_redundant_merge_parent();
+    let root = dir.path();
+    git_success(root, &["refs", "migrate", "--ref-format=reftable"]);
+    let alternate = git_stdout(root, &["commit-tree", "base^{tree}", "-m", "other"]);
+    git_success(root, &["replace", "base", &alternate]);
+    assert_only_the_merge_is_ahead(root);
+}
+
 #[test]
 fn branch_listing_keeps_existing_upstream_excluded_from_future_fetches() {
     let (_root, _remote, local) = tracking_fixture();

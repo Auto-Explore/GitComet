@@ -141,7 +141,7 @@ impl<'r> Batch<'r> {
         Ok(counts)
     }
 
-    fn count_by_git(
+    pub(super) fn count_by_git(
         &self,
         local_tip: ObjectId,
         upstream_tip: ObjectId,

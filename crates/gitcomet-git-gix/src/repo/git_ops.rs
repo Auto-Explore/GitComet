@@ -260,22 +260,17 @@ impl GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<Vec<Branch>> {
         let mut cmd = self.git_workdir_cmd();
-        // `%(upstream:track)` contains words such as "ahead", "behind", and
-        // "gone". Keep this machine-parsed command independent of the user's
-        // Git locale.
-        cmd.env("LC_ALL", "C");
+        // Ask Git which ref a complex fetch mapping selects. Its formatted
+        // tracking counts can include shared ancestors under clock skew.
         cmd.arg("for-each-ref")
-            .arg("--format=%(refname:lstrip=2)\t%(objectname)\t%(upstream:lstrip=2)\t%(upstream:track)\t%(upstream:remotename)\t%(upstream:remoteref)")
+            .arg("--format=%(refname:lstrip=2)\t%(objectname)\t%(upstream)")
             .arg("refs/heads");
-        let output = run_git_capture(
-            cmd,
-            "git for-each-ref --format=%(refname:lstrip=2)\\t%(objectname)\\t%(upstream:lstrip=2)\\t%(upstream:track)\\t%(upstream:remotename)\\t%(upstream:remoteref) refs/heads",
-        )?;
+        let output = run_git_capture(cmd, "git for-each-ref refs/heads")?;
         let mut branches = parse_local_branches_for_each_ref(&output)?;
         let repo = self.reopen_repo()?;
         let refs = crate::refs::view_cancellable(&repo, cancellation)?;
         let mut tracking = Tracking::new(&repo, &self.divergence_cache, cancellation);
-        for branch in &mut branches {
+        for (branch, upstream) in &mut branches {
             cancellation.check_cancelled()?;
             let ref_name = format!("refs/heads/{}", branch.name);
             let Some(branch_ref) = refs.find(ref_name.as_str()).map_err(|e| {
@@ -285,9 +280,9 @@ impl GixRepo {
             else {
                 continue;
             };
-            tracking.complete(&refs, &branch_ref, branch, true)?;
+            tracking.complete(&refs, &branch_ref, branch, Some(upstream))?;
         }
-        Ok(branches)
+        Ok(branches.into_iter().map(|(branch, _)| branch).collect())
     }
 
     pub(super) fn list_ref_metadata_impl(
@@ -418,7 +413,7 @@ fn collect_local_branches(
         };
         if has_branch_tracking {
             cancellation.check_cancelled()?;
-            tracking.complete(&refs, &reference, &mut branch, false)?;
+            tracking.complete(&refs, &reference, &mut branch, None)?;
         }
         branches.push(branch);
     }
@@ -462,7 +457,7 @@ fn parse_ref_metadata_for_each_ref(output: &str) -> Vec<(String, RefMetadata)> {
     entries
 }
 
-fn parse_local_branches_for_each_ref(output: &str) -> Result<Vec<Branch>> {
+fn parse_local_branches_for_each_ref(output: &str) -> Result<Vec<(Branch, &str)>> {
     let mut branches = Vec::new();
     let mut target_ids = FxHashMap::default();
     let mut last_target = None;
@@ -475,11 +470,9 @@ fn parse_local_branches_for_each_ref(output: &str) -> Result<Vec<Branch>> {
         let mut fields = line.split('\t');
         let name = fields.next().unwrap_or_default();
         let target_hex = fields.next().unwrap_or_default();
-        let upstream_short = fields.next().unwrap_or_default();
-        let upstream_track = fields.next().unwrap_or_default();
-        let upstream_remote = fields.next().unwrap_or_default();
-        let upstream_remote_ref = fields.next().unwrap_or_default();
-        if fields.next().is_some() || name.is_empty() || target_hex.is_empty() {
+        let upstream = fields.next();
+        if fields.next().is_some() || upstream.is_none() || name.is_empty() || target_hex.is_empty()
+        {
             return Err(Error::new(ErrorKind::Backend(format!(
                 "git for-each-ref branches line {} malformed: {line}",
                 line_ix + 1
@@ -492,34 +485,15 @@ fn parse_local_branches_for_each_ref(output: &str) -> Result<Vec<Branch>> {
                 target_hex
             )))
         })?;
-        // Git keeps branch.<name>.remote/merge after fetch --prune removes the
-        // corresponding remote-tracking ref and reports that configuration as
-        // `[gone]`.  The domain model's upstream is operational: callers use
-        // `Some` to decide whether Pull and Push can target a real tracking
-        // branch.  Do not expose a configured-but-missing ref as live.
-        let upstream_gone = matches!(upstream_track.trim(), "[gone]" | "gone");
-        let upstream = (!upstream_gone && !upstream_short.trim().is_empty())
-            .then(|| parse_upstream_identity(upstream_remote, upstream_remote_ref))
-            .flatten();
-        let divergence = upstream.as_ref().and_then(|_| {
-            if upstream_track.trim().is_empty() {
-                Some(UpstreamDivergence {
-                    ahead: 0,
-                    behind: 0,
-                })
-            } else {
-                parse_upstream_track_divergence(upstream_track)
-            }
-        });
-
-        branches.push(Branch {
+        let branch = Branch {
             name: name.to_string(),
             target: cached_commit_id(&mut target_ids, &mut last_target, target_id),
-            upstream,
-            divergence,
+            upstream: None,
+            divergence: None,
             publication: BranchPublication::NotMeasured,
             committed_at: None,
-        });
+        };
+        branches.push((branch, upstream.unwrap_or_default()));
     }
 
     Ok(branches)
@@ -536,18 +510,6 @@ fn probe_failure_reason(label: &str, output: &GitOutput) -> String {
     } else {
         format!("{label} failed: {detail}")
     }
-}
-
-fn parse_upstream_identity(remote: &str, remote_ref: &str) -> Option<Upstream> {
-    let remote = remote.trim();
-    let branch = remote_ref.trim().strip_prefix("refs/heads/")?;
-    if remote.is_empty() || branch.is_empty() {
-        return None;
-    }
-    Some(Upstream {
-        remote: remote.to_string(),
-        branch: branch.to_string(),
-    })
 }
 
 fn repo_has_branch_tracking_config(repo: &gix::Repository) -> bool {
@@ -573,41 +535,6 @@ fn branch_target_id(reference: &mut crate::refs::Reference<'_>) -> Result<gix::O
         .peel_to_id()
         .map(|id| id.detach())
         .map_err(|e| Error::new(ErrorKind::Backend(format!("gix peel branch: {e}"))))
-}
-
-fn parse_upstream_track_divergence(raw: &str) -> Option<UpstreamDivergence> {
-    let raw = raw.trim();
-    if raw.is_empty() || raw == "[gone]" || raw == "gone" {
-        return None;
-    }
-
-    let inner = raw
-        .strip_prefix('[')
-        .and_then(|raw| raw.strip_suffix(']'))
-        .unwrap_or(raw);
-
-    let mut ahead = 0usize;
-    let mut behind = 0usize;
-    let mut saw_count = false;
-    for component in inner
-        .split(',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-    {
-        if let Some(value) = component.strip_prefix("ahead ") {
-            ahead = value.parse().ok()?;
-            saw_count = true;
-            continue;
-        }
-        if let Some(value) = component.strip_prefix("behind ") {
-            behind = value.parse().ok()?;
-            saw_count = true;
-            continue;
-        }
-        return None;
-    }
-
-    saw_count.then_some(UpstreamDivergence { ahead, behind })
 }
 
 impl GixRepo {
@@ -861,25 +788,24 @@ impl<'r> Tracking<'r> {
         refs: &crate::refs::RefsView<'_>,
         reference: &crate::refs::Reference<'_>,
         branch: &mut Branch,
-        cli: bool,
+        cli_target: Option<&str>,
     ) -> Result<()> {
         let Some(configured) = configured_upstream_of(reference) else {
             branch.upstream = None;
             branch.divergence = None;
             return Ok(());
         };
-        if branch.upstream.is_some() {
-            branch.upstream = Some(configured);
-            return Ok(());
-        }
         let tip = if let Some(tip) = self.tips.get(&configured) {
             *tip
         } else {
-            let tracking = tracking_refs_for_remote_branch(reference.repo, &configured)?;
+            let tracking = match cli_target {
+                Some(name) if !name.is_empty() => vec![name.to_owned()],
+                _ => tracking_refs_for_remote_branch(reference.repo, &configured)?,
+            };
             // Git can still report an existing upstream excluded by a
             // negative fetch spec. It also picks a destination for multiple
             // mappings. Defer the whole listing in either ambiguous case.
-            if tracking.len() != 1 && !cli {
+            if tracking.len() != 1 && cli_target.is_none() {
                 return Err(Error::new(ErrorKind::Backend(
                     "no unique fetch destination for upstream".into(),
                 )));
@@ -894,7 +820,11 @@ impl<'r> Tracking<'r> {
                 object_id_from_commit_id(&branch.target, reference.repo.object_hash())
             {
                 let counts = self.batch.between(local, tip);
-                branch.divergence = if cli { counts.ok() } else { Some(counts?) };
+                branch.divergence = match counts {
+                    Ok(counts) => Some(counts),
+                    Err(_) if cli_target.is_some() => self.batch.count_by_git(local, tip).ok(),
+                    Err(error) => return Err(error),
+                };
             }
         } else if configured_upstream_is_pending(reference) {
             branch.upstream = Some(configured);
@@ -959,9 +889,7 @@ mod tests {
     use super::{
         BranchFallbackError, LOCAL_BRANCH_PREFIX, cached_commit_id, local_branch_name,
         parse_local_branches_for_each_ref, parse_ref_metadata_for_each_ref,
-        parse_upstream_identity, parse_upstream_track_divergence,
     };
-    use gitcomet_core::domain::UpstreamDivergence;
     use gitcomet_core::error::{Error, ErrorKind};
     use rustc_hash::FxHashMap;
     use std::error::Error as _;
@@ -1026,27 +954,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_upstream_identity_requires_an_exact_remote_and_head_ref() {
-        assert!(parse_upstream_identity("", "refs/heads/main").is_none());
-        assert!(parse_upstream_identity("origin", "").is_none());
-        assert!(parse_upstream_identity("origin", "refs/tags/v1").is_none());
-        assert_eq!(
-            parse_upstream_identity("origin", "refs/heads/main")
-                .map(|upstream| (upstream.remote, upstream.branch)),
-            Some(("origin".to_string(), "main".to_string()))
-        );
-    }
-
-    #[test]
-    fn parse_upstream_identity_preserves_slashes_on_both_sides() {
-        assert_eq!(
-            parse_upstream_identity("forks/alice", "refs/heads/feature/topic")
-                .map(|upstream| (upstream.remote, upstream.branch)),
-            Some(("forks/alice".to_string(), "feature/topic".to_string()))
-        );
-    }
-
-    #[test]
     fn cached_commit_id_reuses_existing_arc_for_same_object_id() {
         let oid = gix::ObjectId::from_hex(b"0123456789abcdef0123456789abcdef01234567")
             .expect("valid object id");
@@ -1070,33 +977,6 @@ mod tests {
         .expect("valid ref name");
 
         assert_eq!(local_branch_name(full_name.as_ref()), "feature/topic");
-    }
-
-    #[test]
-    fn parse_upstream_track_divergence_supports_ahead_and_behind_counts() {
-        assert_eq!(
-            parse_upstream_track_divergence("[ahead 3, behind 2]"),
-            Some(UpstreamDivergence {
-                ahead: 3,
-                behind: 2,
-            })
-        );
-        assert_eq!(
-            parse_upstream_track_divergence("[ahead 4]"),
-            Some(UpstreamDivergence {
-                ahead: 4,
-                behind: 0,
-            })
-        );
-        assert_eq!(
-            parse_upstream_track_divergence("[behind 5]"),
-            Some(UpstreamDivergence {
-                ahead: 0,
-                behind: 5,
-            })
-        );
-        assert_eq!(parse_upstream_track_divergence("[gone]"), None);
-        assert_eq!(parse_upstream_track_divergence(""), None);
     }
 
     #[test]
@@ -1144,57 +1024,45 @@ mod tests {
     }
 
     #[test]
-    fn parse_local_branches_for_each_ref_parses_upstream_metadata() {
-        let branches = parse_local_branches_for_each_ref(
-            "feature\t0123456789abcdef0123456789abcdef01234567\torigin/feature\t[ahead 1, behind 2]\torigin\trefs/heads/feature\nmain\t89abcdef0123456789abcdef0123456789abcdef\t\t\t\t\n",
+    fn cli_branch_rows_keep_the_full_fetch_destination_for_exact_tracking() {
+        let rows = parse_local_branches_for_each_ref(
+            "topic\t0123456789abcdef0123456789abcdef01234567\trefs/remotes/forks/alice/feature/topic\nmain\t89abcdef0123456789abcdef0123456789abcdef\t\n",
         )
-        .expect("parse branch output");
-
-        assert_eq!(branches.len(), 2);
-        assert_eq!(branches[0].name, "feature");
-        assert_eq!(
-            branches[0]
-                .upstream
-                .as_ref()
-                .map(|upstream| (upstream.remote.as_str(), upstream.branch.as_str(),)),
-            Some(("origin", "feature"))
-        );
-        assert_eq!(
-            branches[0].divergence,
-            Some(UpstreamDivergence {
-                ahead: 1,
-                behind: 2,
-            })
-        );
-        assert_eq!(branches[1].name, "main");
-        assert_eq!(branches[1].upstream, None);
-        assert_eq!(branches[1].divergence, None);
+        .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].0.name, "topic");
+        assert_eq!(rows[0].1, "refs/remotes/forks/alice/feature/topic");
+        assert_eq!(rows[1].0.name, "main");
+        assert!(rows[1].1.is_empty());
     }
 
     #[test]
-    fn parse_local_branches_for_each_ref_treats_empty_track_as_in_sync() {
-        let branches = parse_local_branches_for_each_ref(
-            "main\t0123456789abcdef0123456789abcdef01234567\torigin/main\t\torigin\trefs/heads/main\n",
-        )
-        .expect("parse branch output");
-
-        assert_eq!(
-            branches[0].divergence,
-            Some(UpstreamDivergence {
-                ahead: 0,
-                behind: 0,
-            })
-        );
+    fn cli_branch_rows_preserve_local_tracking_and_custom_namespaces() {
+        for name in ["refs/heads/feature/topic", "refs/mirror/main"] {
+            let input = format!("main\t0123456789abcdef0123456789abcdef01234567\t{name}\n");
+            let rows = parse_local_branches_for_each_ref(&input).unwrap();
+            assert_eq!(rows[0].1, name);
+        }
     }
 
     #[test]
-    fn parse_local_branches_for_each_ref_treats_gone_upstream_as_untracked() {
-        let branches = parse_local_branches_for_each_ref(
-            "feature\t0123456789abcdef0123456789abcdef01234567\torigin/feature\t[gone]\torigin\trefs/heads/feature\n",
+    fn cli_branch_rows_defer_liveness_and_counts_until_the_ref_is_resolved() {
+        let rows = parse_local_branches_for_each_ref(
+            "feature\t0123456789abcdef0123456789abcdef01234567\trefs/remotes/origin/feature\n",
         )
-        .expect("parse branch output");
+        .unwrap();
+        assert!(rows[0].0.upstream.is_none());
+        assert!(rows[0].0.divergence.is_none());
+    }
 
-        assert_eq!(branches[0].upstream, None);
-        assert_eq!(branches[0].divergence, None);
+    #[test]
+    fn cli_branch_rows_reject_incomplete_or_extra_fields() {
+        for row in [
+            "topic\t0123456789abcdef0123456789abcdef01234567",
+            "topic\t0123456789abcdef0123456789abcdef01234567\t\textra",
+            "topic\tbad-id\t",
+        ] {
+            assert!(parse_local_branches_for_each_ref(row).is_err(), "{row}");
+        }
     }
 }
