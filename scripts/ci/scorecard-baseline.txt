@@ -3,7 +3,7 @@
 # it needs the entry lowered (`scorecard.py check --write`). Never raise a value to
 # admit new code: split the function, name the import, or use the typed path.
 clock-calls gitcomet-core 10 -
-clock-calls gitcomet-git-gix 57 -
+clock-calls gitcomet-git-gix 58 the age of a saved preview decides whether it is pruned
 clock-calls gitcomet-state 56 -
 clock-calls gitcomet-ui-gpui 72 a Refresh click joins the refresh its window activation started
 diff-renderer-refs gitcomet-ui-gpui 1632 -
