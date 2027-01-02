@@ -29,6 +29,7 @@ mod force_offers;
 mod git_flow;
 mod git_hook_activity;
 mod git_operations;
+mod hidden_from_history;
 mod history_authors;
 mod history_filter;
 mod history_find;
@@ -1298,9 +1299,11 @@ fn reduce_inner(
             reference,
             request,
         } => effects::reveal_commit(state, repo_id, reference, request),
-        Msg::CommitOutsideLog { repo_id, commit_id } => {
-            effects::commit_outside_log(inputs, state, repo_id, commit_id)
-        }
+        Msg::CommitOutsideLog {
+            repo_id,
+            commit_id,
+            explained,
+        } => effects::commit_outside_log(inputs, state, repo_id, commit_id, explained),
         Msg::FinishCommitReveal { repo_id } => effects::finish_commit_reveal(state, repo_id),
         Msg::ResolveCommitLookup {
             repo_id,

@@ -40,7 +40,7 @@ fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 638 
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
 fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 552 one arm per submodule sync message or effect; one arm for the tab sweep read
 fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 387 -
-fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1501 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; commit reveal: its request id, and the missing row History reports for a commit outside the log; a clone asked to update its submodules is opened by a message of its own
+fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1503 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; commit reveal: its request id, and the missing row History reports for a commit outside the log; a clone asked to update its submodules is opened by a message of its own; hidden branches: whether History has explained that missing row
 fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 249 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 295 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/reducer/diff_session.rs::reduce_event 242 -

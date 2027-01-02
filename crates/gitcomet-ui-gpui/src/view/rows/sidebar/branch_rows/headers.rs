@@ -2,12 +2,42 @@
 //! stashes, worktrees, submodules) and the remote and group folders.
 
 use super::*;
+use gitcomet_core::hidden_branches::HiddenBranchKind;
 use gitcomet_state::history_filter::HistoryFilterMsg;
 
-const REMOTE_HIDDEN_IN_HISTORY_TOOLTIP: &str =
-    "Hidden from the history graph (right-click to show it again)";
-
 impl SidebarRowContext {
+    fn group_hidden_in_history(&self, remote: Option<&str>, path: &str) -> bool {
+        self.hidden_from_history
+            .branches
+            .find(remote, path, HiddenBranchKind::Folder)
+            .is_some()
+    }
+
+    fn group_label(
+        &self,
+        label: SharedString,
+        remote: Option<&str>,
+        path: &str,
+        color: gpui::Rgba,
+        hidden_in_history: bool,
+        cx: &gpui::Context<SidebarPaneView>,
+    ) -> gpui::Div {
+        let full_path =
+            remote.map_or_else(|| format!("{path}/"), |remote| format!("{remote}/{path}/"));
+        div()
+            .when(hidden_in_history, |text| text.line_through())
+            .child(filtered_label_element(
+                label,
+                Some(&full_path),
+                &self.filter_query,
+                color,
+                self.theme.colors.sidebar.accent,
+                self.theme.ui_text(13.5).into(),
+                FontWeight::NORMAL,
+                cx,
+            ))
+    }
+
     fn folder_label(&self, ix: usize, label: impl IntoElement, count: usize) -> gpui::Div {
         div()
             .flex()
@@ -500,7 +530,6 @@ impl SidebarPaneView {
         count: usize,
         collapsed: bool,
         collapse_key: SharedString,
-        hidden_in_history: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let SidebarRowSlot {
@@ -515,6 +544,7 @@ impl SidebarPaneView {
         let remote_in_history_focus = ctx
             .history_focus
             .contains(&gitcomet_core::domain::HistoryFocus::remote(name.as_ref()));
+        let hidden_in_history = ctx.hidden_from_history.remotes.contains(name.as_ref());
         let remote_color = if remote_in_history_focus {
             theme.colors.sidebar.accent
         } else {
@@ -627,15 +657,8 @@ impl SidebarPaneView {
                 .flex_1(),
             )
             .when(hidden_in_history, |row| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .debug_selector(move || format!("sidebar_remote_hidden_in_history_{ix}"))
-                        .child(ctx.svg_icon("icons/eye_off.svg", ctx.icon_primary, 14.0)),
-                )
-                .gitcomet_tooltip(theme, REMOTE_HIDDEN_IN_HISTORY_TOOLTIP.into())
+                row.child(ctx.hidden_in_history_eye(ix))
+                    .gitcomet_tooltip(theme, hidden_in_history_note(None))
             })
             .on_activate(
                 false,
@@ -809,6 +832,12 @@ impl SidebarPaneView {
                     )
             });
 
+        let hidden_in_history = ctx.group_hidden_in_history(remote.as_deref(), &path);
+        let label_color = if from_pins {
+            theme.colors.sidebar.foreground
+        } else {
+            theme.colors.sidebar.secondary
+        };
         let lead = ctx.header_chevron_slot(collapsed);
         div()
             .id(("branch_group", ix))
@@ -825,11 +854,7 @@ impl SidebarPaneView {
             .interactive_row(row_style, row_state)
             .text_size(theme.ui_text(13.5))
             .font_weight(FontWeight::NORMAL)
-            .text_color(if from_pins {
-                theme.colors.sidebar.foreground
-            } else {
-                theme.colors.sidebar.secondary
-            })
+            .text_color(label_color)
             .children(focus_eye)
             .child(if is_collapsed_popover {
                 lead.into_any_element()
@@ -855,21 +880,12 @@ impl SidebarPaneView {
                 components::FadingText::new(
                     ctx.folder_label(
                         ix,
-                        filtered_label_element(
+                        ctx.group_label(
                             label,
-                            Some(&remote.as_ref().map_or_else(
-                                || format!("{path}/"),
-                                |remote| format!("{remote}/{path}/"),
-                            )),
-                            &ctx.filter_query,
-                            if from_pins {
-                                theme.colors.sidebar.foreground
-                            } else {
-                                theme.colors.sidebar.secondary
-                            },
-                            theme.colors.sidebar.accent,
-                            theme.ui_text(13.5).into(),
-                            FontWeight::NORMAL,
+                            remote.as_deref(),
+                            &path,
+                            label_color,
+                            hidden_in_history,
                             cx,
                         ),
                         count,
@@ -883,6 +899,12 @@ impl SidebarPaneView {
                 .render(ctx.ui_scale_percent)
                 .flex_1(),
             )
+            .when(hidden_in_history, |row| {
+                row.child(ctx.hidden_in_history_eye(ix)).gitcomet_tooltip(
+                    theme,
+                    hidden_in_history_note(ctx.hidden_from_history.above(remote.as_deref(), &path)),
+                )
+            })
             .when(pinned_root, |row| {
                 row.child(
                     ctx.tree_icon_slot("icons/pin.svg", ctx.icon_primary, 13.0)

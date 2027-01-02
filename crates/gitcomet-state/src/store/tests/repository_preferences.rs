@@ -2,8 +2,8 @@ use super::worktree_redirect::{open_repo_and_wait, repo_with_linked_worktree, wa
 use super::*;
 use crate::history_filter::HistoryFilterMsg;
 use crate::model::{
-    RepositoryFileSort, RepositoryKey, RepositoryListKind, RepositoryPreferenceUpdate,
-    RepositoryPreferencesSnapshot, SharedRepositoryPreferences,
+    HiddenFromHistory, RepositoryFileSort, RepositoryKey, RepositoryListKind,
+    RepositoryPreferenceUpdate, RepositoryPreferencesSnapshot, SharedRepositoryPreferences,
 };
 use crate::msg::PersistenceEffect;
 use crate::store::repository_runtime::RepositoryRuntimes;
@@ -644,8 +644,8 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
         update(
             store,
             repo_id,
-            RepositoryPreferenceUpdate::RemoteHistoryVisibility {
-                remote: remote.into(),
+            RepositoryPreferenceUpdate::HistoryVisibility {
+                entries: hidden_remotes(&[remote]),
                 hidden,
             },
         );
@@ -713,7 +713,7 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
         file_sorts: sorts,
         show_hidden_files: false,
         show_ignored_files: true,
-        history_hidden_remotes: BTreeSet::from(["upstream".into()]),
+        hidden_from_history: hidden_remotes(&["upstream"]),
         flow_delete_remote: BTreeMap::from([
             ("release".into(), true),
             ("feature".into(), false),
@@ -1040,7 +1040,7 @@ fn history_update_retires_inactive_walks_until_activation() {
     )));
 }
 
-fn hidden_remotes_state(scope: HistoryMode) -> (AppState, RepositoryKey) {
+pub(super) fn hidden_remotes_state(scope: HistoryMode) -> (AppState, RepositoryKey) {
     let key = RepositoryKey::CommonDir(PathBuf::from("/repo/.git"));
     let mut repo = RepoState::new_opening(
         RepoId(1),
@@ -1068,19 +1068,34 @@ fn hidden_remotes_state(scope: HistoryMode) -> (AppState, RepositoryKey) {
     (state, key)
 }
 
+fn hidden_remotes(names: &[&str]) -> HiddenFromHistory {
+    HiddenFromHistory {
+        remotes: names.iter().map(|name| name.to_string()).collect(),
+        ..Default::default()
+    }
+}
+
 fn hiding(key: &RepositoryKey, scope: HistoryMode, remotes: &[&str]) -> Msg {
+    hiding_all(key, scope, hidden_remotes(remotes))
+}
+
+pub(super) fn hiding_all(
+    key: &RepositoryKey,
+    scope: HistoryMode,
+    hidden_from_history: HiddenFromHistory,
+) -> Msg {
     Msg::ApplyRepositoryPreferences(RepositoryPreferencesSnapshot {
         key: key.clone(),
         revision: 2,
         preferences: Arc::new(SharedRepositoryPreferences {
             history_mode: scope,
-            history_hidden_remotes: remotes.iter().map(|remote| remote.to_string()).collect(),
+            hidden_from_history,
             ..Default::default()
         }),
     })
 }
 
-fn load_log_walk(effects: &[Effect]) -> Option<(crate::model::LogLoadSeq, HistoryWalk)> {
+pub(super) fn load_log_walk(effects: &[Effect]) -> Option<(crate::model::LogLoadSeq, HistoryWalk)> {
     effects.iter().find_map(|effect| match effect {
         Effect::LoadLog { seq, walk, .. } => Some((*seq, walk.clone())),
         _ => None,
@@ -1156,8 +1171,8 @@ fn hiding_a_remote_restarts_every_all_branches_reader_without_its_refs() {
         Loadable::Loading
     ));
     assert_eq!(
-        state.repos[0].history_hidden_remotes(),
-        &BTreeSet::from(["origin".to_string()])
+        state.repos[0].hidden_from_history(),
+        &hidden_remotes(&["origin"])
     );
 
     let snapshot = gitcomet_core::services::HistorySnapshot("hidden-origin".into());
@@ -1232,8 +1247,8 @@ fn hiding_a_remote_from_a_head_walk_changes_only_the_labels() {
     ));
     assert_eq!(state.repos[0].history_state.log_rev, log_rev);
     assert_eq!(
-        state.repos[0].history_hidden_remotes(),
-        &BTreeSet::from(["origin".to_string()])
+        state.repos[0].hidden_from_history(),
+        &hidden_remotes(&["origin"])
     );
     assert_eq!(
         state.repos[0].history_walk(),
@@ -1266,7 +1281,7 @@ fn an_opened_repository_walks_without_its_hidden_remotes_from_the_first_load() {
                 revision: 1,
                 preferences: Arc::new(SharedRepositoryPreferences {
                     history_mode: HistoryMode::AllBranches,
-                    history_hidden_remotes: BTreeSet::from(["upstream".into()]),
+                    hidden_from_history: hidden_remotes(&["upstream"]),
                     ..Default::default()
                 }),
             }),
@@ -1307,9 +1322,9 @@ fn hidden_remotes_leave_the_hidden_set_only_when_removed() {
             .iter()
             .filter_map(|effect| match effect {
                 Effect::Persistence(PersistenceEffect::UpdateRepositoryPreferences {
-                    update: RepositoryPreferenceUpdate::RemoteHistoryVisibility { remote, hidden },
+                    update: RepositoryPreferenceUpdate::HistoryVisibility { entries, hidden },
                     ..
-                }) => Some((remote.clone(), *hidden)),
+                }) => Some((entries.clone(), *hidden)),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -1342,7 +1357,7 @@ fn hidden_remotes_leave_the_hidden_set_only_when_removed() {
     let without_upstream = run(loaded(&["origin"]));
     assert_eq!(
         shown_again(&without_upstream),
-        [("upstream".to_string(), false)],
+        [(hidden_remotes(&["upstream"]), false)],
         "this tab listed `upstream` and not `fork`"
     );
 }

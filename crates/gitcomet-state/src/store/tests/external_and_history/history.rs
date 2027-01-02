@@ -1826,6 +1826,7 @@ fn missing_row(commit_id: &CommitId) -> Msg {
     Msg::CommitOutsideLog {
         repo_id: RepoId(1),
         commit_id: commit_id.clone(),
+        explained: false,
     }
 }
 
@@ -1996,16 +1997,31 @@ fn revealing_an_unlisted_commit_with_cached_details_leaves_comparison() {
 
 #[test]
 fn an_unlisted_commit_stays_selected_when_the_log_reloads_without_it() {
+    unlisted_commit_survives_a_reload(false);
+}
+
+/// History names the hidden branch itself, so the store adds no note.
+#[test]
+fn a_hidden_branchs_commit_stays_selected_when_the_log_reloads_without_it() {
+    unlisted_commit_survives_a_reload(true);
+}
+
+fn unlisted_commit_survives_a_reload(explained: bool) {
     let (mut repos, id_alloc, mut state) = lookup_state();
     let target = CommitId("deadbeef0123456789abcdef0123456789abcdef".into());
     state.repos[0].history_state.history_scope = LogScope::AllBranches;
     for message in [
         reveal(&target),
         resolved(&target, &target),
-        missing_row(&target),
+        Msg::CommitOutsideLog {
+            repo_id: RepoId(1),
+            commit_id: target.clone(),
+            explained,
+        },
     ] {
         reduce(&mut repos, &id_alloc, &mut state, message);
     }
+    assert_eq!(state.notifications.len(), usize::from(!explained));
     let seq = expect_log_reply(&mut state.repos[0], LogScope::AllBranches, None, None);
     reduce(
         &mut repos,

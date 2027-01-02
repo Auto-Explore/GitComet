@@ -378,7 +378,7 @@ impl PopoverHost {
             | ContextMenuAction::ToggleSidebarPin { .. }
             | ContextMenuAction::HistoryFilter(..)
             | ContextMenuAction::SetBranchGroupFocus { .. }
-            | ContextMenuAction::SetRemoteHistoryVisibility { .. }
+            | ContextMenuAction::SetHistoryVisibility { .. }
             | ContextMenuAction::SetCommitFileSort { .. }
             | ContextMenuAction::SetFileListLayout { .. }
             | ContextMenuAction::SetDiffViewMode { .. }

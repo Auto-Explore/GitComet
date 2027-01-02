@@ -1,7 +1,7 @@
 //! Inputs shared by the paged and indexed graph. Retain the same style
 //! allocation as a warm tab, so equality on every frame is a pointer check.
 
-use super::{HistoryBaseCacheRequest, HistoryGraphStyle, HistoryRemoteBranchesKey};
+use super::{HistoryBaseCacheRequest, HistoryBranchesKey, HistoryGraphStyle};
 use crate::view::lane_colors::{self, BranchLaneColors, BranchLaneColorsCache};
 use gitcomet_core::domain::CommitId;
 use gitcomet_state::model::{RepoId, RepoState};
@@ -10,9 +10,8 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 pub(in crate::view) struct GraphRefs {
-    head_branch: Option<String>,
     head_target: Option<CommitId>,
-    remotes: HistoryRemoteBranchesKey,
+    branches: HistoryBranchesKey,
     pub(in crate::view) colors: Arc<BranchLaneColors>,
     pub(super) style: Arc<HistoryGraphStyle>,
 }
@@ -33,11 +32,10 @@ impl GraphRefs {
             head_branch_rev: repo.head_branch_rev,
             detached_head_commit: lane_colors::detached_head(repo).cloned(),
             head_branch_target: self.head_target.clone(),
-            branches_rev: if include_refs { repo.branches_rev } else { 0 },
-            remote_branches: if include_refs {
-                self.remotes.clone()
+            branches: if include_refs {
+                self.branches.clone()
             } else {
-                HistoryRemoteBranchesKey::default()
+                HistoryBranchesKey::default()
             },
             stashes_rev: repo.stashes_rev,
             graph_style: self.style.clone(),
@@ -64,12 +62,10 @@ impl GraphRefsCache {
 
     pub(in crate::view) fn get(&self, repo: &RepoState) -> Arc<GraphRefs> {
         let colors = self.colors.get(repo);
-        let head = repo.head_branch.ready();
         let mut cache = self.by_repo.borrow_mut();
         if let Some(cached) = cache.get(&repo.id)
             && Arc::ptr_eq(&cached.colors, &colors)
-            && cached.head_branch.as_ref() == head
-            && &cached.remotes.hidden == repo.history_hidden_remotes()
+            && cached.branches.is_of(repo)
             && cached.style.tip_colors.worktree == colors.current_worktree(repo)
         {
             return cached.clone();
@@ -85,9 +81,8 @@ impl GraphRefsCache {
             _ => Arc::new(style),
         };
         let refs = Arc::new(GraphRefs {
-            head_branch: head.cloned(),
             head_target,
-            remotes: HistoryRemoteBranchesKey::of(repo),
+            branches: HistoryBranchesKey::of(repo),
             colors,
             style,
         });

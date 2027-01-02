@@ -374,6 +374,7 @@ mod file_operations;
 mod file_paths;
 mod fingerprint;
 mod git_version_notice;
+mod hidden_from_history;
 pub(crate) mod history_focus;
 mod history_graph;
 pub(crate) mod history_mode;
@@ -460,9 +461,9 @@ use app_model::{ActiveRepoIndex, AppUiModel};
 use branch_sidebar::{BranchMenuTarget, BranchSection, BranchSidebarRow, SidebarSection};
 use caches::{
     HistoryAuthorVm, HistoryBaseCache, HistoryBaseCacheRequest, HistoryBaseRowVm,
-    HistoryBranchChipKind, HistoryBranchChipVm, HistoryCache, HistoryCacheBuildRequest,
-    HistoryDecorationCache, HistoryDecorationCacheRequest, HistoryDecorationRowVm,
-    HistoryDisplayKey, HistoryRefListItem, HistoryRefListItemKind, HistoryRemoteBranchesKey,
+    HistoryBranchChipKind, HistoryBranchChipVm, HistoryBranchesKey, HistoryCache,
+    HistoryCacheBuildRequest, HistoryDecorationCache, HistoryDecorationCacheRequest,
+    HistoryDecorationRowVm, HistoryDisplayKey, HistoryRefListItem, HistoryRefListItemKind,
     HistoryStashIdsCache, HistoryTextVm, WorktreeSummaryCache,
 };
 use chrome::TitleBarView;

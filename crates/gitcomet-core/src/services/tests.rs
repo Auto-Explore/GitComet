@@ -882,10 +882,14 @@ fn log_history_mode_page_delegates_current_branch_modes_to_head_log() {
 }
 
 #[test]
-fn provided_history_readers_refuse_hidden_remotes_they_cannot_apply() {
+fn provided_history_readers_refuse_what_they_cannot_hide() {
     use super::{HistoryReadRequest, HistoryWalk};
     let repo = RecordingHistoryModeRepo::new();
-    let hidden = HistoryWalk::new(HistoryMode::AllBranches, ["origin"]);
+    let hide_wip = || {
+        let wip = crate::hidden_branches::HiddenBranch::branch(None, "wip");
+        HistoryWalk::from(HistoryMode::AllBranches)
+            .with_hidden_branches([wip].into_iter().collect())
+    };
     let first_page = HistoryReadRequest::Page {
         limit: 7,
         cursor: None,
@@ -893,34 +897,39 @@ fn provided_history_readers_refuse_hidden_remotes_they_cannot_apply() {
     };
     let cancel = CancellationToken::new();
 
-    let error = repo
-        .read_history(
-            &hidden,
-            None,
-            &Default::default(),
-            &first_page,
-            &cancel,
-            &mut |_| {},
-        )
-        .unwrap_err();
-    assert!(
-        matches!(error.kind(), ErrorKind::Unsupported(_)),
-        "{error:?}"
-    );
-    let error = repo
-        .history_authors(&hidden, &Default::default(), &cancel)
-        .unwrap_err();
-    assert!(
-        matches!(error.kind(), ErrorKind::Unsupported(_)),
-        "{error:?}"
-    );
-    assert!(repo.calls().is_empty(), "{:?}", repo.calls());
-    assert!(
-        repo.build_history_index(&hidden, None, &Default::default(), &cancel, &mut |_| {})
-            .unwrap()
-            .is_none(),
-        "no index still means the paged reader"
-    );
+    for hidden in [
+        HistoryWalk::new(HistoryMode::AllBranches, ["origin"]),
+        hide_wip(),
+    ] {
+        let error = repo
+            .read_history(
+                &hidden,
+                None,
+                &Default::default(),
+                &first_page,
+                &cancel,
+                &mut |_| {},
+            )
+            .unwrap_err();
+        assert!(
+            matches!(error.kind(), ErrorKind::Unsupported(_)),
+            "{error:?}"
+        );
+        let error = repo
+            .history_authors(&hidden, &Default::default(), &cancel)
+            .unwrap_err();
+        assert!(
+            matches!(error.kind(), ErrorKind::Unsupported(_)),
+            "{error:?}"
+        );
+        assert!(repo.calls().is_empty(), "{:?}", repo.calls());
+        assert!(
+            repo.build_history_index(&hidden, None, &Default::default(), &cancel, &mut |_| {})
+                .unwrap()
+                .is_none(),
+            "no index still means the paged reader"
+        );
+    }
 
     repo.read_history(
         &HistoryMode::AllBranches.into(),
@@ -935,7 +944,7 @@ fn provided_history_readers_refuse_hidden_remotes_they_cannot_apply() {
 }
 
 #[test]
-fn only_an_all_branches_walk_hides_remotes() {
+fn only_an_all_branches_walk_hides_remotes_and_branches() {
     use super::HistoryWalk;
     let walk = HistoryWalk::new(HistoryMode::AllBranches, ["upstream", "origin", "upstream"]);
     assert_eq!(
@@ -951,7 +960,9 @@ fn only_an_all_branches_walk_hides_remotes() {
         HistoryMode::NoMerges,
         HistoryMode::MergesOnly,
     ] {
-        let walk = HistoryWalk::new(mode, ["origin"]);
+        let wip = crate::hidden_branches::HiddenBranch::branch(None, "wip");
+        let walk =
+            HistoryWalk::new(mode, ["origin"]).with_hidden_branches([wip].into_iter().collect());
         assert!(walk.hidden_remotes().is_empty(), "{mode:?}");
         assert_eq!(walk, HistoryWalk::from(mode), "{mode:?}");
     }

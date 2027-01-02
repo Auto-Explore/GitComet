@@ -1,5 +1,6 @@
 //! Preferences shared by all worktrees of one Git repository.
 
+use super::HiddenFromHistory;
 use gitcomet_core::domain::HistoryMode;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,8 +73,8 @@ pub struct SharedRepositoryPreferences {
     pub file_sorts: BTreeMap<RepositoryListKind, RepositoryFileSort>,
     pub show_hidden_files: bool,
     pub show_ignored_files: bool,
-    /// Remotes whose branches the history graph leaves out.
-    pub history_hidden_remotes: BTreeSet<String>,
+    #[serde(flatten)]
+    pub hidden_from_history: HiddenFromHistory,
     /// The last "Also delete the remote branch" choice of a Git Flow finish,
     /// by branch type.
     pub flow_delete_remote: BTreeMap<String, bool>,
@@ -89,7 +90,7 @@ impl Default for SharedRepositoryPreferences {
             file_sorts: BTreeMap::new(),
             show_hidden_files: true,
             show_ignored_files: false,
-            history_hidden_remotes: BTreeSet::new(),
+            hidden_from_history: HiddenFromHistory::default(),
             flow_delete_remote: BTreeMap::new(),
         }
     }
@@ -118,8 +119,8 @@ pub enum RepositoryPreferenceUpdate {
         hidden: Option<bool>,
         ignored: Option<bool>,
     },
-    RemoteHistoryVisibility {
-        remote: String,
+    HistoryVisibility {
+        entries: HiddenFromHistory,
         hidden: bool,
     },
     FlowDeleteRemote {
@@ -172,12 +173,8 @@ impl SharedRepositoryPreferences {
                     self.show_ignored_files = *ignored;
                 }
             }
-            RepositoryPreferenceUpdate::RemoteHistoryVisibility { remote, hidden } => {
-                if *hidden {
-                    self.history_hidden_remotes.insert(remote.clone());
-                } else {
-                    self.history_hidden_remotes.remove(remote);
-                }
+            RepositoryPreferenceUpdate::HistoryVisibility { entries, hidden } => {
+                self.hidden_from_history.set(entries, *hidden)
             }
             RepositoryPreferenceUpdate::FlowDeleteRemote { type_id, delete } => {
                 self.flow_delete_remote.insert(type_id.clone(), *delete);

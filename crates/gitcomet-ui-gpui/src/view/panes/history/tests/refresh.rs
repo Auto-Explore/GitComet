@@ -1386,6 +1386,7 @@ fn opening_a_worktree_retires_the_previous_tabs_unfinished_reveal(cx: &mut gpui:
                 repo_id: previous,
                 commit_id: old_target,
                 fallback_scope: None,
+                hidden_by: None,
                 target: HistoryRevealTarget::Commit,
                 store_request: None,
             });
@@ -1572,7 +1573,7 @@ fn shown_log_repo(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>)
 
 /// Switches to `state`'s active tab and draws its first frame, before the
 /// parked log rebuild can run.
-fn draw_first_frame_of_tab(
+pub(super) fn draw_first_frame_of_tab(
     cx: &mut gpui::VisualTestContext,
     view: &Entity<GitCometView>,
     state: &AppState,
@@ -1837,7 +1838,7 @@ fn a_decoration_only_rename_updates_the_selected_lane_owner(cx: &mut gpui::TestA
             let history = view.read(app).main_pane.read(app).history_view.read(app);
             let cache = history.history_cache.as_ref().unwrap();
             assert_eq!(
-                cache.decorations.request.branches_rev,
+                cache.decorations.request.branches.local_rev,
                 state.repos[0].branches_rev
             );
             cache.base.graph_rows.clone()
@@ -2573,6 +2574,7 @@ fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
                 repo_id: RepoId(1),
                 commit_id: index.commit_id(0).unwrap(),
                 fallback_scope: None,
+                hidden_by: None,
                 target: HistoryRevealTarget::Commit,
                 store_request: None,
             })

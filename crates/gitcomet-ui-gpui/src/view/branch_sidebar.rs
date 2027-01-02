@@ -202,6 +202,19 @@ impl BranchMenuTarget {
         }
     }
 
+    pub(super) fn hidden_branch(&self) -> gitcomet_core::hidden_branches::HiddenBranch {
+        let (remote, name) = self.parts();
+        gitcomet_core::hidden_branches::HiddenBranch::branch(remote, name)
+    }
+
+    /// The remote, `None` for a local branch, and the branch's name on it.
+    pub(super) fn parts(&self) -> (Option<&str>, &str) {
+        match self {
+            Self::Local { name } => (None, name),
+            Self::Remote { remote, branch } => (Some(remote), branch),
+        }
+    }
+
     pub(super) fn remote_parts(&self) -> Option<(&str, &str)> {
         match self {
             Self::Remote { remote, branch } => Some((remote, branch)),
@@ -438,7 +451,6 @@ pub(super) enum BranchSidebarRow {
         count: usize,
         collapsed: bool,
         collapse_key: SharedString,
-        hidden_in_history: bool,
     },
     GroupHeader {
         label: SharedString,
@@ -1033,7 +1045,6 @@ pub(in crate::view) struct BranchSidebarSourceFingerprintParts {
     remote_revs: (u64, u64, u64, u64),
     remote_hash: u64,
     remote_reuse_key: u64,
-    history_hidden_remotes: BTreeSet<String>,
     worktree_rev: u64,
     worktree_hash: u64,
     worktree_reuse_identity: fingerprint::LoadableArcIdentity,
@@ -1097,7 +1108,6 @@ impl BranchSidebarSourceFingerprintParts {
                 ),
             remote_revs,
             remote_reuse_key,
-            history_hidden_remotes: repo.history_hidden_remotes().clone(),
             remote_hash: reuse
                 .filter(|parts| {
                     parts.remote_revs == remote_revs || parts.remote_reuse_key == remote_reuse_key
@@ -1168,8 +1178,6 @@ impl BranchSidebarSourceFingerprintParts {
         self.annex_hash.hash(&mut hasher);
         7u8.hash(&mut hasher);
         self.tags_hash.hash(&mut hasher);
-        6u8.hash(&mut hasher);
-        self.history_hidden_remotes.hash(&mut hasher);
         BranchSidebarSourceFingerprint(hasher.finish())
     }
 }
@@ -1213,9 +1221,6 @@ pub(in crate::view) fn branch_sidebar_source_matches_cached(
     if cached.remote_revs != remote_revs
         && cached.remote_reuse_key != branch_sidebar_remote_reuse_key(repo)
     {
-        return false;
-    }
-    if cached.history_hidden_remotes != *repo.history_hidden_remotes() {
         return false;
     }
 
@@ -2124,7 +2129,6 @@ fn push_remote_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchS
                 remotes.sort_unstable_by(|left, right| left.name.cmp(right.name));
             }
 
-            let hidden_in_history = repo.history_hidden_remotes();
             for remote in remotes {
                 push_remote_branch_sidebar_rows(
                     remote.name,
@@ -2132,7 +2136,6 @@ fn push_remote_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchS
                     rows,
                     input.upstream,
                     input.collapsed_items,
-                    hidden_in_history.contains(remote.name),
                 );
             }
         }
@@ -2634,7 +2637,6 @@ fn push_remote_branch_sidebar_rows(
     out: &mut Vec<BranchSidebarRow>,
     upstream: Option<(&str, &str)>,
     collapsed_items: &BTreeSet<String>,
-    hidden_in_history: bool,
 ) {
     let remote_collapse_key = remote_header_storage_key(remote);
     let remote_is_collapsed = is_collapsed(collapsed_items, &remote_collapse_key);
@@ -2643,7 +2645,6 @@ fn push_remote_branch_sidebar_rows(
         count: branches.len(),
         collapsed: remote_is_collapsed,
         collapse_key: remote_collapse_key.into(),
-        hidden_in_history,
     });
     if branches.is_empty() || remote_is_collapsed {
         return;
