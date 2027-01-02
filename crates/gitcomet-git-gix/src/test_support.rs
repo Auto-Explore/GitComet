@@ -182,8 +182,24 @@ pub(crate) fn git_expect_failure(workdir: &Path, args: &[&str]) -> Output {
 
 #[cfg(test)]
 pub(crate) fn init_test_repo(workdir: &Path) {
-    let _ = ensure_isolated_git_test_env();
     git_success(workdir, &["init"]);
+    configure_test_repo(workdir);
+}
+
+#[cfg(test)]
+pub(crate) fn init_reftable_test_repo(workdir: &Path) {
+    // A second plain init can switch a reftable repository back to files
+    // on Git 2.56.1, leaving its placeholder HEAD unusable.
+    git_success(workdir, &["init", "--ref-format=reftable", "-b", "main"]);
+    configure_test_repo(workdir);
+    assert_eq!(
+        git_stdout(workdir, &["rev-parse", "--show-ref-format"]),
+        "reftable"
+    );
+}
+
+#[cfg(test)]
+fn configure_test_repo(workdir: &Path) {
     gitcomet_core::test_support::git_fixture::append_config(
         workdir,
         &[

@@ -119,7 +119,6 @@ fn generated_edits_across_rename_chains_agree_with_git_and_recorded_history() {
 }
 
 fn replacement_history(root: &Path) -> (String, String) {
-    init_test_repo(root);
     write_file(root, "file", "first\nold\n");
     git_success(root, &["add", "file"]);
     git_success(root, &["commit", "-m", "original"]);
@@ -134,6 +133,7 @@ fn replacement_history(root: &Path) -> (String, String) {
 fn replacing_a_commit_invalidates_worktree_blame_without_moving_head() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
+    init_test_repo(root);
     let (head, replacement) = replacement_history(root);
     let repo = open_repo(root);
     let read = || {
@@ -153,6 +153,7 @@ fn replacing_a_commit_invalidates_worktree_blame_without_moving_head() {
 fn replacing_a_commit_refreshes_cached_attribution_and_commit_metadata() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
+    init_test_repo(root);
     let (head, replacement) = replacement_history(root);
     let repo = open_repo(root);
     let read = || repo.blame_file_impl(Path::new("file"), None).unwrap();
@@ -173,7 +174,7 @@ fn reftable_replacement_reads_the_replacement_message_and_parentage() {
     }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    git_success(root, &["init", "--ref-format=reftable", "-b", "main"]);
+    crate::test_support::init_reftable_test_repo(root);
     let (head, replacement) = replacement_history(root);
     git_success(root, &["replace", &head, &replacement]);
     let lines = open_repo(root)
@@ -188,6 +189,7 @@ fn reftable_replacement_reads_the_replacement_message_and_parentage() {
 fn grafting_a_root_removes_the_prior_action_from_cached_blame() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
+    init_test_repo(root);
     let (head, _) = replacement_history(root);
     let repo = open_repo(root);
     let read = || repo.blame_file_impl(Path::new("file"), None).unwrap();

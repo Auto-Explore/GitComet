@@ -103,8 +103,7 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        git_success(root, &["init", "--ref-format=reftable", "-b", "main"]);
-        init_test_repo(root);
+        crate::test_support::init_reftable_test_repo(root);
         git_success(root, &["commit", "--allow-empty", "-m", "first"]);
         let first = CommitId(git_stdout(root, &["rev-parse", "HEAD"]).into());
         git_success(root, &["commit", "--allow-empty", "-m", "second"]);
