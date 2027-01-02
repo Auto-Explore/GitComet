@@ -313,6 +313,8 @@ fn bare_head_rewrites_refuse_occupied_branches_even_for_missing_linked_paths() {
         for result in [
             repo.reset_with_output(oldest.as_ref(), ResetMode::Soft),
             repo.squash_commits_with_output(&oldest, &head, "blocked"),
+            repo.reword_commit_with_output(&oldest, "blocked")
+                .map(|outcome| outcome.output),
         ] {
             let error = result.unwrap_err();
             assert!(
@@ -523,7 +525,13 @@ fn old_direct_handles_refuse_reads_and_writes_after_conversion() {
     stale!(repo.stage(&[Path::new("file.txt")]));
     stale!(repo.commit_with_outcome("stale"));
     stale!(repo.run_large_file_command(&LargeFileCommand::AnnexInit));
+    // This read has no error to refuse with, and only says yes of a Git that
+    // was asked for its version.
+    let in_place = crate::git_is_at_least(gitcomet_core::process::GitVersion::HISTORY_REWORD);
+    assert!(!repo.can_reword_in_place(&head));
+    assert_eq!(snapshot(dir.path()), before);
     let reopened = GixBackend.open(dir.path()).unwrap();
+    assert_eq!(reopened.can_reword_in_place(&head), in_place);
     assert_eq!(
         reopened.repository_mode().unwrap(),
         RepositoryMode::WorkingTree

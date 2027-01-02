@@ -36,13 +36,26 @@ pub(in super::super) struct CommitRewordDraft {
     /// Whether the input holds a message "Update commit" would accept, so the
     /// pane repaints only when that flips rather than on every keystroke.
     pub(in super::super) submittable: bool,
-    /// The message a first submit asked to confirm, for a published commit.
-    pub(in super::super) confirming: Option<String>,
+    /// What a first submit asked to confirm, where the update rewrites
+    /// something for others.
+    pub(in super::super) confirming: Option<CommitRewordConfirmation>,
     /// Set from dispatch until the reword and any retry of it are over, so
     /// it is submitted once.
     pub(in super::super) submitting: Option<CommitRewordSubmission>,
     /// A paused update can be continued after its authentication prompt closes.
     pub(in super::super) retained_request: Option<gitcomet_state::model::RewordRequestId>,
+}
+
+/// What a first submit of a message edit asked to confirm: the message, and
+/// what the warnings beside it named. A second submit goes ahead only with
+/// all of it unchanged.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in super::super) struct CommitRewordConfirmation {
+    pub(in super::super) message: String,
+    /// The upstream named as already having the commit.
+    pub(in super::super) published_on: Option<String>,
+    /// What was named as rewritten in a bare repository.
+    pub(in super::super) rewrites_in_bare: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -495,8 +508,8 @@ impl DetailsPaneView {
                 // Editing the message withdraws a pending confirmation.
                 let confirm_withdrawn = draft
                     .confirming
-                    .as_deref()
-                    .is_some_and(|confirmed| confirmed != text);
+                    .as_ref()
+                    .is_some_and(|confirmed| confirmed.message != text);
                 if confirm_withdrawn {
                     draft.confirming = None;
                 }

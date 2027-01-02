@@ -35,6 +35,7 @@ mod git_flow_safety;
 mod git_flow_shared;
 mod git_flow_undo;
 mod git_flow_update;
+mod git_history;
 mod git_hooks;
 mod git_ops_trace;
 mod gitignore;
@@ -69,3 +70,18 @@ mod upstream_divergence;
 mod worktrees;
 
 pub(crate) use gitcomet_core::test_support::child_test::in_isolated_auth_test;
+
+/// Whether the git under test is at least `needed`; the caller skips its test
+/// when it is not. Probed once: a refresh racing another test's probe returns
+/// the unprobed runtime, which would skip the test.
+pub(crate) fn git_is_at_least(needed: gitcomet_core::process::GitVersion) -> bool {
+    static VERSION: std::sync::OnceLock<Option<gitcomet_core::process::GitVersion>> =
+        std::sync::OnceLock::new();
+    let supported = VERSION
+        .get_or_init(|| gitcomet_core::process::refresh_git_runtime().version())
+        .is_some_and(|version| version >= needed);
+    if !supported {
+        eprintln!("skipping: git older than {needed}");
+    }
+    supported
+}

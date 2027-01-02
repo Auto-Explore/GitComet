@@ -207,34 +207,20 @@ fn reword_stop_resumes_after_auth(error: &Error) -> bool {
     )
 }
 
-/// The number of first-parent steps from `head` down to `target`, and
-/// `target`'s parent. Rewording replays that range with a flattening
-/// `git rebase -i`, so every commit on it must have exactly one parent,
-/// `target` included.
+/// The number of first-parent steps from `head` down to `target`. Rewording
+/// replays the commits in between, which must not include a merge.
 fn reword_first_parent_distance(
     repo: &gix::Repository,
     head: gix::ObjectId,
     target: gix::ObjectId,
     short: &str,
-) -> Result<(usize, gix::ObjectId)> {
+) -> Result<usize> {
     let mut current = head;
     let mut distance = 0;
-    loop {
+    while current != target {
         let commit = peel_commit(repo, &current.to_string())?;
         let mut parents = commit.parent_ids().map(|id| id.detach());
-        let (first, second) = (parents.next(), parents.next());
-        if current == target {
-            return match (first, second) {
-                (Some(parent), None) => Ok((distance, parent)),
-                (None, _) => Err(reword_error(&format!(
-                    "{short} is the root commit; only HEAD can be reworded there"
-                ))),
-                (Some(_), Some(_)) => Err(reword_error(&format!(
-                    "{short} is a merge commit; rewording it would flatten the merge"
-                ))),
-            };
-        }
-        match (first, second) {
+        match (parents.next(), parents.next()) {
             (Some(parent), None) => current = parent,
             (None, _) => {
                 return Err(reword_error(&format!(
@@ -250,6 +236,7 @@ fn reword_first_parent_distance(
         }
         distance += 1;
     }
+    Ok(distance)
 }
 
 impl GixRepo {
@@ -267,7 +254,7 @@ impl GixRepo {
                 // The persisted editor only services steps the plan knew
                 // about; a message-editing step added to the todo outside
                 // GitComet would silently keep its old message.
-                let comment_char = planned_messages_comment_char(&repo, &messages)?;
+                let comment_char = self.planned_messages_comment_char(&messages)?;
                 if rebase_unplanned_message_edit(repo.path(), &plan) {
                     return Err(Error::new(ErrorKind::Backend(
                         unplanned_rebase_edit_message(comment_char),
@@ -283,9 +270,7 @@ impl GixRepo {
             PersistedReword::Damaged { messages } => {
                 // The hint is all that is left to give; unreadable messages
                 // leave it without the override rather than hide it.
-                let comment_char = planned_messages_comment_char(&repo, &messages)
-                    .ok()
-                    .flatten();
+                let comment_char = self.planned_messages_comment_char(&messages).ok().flatten();
                 return Err(Error::new(ErrorKind::Backend(format!(
                     "{}'s reword data for this rebase is incomplete; continue it in a \
                      terminal with `{}`, or abort the rebase",
@@ -420,6 +405,9 @@ impl GixRepo {
         entries: &[InteractiveRebaseEntry],
     ) -> Result<CommandOutput> {
         validate_ref_like_arg(base, "interactive rebase base")?;
+        if let Some(output) = self.squash_in_place(base, entries)? {
+            return Ok(output);
+        }
 
         // The plan was made from a possibly stale snapshot. Re-list the live
         // range before spawning git: the installed todo replaces git's own,
@@ -464,7 +452,10 @@ impl GixRepo {
         // The target was chosen from a possibly stale log snapshot; check it
         // against the live repository.
         let repo = self.reopen_repo()?;
-        let head = gix_head_id_or_none(&repo)?.ok_or_else(|| reword_error("HEAD is unborn"))?;
+        let head_state = crate::refs::view(&repo)?.head_state()?;
+        let head = head_state
+            .id()
+            .ok_or_else(|| reword_error("HEAD is unborn"))?;
         let target_commit = peel_commit(&repo, commit_id.as_ref())?;
         let target = target_commit.id;
         let identity = RewordCommitIdentity::from_commit(&target_commit)?;
@@ -473,7 +464,8 @@ impl GixRepo {
                 "{operation} is in progress; finish or abort it first"
             )));
         }
-        if target == head {
+        let working_tree = self.require_working_tree();
+        if target == head && working_tree.is_ok() {
             return self.reword_head_commit(message, &identity);
         }
 
@@ -497,11 +489,30 @@ impl GixRepo {
             }
             _ => return Err(git_command_failed_error(label, output)),
         }
-        let (distance, parent) = reword_first_parent_distance(&repo, head, target, short)?;
+        let distance = reword_first_parent_distance(&repo, head, target, short)?;
+        if let Some(output) = self.reword_in_place(&repo, &head_state, &target_commit, message)? {
+            return Ok(RewordCommitOutcome {
+                output,
+                rewritten_id: self.reworded_commit_id(distance, &identity, message),
+            });
+        }
+        working_tree?;
+        let base = match identity.parents.as_slice() {
+            [parent] => parent.to_string(),
+            [] => {
+                return Err(reword_error(&format!(
+                    "{short} is the root commit; only HEAD can be reworded there"
+                )));
+            }
+            _ => {
+                return Err(reword_error(&format!(
+                    "{short} is a merge commit; rewording it would flatten the merge"
+                )));
+            }
+        };
 
         // The rebase replays the whole listed range, so the plan must cover
         // it exactly: a pick for every descendant, a reword for the target.
-        let base = parent.to_string();
         let mut entries = self.list_commits_for_interactive_rebase_impl(&base)?;
         if entries.len() != distance + 1 {
             return Err(reword_error(&format!(
@@ -742,14 +753,8 @@ impl GixRepo {
     ) -> Result<RewordCommitOutcome> {
         self.refuse_amending_annex_adjustment()?;
         let label = "git commit --amend --only";
-        let comment_char = comment_char_override(
-            &configured_comment_prefixes(&self.repo()),
-            &[message.as_bytes().to_vec()],
-        )?;
         let mut cmd = self.git_index_write_cmd();
-        if let Some(comment_char) = comment_char {
-            cmd.arg("-c").arg(comment_char_config(comment_char));
-        }
+        keep_message_lines(&mut cmd, message)?;
         cmd.args(["commit", "--amend", "--only", "--allow-empty", "-m"])
             .arg(message);
         let output = run_git_with_output(cmd, label)?;
@@ -758,6 +763,16 @@ impl GixRepo {
             output,
             rewritten_id,
         })
+    }
+
+    /// [`comment_char_override`] for the planned messages in `msgs_dir`, by the
+    /// comment prefixes configured now, which can be other ones than when this
+    /// repository was opened.
+    fn planned_messages_comment_char(&self, msgs_dir: &Path) -> Result<Option<u8>> {
+        comment_char_override(
+            &configured_comment_prefixes(&self.repo_with_current_config()?),
+            &read_planned_messages(msgs_dir)?,
+        )
     }
 
     /// Runs `git rebase -i <upstream>` with the planned todo installed via
@@ -791,7 +806,7 @@ impl GixRepo {
             cmd.env("GITCOMET_MSGS_DIR", &scripts.msgs_dir);
             let repo = self.repo();
             cmd.env("GITCOMET_GIT_DIR", repo.path());
-            if let Some(comment_char) = planned_messages_comment_char(&repo, &scripts.msgs_dir)? {
+            if let Some(comment_char) = self.planned_messages_comment_char(&scripts.msgs_dir)? {
                 cmd.arg("-c").arg(comment_char_config(comment_char));
             }
         }
@@ -850,21 +865,38 @@ const COMMENT_CHAR_CANDIDATES: [u8; 10] = *b"#;@!$%^&|:";
 /// wins; `auto` picks from git's own message, not the planned one, so it
 /// always needs an override.
 fn comment_char_override(configured: &[Vec<u8>], planned: &[Vec<u8>]) -> Result<Option<u8>> {
-    let lines = || {
-        planned
-            .iter()
-            .flat_map(|message| message.split(|byte| *byte == b'\n'))
-    };
     let collides = configured.iter().any(|prefix| {
-        prefix.eq_ignore_ascii_case(b"auto") || lines().any(|line| line.starts_with(prefix))
+        prefix.eq_ignore_ascii_case(b"auto")
+            || planned_lines(planned).any(|line| line.starts_with(prefix))
     });
-    if !collides {
-        return Ok(None);
+    if collides {
+        unused_comment_char(planned).map(Some)
+    } else {
+        Ok(None)
     }
+}
+
+fn planned_lines(planned: &[Vec<u8>]) -> impl Iterator<Item = &[u8]> {
+    planned
+        .iter()
+        .flat_map(|message| message.split(|byte| *byte == b'\n'))
+}
+
+/// Makes `cmd` keep every line of `message`, the only message it writes: its
+/// comment character starts none of them, whichever one is configured when
+/// Git runs.
+pub(super) fn keep_message_lines(cmd: &mut Command, message: &str) -> Result<()> {
+    let comment_char = unused_comment_char(&[message.as_bytes().to_vec()])?;
+    cmd.arg("-c").arg(comment_char_config(comment_char));
+    Ok(())
+}
+
+/// A comment character that starts no line of the `planned` messages, so
+/// Git's cleanup deletes none of them.
+fn unused_comment_char(planned: &[Vec<u8>]) -> Result<u8> {
     COMMENT_CHAR_CANDIDATES
         .into_iter()
-        .find(|candidate| !lines().any(|line| line.first() == Some(candidate)))
-        .map(Some)
+        .find(|candidate| !planned_lines(planned).any(|line| line.first() == Some(candidate)))
         .ok_or_else(|| {
             Error::new(ErrorKind::Backend(format!(
                 "every comment character {} can choose starts a line of a planned \
@@ -887,14 +919,6 @@ fn read_planned_messages(msgs_dir: &Path) -> Result<Vec<Vec<u8>>> {
         .map(|entry| fs::read(entry?.path()))
         .collect::<std::io::Result<_>>()
         .map_err(io_error)
-}
-
-/// [`comment_char_override`] for the planned messages in `msgs_dir`.
-fn planned_messages_comment_char(repo: &gix::Repository, msgs_dir: &Path) -> Result<Option<u8>> {
-    comment_char_override(
-        &configured_comment_prefixes(repo),
-        &read_planned_messages(msgs_dir)?,
-    )
 }
 
 /// The comment prefixes git's message cleanup would strip lines by.

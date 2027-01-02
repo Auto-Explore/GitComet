@@ -73,26 +73,9 @@ impl gix::objs::Find for CancellableLogWalkFind {
 /// is mtime-only and can therefore retain old contents after a timestamp
 /// collision.
 pub(crate) fn shallow_snapshot(repo: &gix::Repository) -> Result<super::ShallowSnapshot> {
-    let path = repo.shallow_file().map_err(|error| {
-        Error::new(ErrorKind::Backend(format!(
-            "resolve shallow boundary: {error}"
-        )))
-    })?;
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(super::ShallowSnapshot::default());
-        }
-        Err(error) => {
-            return Err(Error::new(ErrorKind::Backend(format!(
-                "read shallow boundary {}: {error}",
-                path.display()
-            )))
-            .with_source(error)
-            .with_context("read shallow boundary", Some(&path)));
-        }
+    let Some((path, bytes)) = read_shallow_file(repo)? else {
+        return Ok(super::ShallowSnapshot::default());
     };
-
     let commits = bytes
         .lines()
         .map(gix::ObjectId::from_hex)
@@ -104,6 +87,40 @@ pub(crate) fn shallow_snapshot(repo: &gix::Repository) -> Result<super::ShallowS
             )))
         })?;
     Ok(super::ShallowSnapshot::from_commits(commits))
+}
+
+/// The shallow file's path and contents, or `None` in a full clone.
+fn read_shallow_file(repo: &gix::Repository) -> Result<Option<(std::path::PathBuf, Vec<u8>)>> {
+    let path = repo.shallow_file().map_err(|error| {
+        Error::new(ErrorKind::Backend(format!(
+            "resolve shallow boundary: {error}"
+        )))
+    })?;
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(Some((path, bytes))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Error::new(ErrorKind::Backend(format!(
+            "read shallow boundary {}: {error}",
+            path.display()
+        )))
+        .with_source(error)
+        .with_context("read shallow boundary", Some(&path))),
+    }
+}
+
+/// Whether the shallow boundary lists `id`, read as it is now like
+/// [`shallow_snapshot`], but without parsing and sorting the commits beside
+/// it: a clone of many branches lists thousands. As Git does, this takes the
+/// id a line starts with, in either case.
+pub(crate) fn is_shallow_boundary(repo: &gix::Repository, id: &gix::oid) -> Result<bool> {
+    let Some((_, mut bytes)) = read_shallow_file(repo)? else {
+        return Ok(false);
+    };
+    bytes.make_ascii_lowercase();
+    let id = id.to_string();
+    Ok(bytes
+        .find_iter(id.as_bytes())
+        .any(|at| at == 0 || bytes[at - 1] == b'\n'))
 }
 
 /// The commit filter a paged walk over `repo` needs.

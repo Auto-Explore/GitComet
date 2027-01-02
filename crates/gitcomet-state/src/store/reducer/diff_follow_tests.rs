@@ -92,7 +92,7 @@ fn details_loaded(
         Msg::Internal(InternalMsg::CommitDetailsLoaded {
             repo_id: REPO,
             commit_id: commit.clone(),
-            result: Ok(details(commit, files)),
+            result: Ok(details(commit, files).into()),
         }),
     )
 }
@@ -675,7 +675,7 @@ fn reveal_resolved(
         Msg::Internal(InternalMsg::CommitRevealResolved {
             repo_id: REPO,
             reference: commit.clone(),
-            result: Ok(details(commit, files)),
+            result: Ok(details(commit, files).into()),
         }),
     )
 }

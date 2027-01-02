@@ -718,13 +718,20 @@ fn cancelling_the_focused_mergetool_runs_the_close_guards(cx: &mut gpui::TestApp
     let (view, cx) = mergetool(cx, Arc::clone(&exit_code));
     cx.run_until_parked();
     test_support::redraw(cx);
-    let (host, diff_renderer) = cx.update(|_, app| {
+    let (host, diff_renderer, store) = cx.update(|_, app| {
         let view = view.read(app);
         (
             view.extension_window.as_ref().unwrap().host(),
             view.diff_renderer.clone(),
+            view.store.clone(),
         )
     });
+    // The window is still opening its repository. A close that finds the
+    // store publishing does not wait for it: it tries again on a timer the
+    // test clock never reaches, and no guard has asked by then. Park the
+    // worker so that neither the cancel nor the confirmation below can meet
+    // a publication.
+    let _parked = store.pause_worker_for_test();
     cx.update(|window, app| {
         diff_renderer.update(app, |pane, cx| {
             pane.close_diff_or_cancel(RepoId(1), window, cx)

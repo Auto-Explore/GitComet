@@ -136,7 +136,8 @@ fn resolve(store: &AppStore, reference: &str, id: &CommitId) {
                 committed_at_unix: 0,
                 parent_ids: vec![],
                 files: vec![],
-            }),
+            }
+            .into()),
         },
     ));
 }

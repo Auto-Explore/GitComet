@@ -554,7 +554,8 @@ fn commit_details_loaded_replans_selected_deleted_commit_file_to_preview_text_fi
                     PathBuf::from("report.json"),
                     FileStatusKind::Deleted,
                 )],
-            }),
+            }
+            .into()),
         }),
     );
 

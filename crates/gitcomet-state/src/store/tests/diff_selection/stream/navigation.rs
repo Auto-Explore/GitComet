@@ -63,7 +63,7 @@ fn deliver_details(state: &mut AppState, data: CommitDetails) {
         Msg::Internal(InternalMsg::CommitDetailsLoaded {
             repo_id: REPO,
             commit_id: data.id.clone(),
-            result: Ok(data),
+            result: Ok(data.into()),
         }),
     );
     assert_eq!(content_loads(&effects), 0);
@@ -249,7 +249,7 @@ fn restored_submodule_keeps_the_summary_instead_of_joining_the_stream() {
         Msg::Internal(InternalMsg::CommitDetailsLoaded {
             repo_id: REPO,
             commit_id: submodule.id.clone(),
-            result: Ok(submodule),
+            result: Ok(submodule.into()),
         }),
     );
     assert!(!repo(&state).navigation.awaiting_diff_stream());

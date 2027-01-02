@@ -10,8 +10,8 @@ use crate::store::reducer::test_inputs::clock;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 use gitcomet_core::domain::{
-    DiffArea, DiffTarget, FileConflictKind, FileEntry, FileEntryKind, FileSource, FileStatus,
-    LogScope, RemoteBranch, RepoSpec,
+    CommitDetails, DiffArea, DiffTarget, FileConflictKind, FileEntry, FileEntryKind, FileSource,
+    FileStatus, LogScope, RemoteBranch, RepoSpec,
 };
 use gitcomet_core::domain::{LogCursor, LogPage};
 use gitcomet_core::error::{Error, ErrorKind};
@@ -47,6 +47,7 @@ fn commit_details_loaded(
     commit_id: CommitId,
     result: Result<CommitDetails, Error>,
 ) -> Vec<Effect> {
+    let result = result.map(crate::msg::LoadedCommitDetails::from);
     let inputs = crate::store::reducer::test_inputs::for_message(
         state,
         &Default::default(),

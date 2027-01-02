@@ -62,6 +62,9 @@ impl GitRepository for RecordingRewordRepo {
         self.record("owned pause", commit_id, message);
         Ok(self.owned_pause)
     }
+    fn can_reword_in_place(&self, commit_id: &CommitId) -> bool {
+        commit_id.as_ref().starts_with('3')
+    }
     fn log_head_page(
         &self,
         _: usize,
@@ -70,8 +73,18 @@ impl GitRepository for RecordingRewordRepo {
     ) -> Result<Arc<LogPage>> {
         unsupported_repo_result()
     }
-    fn commit_details(&self, _: &CommitId) -> Result<CommitDetails> {
-        unsupported_repo_result()
+    fn commit_details(&self, id: &CommitId) -> Result<CommitDetails> {
+        Ok(CommitDetails {
+            id: id.clone(),
+            message: String::new(),
+            author_name: String::new(),
+            author_email: String::new(),
+            authored_at_unix: 0,
+            committed_at: String::new(),
+            committed_at_unix: 0,
+            parent_ids: vec![],
+            files: vec![],
+        })
     }
     fn reflog_head(&self, _: usize) -> Result<Vec<ReflogEntry>> {
         unsupported_repo_result()
@@ -279,6 +292,62 @@ fn reword_failure_checks_ownership_with_the_original_target_and_message() {
                 ]
             );
         }
+    }
+}
+
+#[test]
+fn commit_details_say_whether_their_commit_is_reworded_in_place() {
+    let repo_id = RepoId(1);
+    let commit_id = CommitId("3333333333333333333333333333333333333333".into());
+    let spec = RepoSpec {
+        workdir: "/tmp/reword-effect".into(),
+    };
+    let mut repos = RepositoryRuntimes::default();
+    repos.attach_repository_for_test(
+        repo_id,
+        Arc::new(RecordingRewordRepo {
+            spec: spec.clone(),
+            calls: Default::default(),
+            fail: false,
+            owned_pause: false,
+        }),
+    );
+    let mut state = AppState::test_default();
+    let mut repo = RepoState::new_opening(repo_id, spec);
+    repo.open = Loadable::Ready(());
+    repo.history_state.selected_commit = Some(commit_id.clone());
+    state.repos.push(repo);
+    let backend: Arc<dyn GitBackend> = Arc::new(FailingBackend);
+    for effect in [
+        Effect::LoadCommitDetails {
+            repo_id,
+            commit_id: commit_id.clone(),
+        },
+        Effect::ResolveCommitForReveal {
+            repo_id,
+            reference: commit_id,
+        },
+    ] {
+        let executor = super::super::executor::TaskExecutor::new(1);
+        let (send, receive) = std::sync::mpsc::channel();
+        schedule_effect_with_state_for_test(
+            &executor,
+            &executor,
+            &backend,
+            &mut repos,
+            state.clone(),
+            send,
+            effect,
+        );
+        executor.join();
+        let Msg::Internal(
+            InternalMsg::CommitDetailsLoaded { result, .. }
+            | InternalMsg::CommitRevealResolved { result, .. },
+        ) = recv_effect_message(&receive, Duration::from_secs(5)).unwrap()
+        else {
+            panic!("expected commit details");
+        };
+        assert!(result.unwrap().reword_in_place);
     }
 }
 

@@ -77,6 +77,17 @@ impl GitVersion {
         major: 2,
         minor: 53,
     };
+    /// First git with `git history reword`.
+    pub const HISTORY_REWORD: Self = Self {
+        major: 2,
+        minor: 54,
+    };
+    /// First git with `git history squash`, and whose `git history` signs
+    /// what it rewrites when `commit.gpgSign` is on.
+    pub const HISTORY_SQUASH: Self = Self {
+        major: 2,
+        minor: 98,
+    };
 
     /// First git whose blame reads `.git-blame-ignore-revs` without being told,
     /// and drops the lists before an empty `blame.ignoreRevsFile` unread.

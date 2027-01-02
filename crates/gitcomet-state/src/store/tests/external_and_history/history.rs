@@ -1143,7 +1143,7 @@ fn reveal_commit_resolves_an_abbreviation_and_shows_it_immediately() {
         Msg::Internal(crate::msg::InternalMsg::CommitRevealResolved {
             repo_id: RepoId(1),
             reference: reference.clone(),
-            result: Ok(commit_details_for(&full, "the reland")),
+            result: Ok(commit_details_for(&full, "the reland").into()),
         }),
     );
 
@@ -1833,7 +1833,7 @@ fn resolved(reference: &CommitId, full: &CommitId) -> Msg {
     Msg::Internal(crate::msg::InternalMsg::CommitRevealResolved {
         repo_id: RepoId(1),
         reference: reference.clone(),
-        result: Ok(commit_details_for(full, "private change")),
+        result: Ok(commit_details_for(full, "private change").into()),
     })
 }
 

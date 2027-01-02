@@ -278,6 +278,41 @@ fn shallow_snapshot_uses_contents_even_when_stat_metadata_collides() {
 }
 
 #[test]
+fn a_shallow_boundary_is_the_id_a_line_starts_with() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let workdir = tmp.path();
+    init_test_repo(workdir);
+    let repo = open_repo(workdir);
+    let local_repo = repo.repo();
+    let shallow_file = local_repo.shallow_file().expect("shallow file path");
+    let listed = |digit: &str| {
+        let id = gix::ObjectId::from_hex(digit.repeat(40).as_bytes()).expect("object id");
+        is_shallow_boundary(&local_repo, &id).expect("shallow boundary")
+    };
+    assert!(!listed("1"), "a full clone has no boundary");
+
+    let line = |digit: &str, count: usize| digit.repeat(count);
+    fs::write(
+        &shallow_file,
+        [
+            line("1", 40),
+            line("A", 40) + " and what follows it",
+            line("b", 39),
+            format!("not first {}", line("c", 40)),
+            line("d", 40),
+        ]
+        .join("\n"),
+    )
+    .expect("write shallow boundary");
+    assert!(listed("1"));
+    assert!(listed("a"), "Git reads either case and stops after the id");
+    assert!(!listed("b"), "one digit short");
+    assert!(!listed("c"), "not where a line starts");
+    assert!(listed("d"), "the last line needs no end");
+    assert!(!listed("e"));
+}
+
+#[test]
 fn only_a_missing_object_allows_the_date_order_fallback() {
     use gix::error::ErrorExt as _;
     // The classes gix raises for a missing object and for broken walk state.

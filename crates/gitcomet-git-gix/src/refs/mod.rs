@@ -14,7 +14,7 @@ pub(crate) use state::{
     RootRef, diff_tree_to_tree, head_tree_id_or_empty, index_or_load_from_head_or_empty,
     operation_state, root_ref, single_merge_head, submodule_state, submodules,
 };
-pub(crate) use write::{create, delete, delete_batch, delete_named};
+pub(crate) use write::{advance_head, create, delete, delete_batch, delete_named};
 
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, Result};
@@ -61,13 +61,23 @@ pub(crate) fn failure(error: impl std::fmt::Display) -> Error {
     Error::new(ErrorKind::Backend(format!("references: {error}")))
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum HeadState {
     Symbolic {
         name: gix::refs::FullName,
         id: Option<gix::ObjectId>,
     },
     Detached(gix::ObjectId),
+}
+
+impl HeadState {
+    /// The commit HEAD is at, which an unborn branch has none of.
+    pub fn id(&self) -> Option<gix::ObjectId> {
+        match self {
+            Self::Symbolic { id, .. } => *id,
+            Self::Detached(id) => Some(*id),
+        }
+    }
 }
 
 /// A read-only adapter; the unmodified target remains available for fingerprints
@@ -415,10 +425,7 @@ impl<'r> RefsView<'r> {
         }
     }
     pub fn head_oid(&self) -> Result<Option<gix::ObjectId>> {
-        Ok(match self.head_state()? {
-            HeadState::Symbolic { id, .. } => id,
-            HeadState::Detached(id) => Some(id),
-        })
+        Ok(self.head_state()?.id())
     }
     pub fn head_name(&self) -> Result<Option<gix::refs::FullName>> {
         if self.common.is_none() {

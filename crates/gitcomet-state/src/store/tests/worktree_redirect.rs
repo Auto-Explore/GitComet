@@ -2,7 +2,7 @@
 //! failing here, through the real gix backend and a real linked worktree.
 use super::*;
 
-fn git_output(repo: &Path, args: &[&str]) -> String {
+pub(super) fn git_output(repo: &Path, args: &[&str]) -> String {
     let output = gitcomet_core::test_support::git_fixture::git_command()
         .arg("-C")
         .arg(repo)

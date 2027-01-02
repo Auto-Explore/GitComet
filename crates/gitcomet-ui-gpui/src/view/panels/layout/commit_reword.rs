@@ -3,6 +3,7 @@
 use super::*;
 use gitcomet_core::domain::{CommitDetails, FileStatusKind};
 use gitcomet_core::squash::FirstParentPosition;
+use gitcomet_state::model::BareModeConversionState;
 
 /// Whether and how the shown commit's message can be edited, worked out
 /// once per render.
@@ -14,32 +15,66 @@ pub(in crate::view) struct CommitRewordAvailability {
     /// The upstream (`origin/main`) that already has the commit, so updating
     /// it rewrites published history.
     pub(in crate::view) published_on: Option<String>,
+    /// What HEAD is on in a bare repository, its branch or `HEAD` itself:
+    /// updating the commit rewrites that where others fetch it, and no push
+    /// comes after it that could still ask.
+    pub(in crate::view) rewrites_in_bare: Option<String>,
 }
 
-/// HEAD is amended in place, merge or not. An older commit is reworded by a
-/// rebase that replays its descendants, so it must sit on HEAD's linear
-/// first-parent history with a clean worktree.
+impl CommitRewordAvailability {
+    /// Whether an update names something it rewrites for others, which takes
+    /// a second submit.
+    pub(in crate::view) fn asks_to_confirm(&self) -> bool {
+        self.published_on.is_some() || self.rewrites_in_bare.is_some()
+    }
+
+    /// What a submit of `message` asks to confirm beside these warnings.
+    fn confirmation(&self, message: &str) -> CommitRewordConfirmation {
+        CommitRewordConfirmation {
+            message: message.to_owned(),
+            published_on: self.published_on.clone(),
+            rewrites_in_bare: self.rewrites_in_bare.clone(),
+        }
+    }
+
+    /// Whether `asked` was for `message` beside the warnings shown now.
+    fn is_confirmed_by(&self, asked: &CommitRewordConfirmation, message: &str) -> bool {
+        asked.message == message
+            && asked.published_on == self.published_on
+            && asked.rewrites_in_bare == self.rewrites_in_bare
+    }
+}
+
+/// HEAD is amended, merge or not. An older commit must sit on HEAD's linear
+/// first-parent history, whose commits are replayed on top of it. Where that
+/// takes a rebase, it also needs a clean worktree and a single parent.
 pub(in crate::view) fn commit_reword_availability(
     repo: &RepoState,
     details: &CommitDetails,
 ) -> CommitRewordAvailability {
-    // The reducer refuses a bare repository's reword before recording the
-    // request, which would leave the submitted editor waiting.
-    if repo.is_bare() {
+    // The reducer drops what arrives during a bare-mode conversion before
+    // recording the request, which would leave the submitted editor waiting.
+    // A bare repository has no working tree for a rebase.
+    let converting = matches!(
+        repo.bare_mode_conversion,
+        BareModeConversionState::Converting | BareModeConversionState::Reopening
+    );
+    if converting || (repo.is_bare() && !repo.reword.in_place) {
         return CommitRewordAvailability {
-            blocker: Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE),
-            published_on: None,
+            blocker: repo.worktree_unavailable_reason(),
+            ..Default::default()
         };
     }
     if repo.history_rewrite_busy() {
         return CommitRewordAvailability {
             blocker: Some("Finish the running Git operation to edit this commit's message"),
-            published_on: None,
+            ..Default::default()
         };
     }
     let position = repo.first_parent_position_from_head(&details.id);
     let blocker = match position {
         FirstParentPosition::Linear { distance: 0 } => None,
+        FirstParentPosition::Linear { .. } if repo.reword.in_place => None,
         _ if details.parent_ids.len() > 1 => {
             Some("A merge commit's message can only be edited while it is HEAD")
         }
@@ -61,6 +96,16 @@ pub(in crate::view) fn commit_reword_availability(
     CommitRewordAvailability {
         blocker,
         published_on,
+        rewrites_in_bare: (blocker.is_none() && repo.is_bare()).then(|| head_target(repo)),
+    }
+}
+
+/// What HEAD is on, which is what a rewrite moves: its branch, or `HEAD` while
+/// it is detached or its branch has not been read.
+fn head_target(repo: &RepoState) -> String {
+    match &repo.head_branch {
+        Loadable::Ready(branch) => branch.clone(),
+        _ => "HEAD".to_string(),
     }
 }
 
@@ -124,6 +169,60 @@ pub(in crate::view) fn commit_reword_submittable(original: &str, draft: &str) ->
 
 const REWORD_SUBMITTING: &str = "Wait for the commit message update to finish.";
 const REWORD_PAUSED: &str = "Resume or abort the paused Git operation first.";
+
+/// What the editor says before a bare repository's `target`, a branch or
+/// `HEAD`, is rewritten.
+pub(in crate::view) fn bare_rewrite_warning(target: &str) -> String {
+    format!(
+        "This repository is bare. Updating the commit rewrites {target} here straight away, \
+         and anyone who fetches from this repository gets the rewritten history."
+    )
+}
+
+/// The editor's warnings, one for each thing the update rewrites for others:
+/// a bare repository's own branch, and a commit its upstream already has.
+fn rewrite_warnings(
+    theme: AppTheme,
+    ui_scale: ui_scale::UiScale,
+    availability: Option<&CommitRewordAvailability>,
+) -> Vec<gpui::Div> {
+    let warning = |selector: &'static str, text: String| {
+        div()
+            .debug_selector(|| selector.to_string())
+            .flex()
+            .items_start()
+            .gap_1()
+            .text_size(theme.ui_text(12.0))
+            .text_color(theme.colors.status.warning.foreground)
+            .child(
+                svg_icon(
+                    "icons/warning.svg",
+                    theme.colors.status.warning.foreground,
+                    ui_scale.px(12.0),
+                )
+                .flex_none()
+                .mt(ui_scale.px(2.0)),
+            )
+            .child(div().flex_1().min_w(px(0.0)).child(text))
+    };
+    let Some(availability) = availability else {
+        return Vec::new();
+    };
+    let bare = availability
+        .rewrites_in_bare
+        .as_deref()
+        .map(|target| warning("commit_reword_bare_warning", bare_rewrite_warning(target)));
+    let published = availability.published_on.as_deref().map(|upstream| {
+        warning(
+            "commit_reword_published_warning",
+            format!(
+                "This commit is already on {upstream}. Updating it rewrites published \
+                 history and will need a force push."
+            ),
+        )
+    });
+    bare.into_iter().chain(published).collect()
+}
 
 fn reword_message_disabled_reason(original: &str, draft: &str) -> Option<&'static str> {
     let draft = draft.trim();
@@ -313,9 +412,10 @@ impl DetailsPaneView {
     }
 
     /// Dispatches the reword. Success closes the draft; a failure leaves the
-    /// edit in place. A
-    /// published commit takes a second submit, after the first turned the
-    /// button into "Confirm update"; editing the message withdraws it.
+    /// edit in place. A published commit, and any commit in a bare repository,
+    /// takes a second submit, after the first turned the button into "Confirm
+    /// update". Editing the message withdraws that, and so does a change of
+    /// what the warnings name.
     pub(in crate::view) fn submit_commit_reword(&mut self, cx: &mut gpui::Context<Self>) -> bool {
         let Some(draft) = self.commit_reword.as_ref() else {
             return false;
@@ -336,7 +436,6 @@ impl DetailsPaneView {
             return false;
         }
         let (repo_id, commit_id) = (draft.repo_id, draft.commit_id.clone());
-        let confirmed = draft.confirming.as_deref() == Some(message.as_str());
         let Some(availability) = self.commit_reword_availability_for(repo_id, &commit_id) else {
             return false;
         };
@@ -346,8 +445,13 @@ impl DetailsPaneView {
         let Some(draft) = self.commit_reword.as_mut() else {
             return false;
         };
-        if availability.published_on.is_some() && !confirmed {
-            draft.confirming = Some(message);
+        if availability.asks_to_confirm()
+            && !draft
+                .confirming
+                .as_ref()
+                .is_some_and(|asked| availability.is_confirmed_by(asked, &message))
+        {
+            draft.confirming = Some(availability.confirmation(&message));
             cx.notify();
             return true;
         }
@@ -401,12 +505,8 @@ impl DetailsPaneView {
         availability: Option<&CommitRewordAvailability>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let blocker =
-            availability.map_or(Some("No repository"), |availability| availability.blocker);
         if self.commit_reword_is_editing(repo_id, &details.id) {
-            let published_on =
-                availability.and_then(|availability| availability.published_on.as_deref());
-            return self.commit_reword_editor(theme, repo_id, blocker, published_on, cx);
+            return self.commit_reword_editor(theme, repo_id, availability, cx);
         }
         div()
             .w_full()
@@ -416,17 +516,21 @@ impl DetailsPaneView {
     }
 
     /// The editable message with "Cancel" and "Update commit" under it, and a
-    /// warning when the commit is already published. Secondary-Enter submits
+    /// warning for each thing the update rewrites for others: a published
+    /// commit, and a bare repository's own branch. Secondary-Enter submits
     /// and Escape cancels while the input has focus.
     fn commit_reword_editor(
         &self,
         theme: AppTheme,
         repo_id: RepoId,
-        blocker: Option<&'static str>,
-        published_on: Option<&str>,
+        availability: Option<&CommitRewordAvailability>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let ui_scale = self.ui_scale();
+        let blocker =
+            availability.map_or(Some("No repository"), |availability| availability.blocker);
+        let rewrites_in_bare =
+            availability.is_some_and(|availability| availability.rewrites_in_bare.is_some());
         let draft = self.commit_reword.as_ref();
         let text = self.commit_reword_message_editor.read(cx).text(cx);
         let text = text.as_str();
@@ -441,36 +545,16 @@ impl DetailsPaneView {
                     reword_message_disabled_reason(&draft.original, text)
                 })
             });
-        let confirming = published_on.is_some()
-            && draft.is_some_and(|draft| draft.confirming.as_deref() == Some(text));
+        let confirming = draft
+            .and_then(|draft| draft.confirming.as_ref())
+            .zip(availability)
+            .is_some_and(|(asked, availability)| availability.is_confirmed_by(asked, text));
         let icon_color = theme.colors.accent.foreground;
         let input = div()
             .id(("commit_reword_container", repo_id.0))
             .w_full()
             .min_w(px(0.0))
             .child(self.commit_reword_message_editor.clone());
-        let warning = published_on.map(|upstream| {
-            div()
-                .debug_selector(|| "commit_reword_published_warning".to_string())
-                .flex()
-                .items_start()
-                .gap_1()
-                .text_size(theme.ui_text(12.0))
-                .text_color(theme.colors.status.warning.foreground)
-                .child(
-                    svg_icon(
-                        "icons/warning.svg",
-                        theme.colors.status.warning.foreground,
-                        ui_scale.px(12.0),
-                    )
-                    .flex_none()
-                    .mt(ui_scale.px(2.0)),
-                )
-                .child(div().flex_1().min_w(px(0.0)).child(format!(
-                    "This commit is already on {upstream}. Updating it rewrites published \
-                     history and will need a force push."
-                )))
-        });
         let cancel = components::Button::new(
             "commit_reword_cancel",
             if submitting || paused {
@@ -499,7 +583,11 @@ impl DetailsPaneView {
             (
                 "Confirm update",
                 components::ButtonStyle::Danger,
-                "Rewrite the published commit; pushing it afterwards needs a force push",
+                if rewrites_in_bare {
+                    "Rewrite the commit in this bare repository, where others fetch it"
+                } else {
+                    "Rewrite the published commit; pushing it afterwards needs a force push"
+                },
             )
         } else {
             (
@@ -550,7 +638,7 @@ impl DetailsPaneView {
                         .child("The update is paused. Continue or abort it before editing."),
                 )
             })
-            .children(warning)
+            .children(rewrite_warnings(theme, ui_scale, availability))
             // Its own row, so the buttons stay put as the readout grows.
             .child(self.commit_reword_message_readout.clone())
             .child(
