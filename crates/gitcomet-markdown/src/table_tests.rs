@@ -459,6 +459,14 @@ fn table_image_ranges_preserve_ascii_after_trimmed_alt_text() {
 }
 
 #[test]
+fn an_inline_table_recognizes_mixed_case_tags_after_prose() {
+    let doc = parse("Before <TaBlE width='100%'><TR><TD>Cell</TD></TR></TaBlE> After");
+    assert_eq!(doc.rows[0].text.trim(), "Before");
+    assert_eq!(cells(&doc.rows[1]), ["Cell"]);
+    assert_eq!(doc.rows[2].text.trim(), "After");
+}
+
+#[test]
 fn table_fallback_coalesces_inline_fragments_on_one_source_line() {
     let table = "<table><tr><td colspan='2'>x</td></tr></table>";
     let doc = parse(&format!("Before {table} After"));
