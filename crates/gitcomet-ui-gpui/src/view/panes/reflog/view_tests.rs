@@ -214,6 +214,84 @@ fn selecting_a_reflog_entry_highlights_only_its_selector(cx: &mut gpui::TestAppC
     }
 }
 
+const ROWS: [&str; 5] = [
+    "reflog_row-0",
+    "reflog_row-1",
+    "reflog_row-2",
+    "reflog_row-3",
+    "reflog_row-4",
+];
+
+fn click_row(cx: &mut gpui::VisualTestContext, row: usize) {
+    let bounds = cx.debug_bounds(ROWS[row]).expect("row should be visible");
+    cx.simulate_click(
+        point(bounds.left() + px(35.0), bounds.center().y),
+        gpui::Modifiers::default(),
+    );
+    cx.simulate_mouse_move(point(px(1.0), px(1.0)), None, gpui::Modifiers::default());
+    crate::test_support::refresh_and_draw(cx);
+}
+
+/// The store reads the reflog again when HEAD moves, which puts a new entry
+/// on top and renumbers the rest.
+fn move_head(pane: &Entity<ReflogPaneView>, cx: &mut gpui::VisualTestContext) {
+    pane.update(cx, |pane, cx| {
+        let mut state = (*pane.state).clone();
+        let Loadable::Ready(older) = &state.repos[0].reflog else {
+            panic!("the reflog is loaded");
+        };
+        let mut entries = vec![ReflogEntry {
+            index: 0,
+            new_id: CommitId(Arc::from("f".repeat(40).as_str())),
+            message: Arc::from("commit: newest"),
+            time: None,
+            selector: Arc::from("HEAD@{0}"),
+            author: Arc::from("Jane Doe"),
+        }];
+        entries.extend(older.iter().cloned().map(|mut entry| {
+            entry.index += 1;
+            entry.selector = Arc::from(format!("HEAD@{{{}}}", entry.index).as_str());
+            entry
+        }));
+        state.repos[0].reflog = Loadable::Ready(Arc::new(entries));
+        state.repos[0].reflog_rev += 1;
+        pane.apply_state_snapshot(Arc::new(state), cx);
+        cx.notify();
+    });
+    crate::test_support::refresh_and_draw(cx);
+}
+
+/// The highlight was keyed on `HEAD@{n}`, so it moved to whichever entry took
+/// the number, and then on what the entry says, which two entries can share.
+#[gpui::test]
+fn the_selection_stays_on_its_entry_when_a_newer_one_arrives(cx: &mut gpui::TestAppContext) {
+    let mut entries = reflog_entries(4);
+    entries[2] = ReflogEntry {
+        index: 2,
+        selector: Arc::clone(&entries[2].selector),
+        ..entries[1].clone()
+    };
+    let (pane, _repo_id, cx) = open_pane(cx, entries);
+    crate::test_support::refresh_and_draw(cx);
+    let resting = painted_control_quads(cx, ROWS[0]);
+    let highlighted = |cx: &mut gpui::VisualTestContext, rows: usize| {
+        (0..rows)
+            .filter(|row| painted_control_quads(cx, ROWS[*row]) != resting)
+            .collect::<Vec<_>>()
+    };
+    assert!(highlighted(cx, 4).is_empty());
+
+    click_row(cx, 1);
+    assert_eq!(highlighted(cx, 4), [1], "the entry below is its twin");
+    move_head(&pane, cx);
+    assert_eq!(highlighted(cx, 5), [2]);
+
+    click_row(cx, 3);
+    assert_eq!(highlighted(cx, 5), [3], "the twin itself");
+    move_head(&pane, cx);
+    assert_eq!(highlighted(cx, 5), [4]);
+}
+
 #[gpui::test]
 fn right_clicking_a_reflog_entry_highlights_only_its_selector(cx: &mut gpui::TestAppContext) {
     let mut entries = reflog_entries(3);
