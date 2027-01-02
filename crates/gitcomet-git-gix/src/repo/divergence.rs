@@ -164,6 +164,57 @@ fn walk_error(error: gix::Error) -> Error {
     Error::new(ErrorKind::Backend(format!("gix divergence: {error}"))).with_source(error)
 }
 
+/// For a linear range, follow positions in the commit-graph directly.
+/// A generation difference only tells us how far to try. Verify every
+/// parent and the destination before trusting the distance.
+fn linear_counts(
+    graph: &gix::commitgraph::Graph,
+    local: ObjectId,
+    upstream: ObjectId,
+    cancellation: Option<&CancellationToken>,
+) -> Result<Option<UpstreamDivergence>> {
+    let (Some(a), Some(b)) = (graph.lookup(local), graph.lookup(upstream)) else {
+        return Ok(None);
+    };
+    let (left, right) = (
+        graph.commit_at(a).generation(),
+        graph.commit_at(b).generation(),
+    );
+    if !left.is_reliable() || !right.is_reliable() || left == right {
+        return Ok(None);
+    }
+    let distance = left.get().abs_diff(right.get()) as usize;
+    let (mut current, target) = if left > right { (a, b) } else { (b, a) };
+    let limit = graph.num_commits();
+    if distance >= limit as usize {
+        return Ok(None);
+    }
+    for _ in 0..distance {
+        if let Some(token) = cancellation {
+            token.check_cancelled()?;
+        }
+        let mut parents = graph.commit_at(current).iter_parents();
+        let Some(parent) = parents.next().transpose().map_err(walk_error)? else {
+            return Ok(None);
+        };
+        if parents.next().is_some() || parent.0 >= limit {
+            return Ok(None);
+        }
+        current = parent;
+    }
+    Ok((current == target).then_some(if left > right {
+        UpstreamDivergence {
+            ahead: distance,
+            behind: 0,
+        }
+    } else {
+        UpstreamDivergence {
+            ahead: 0,
+            behind: distance,
+        }
+    }))
+}
+
 /// Use the same queue as gix's exact ahead/behind query, stepping it here so
 /// cancellation and the decoded commit budget apply before the first result.
 fn paint(
@@ -173,6 +224,11 @@ fn paint(
     cancellation: Option<&CancellationToken>,
     graph_limit: usize,
 ) -> Result<UpstreamDivergence> {
+    if let Some(index) = graph.commit_graph()
+        && let Some(counts) = linear_counts(index, local, upstream, cancellation)?
+    {
+        return Ok(counts);
+    }
     const BOTH: Flags = Flags::COMMIT1.union(Flags::COMMIT2);
     graph.reset_commit_data(drop);
     let mut queue = Queue::new(graph.commit_graph(), true, BOTH, Flags::ENQUEUED);
@@ -355,6 +411,30 @@ fn parse_count(stdout: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indexed_linear_drift_does_not_materialize_each_commit() {
+        use crate::test_support::{git_stdout, git_success, init_test_repo, open_gix};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_test_repo(root);
+        git_success(root, &["config", "core.commitGraph", "true"]);
+        for message in ["base", "second", "third"] {
+            git_success(root, &["commit", "--allow-empty", "-m", message]);
+        }
+        git_success(root, &["commit-graph", "write", "--reachable"]);
+        let id =
+            |name| ObjectId::from_hex(git_stdout(root, &["rev-parse", name]).as_bytes()).unwrap();
+        let (first, last) = (id("HEAD~2"), id("HEAD"));
+        let repo = open_gix(root);
+        let mut graph = repo.revision_graph().unwrap();
+        for (a, b, ahead, behind) in [(first, last, 0, 2), (last, first, 2, 0)] {
+            let counts = paint(&mut graph, a, b, None, WALK_LIMIT).unwrap();
+            assert_eq!(counts, UpstreamDivergence { ahead, behind });
+            assert!(graph.is_empty());
+        }
+    }
+
     #[test]
     fn rev_list_count_accepts_one_number() {
         assert_eq!(parse_count(b"2\n"), Some(2));
