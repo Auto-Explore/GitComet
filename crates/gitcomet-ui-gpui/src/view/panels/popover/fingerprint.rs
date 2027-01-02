@@ -184,6 +184,7 @@ fn repo_for_popover<'a>(
         | PopoverKind::KeyboardShortcuts
         | PopoverKind::RepoTabGroupMenu(_)
         | PopoverKind::CloseRepoGroupConfirm(_)
+        | PopoverKind::NestedReposChoice(_)
         | PopoverKind::FilesystemConflict(_)
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_) => None,
@@ -516,6 +517,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::UnsavedFileEditsConfirm(_)
         | PopoverKind::RepoTabGroupMenu(_)
         | PopoverKind::CloseRepoGroupConfirm(_)
+        | PopoverKind::NestedReposChoice(_)
         | PopoverKind::FilesystemConflict(_)
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_)

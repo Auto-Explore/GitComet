@@ -221,6 +221,12 @@ pub(super) fn send_unavailable_git_effect_result(
                 result: Err(git_unavailable_error(runtime)),
             }))
         }
+        Effect::ScanNestedRepositories { repo_id, .. } => send(Msg::Internal(
+            crate::msg::InternalMsg::NestedRepositoriesScanned {
+                repo_id,
+                result: Err(git_unavailable_error(runtime)),
+            },
+        )),
         Effect::LoadLargeFileSupport { repo_id } => send(Msg::Internal(
             crate::msg::InternalMsg::LargeFileSupportLoaded {
                 repo_id,

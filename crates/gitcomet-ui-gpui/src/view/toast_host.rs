@@ -10,7 +10,7 @@ use gitcomet_state::model::SubmoduleAddProgressState;
 mod prompts;
 pub(super) use prompts::{
     AnnexRemoteCheckToast, AuthPromptToast, ForceDeleteBranchToast, ForceRemoveWorktreeToast,
-    PromptToast, PromptToastAction, StartupCrashReportToast,
+    NestedReposToast, PromptToast, PromptToastAction, StartupCrashReportToast,
 };
 
 /// The toast layer's padding on each side, before the UI scale.

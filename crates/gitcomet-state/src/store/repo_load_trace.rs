@@ -161,6 +161,7 @@ pub(super) fn effect_repo_id(effect: &Effect) -> Option<RepoId> {
         | Effect::References(ReferenceEffect::LoadRefMetadata { repo_id })
         | Effect::References(ReferenceEffect::LoadCommitAuthors { repo_id })
         | Effect::LoadSubmodules { repo_id }
+        | Effect::ScanNestedRepositories { repo_id, .. }
         | Effect::LoadLargeFileSupport { repo_id }
         | Effect::GitFlow(GitFlowEffect::Load { repo_id })
         | Effect::LoadLfsLocks { repo_id }

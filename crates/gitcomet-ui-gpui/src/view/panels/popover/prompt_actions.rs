@@ -74,7 +74,11 @@ impl PopoverHost {
         let scope = self.tab_scope.wrap(panel);
         if matches!(
             self.popover,
-            Some(PopoverKind::CloseRepoGroupConfirm(_) | PopoverKind::CloseDeletesConfirm)
+            Some(
+                PopoverKind::CloseRepoGroupConfirm(_)
+                    | PopoverKind::CloseDeletesConfirm
+                    | PopoverKind::NestedReposChoice(_)
+            )
         ) {
             scope
                 .on_key_down(cx.listener(close_repo_group::scroll_list))
@@ -753,6 +757,7 @@ impl PopoverHost {
             PopoverKind::CloseGuardConfirm(prompt) => close_guard_confirm::panel(self, prompt, cx),
             PopoverKind::CloseDeletesConfirm => close_deletes_confirm::panel(self, cx),
             PopoverKind::CloseRepoGroupConfirm(prompt) => close_repo_group::panel(self, prompt, cx),
+            PopoverKind::NestedReposChoice(choice) => nested_repos_prompt::panel(self, choice, cx),
         };
 
         let is_right = matches!(anchor_corner, Anchor::TopRight | Anchor::BottomRight);

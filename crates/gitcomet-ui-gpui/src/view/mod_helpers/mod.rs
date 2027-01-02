@@ -1214,6 +1214,9 @@ pub struct GitCometView {
     pub(super) annex_remote_rejected: Option<(RepoId, String)>,
     /// Special remotes put off with Later, by configuration, for this session.
     pub(super) annex_remote_later: rustc_hash::FxHashSet<(RepoId, String, String)>,
+    /// The nested-repository scan result each repository's notice last
+    /// answered, by `RepoState::nested_repos_rev`.
+    pub(super) nested_repos_answered: FxHashMap<RepoId, u64>,
     pub(super) active_context_menu_invoker: Option<SharedString>,
 }
 

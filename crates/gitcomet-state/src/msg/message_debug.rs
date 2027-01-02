@@ -391,6 +391,11 @@ impl std::fmt::Debug for InternalMsg {
                 .field("repo_id", repo_id)
                 .field("result", result)
                 .finish(),
+            InternalMsg::NestedRepositoriesScanned { repo_id, result } => f
+                .debug_struct("NestedRepositoriesScanned")
+                .field("repo_id", repo_id)
+                .field("result", result)
+                .finish(),
             InternalMsg::LargeFileSupportLoaded { repo_id, result } => f
                 .debug_struct("LargeFileSupportLoaded")
                 .field("repo_id", repo_id)

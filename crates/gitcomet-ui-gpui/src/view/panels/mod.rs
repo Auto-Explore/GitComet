@@ -609,6 +609,9 @@ pub(in crate::view) enum ContextMenuAction {
     PruneLocalTags {
         repo_id: RepoId,
     },
+    ScanNestedRepositories {
+        repo_id: RepoId,
+    },
     UpdateSubmodules {
         repo_id: RepoId,
     },
