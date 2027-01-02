@@ -233,3 +233,17 @@ pub(crate) fn open_repo(workdir: &Path) -> crate::repo::GixRepo {
     crate::repo::GixRepo::new(workdir.to_path_buf(), open_gix(workdir).into_sync())
         .expect("open native repository topology")
 }
+
+/// Small, reproducible input generator for differential tests.
+#[cfg(test)]
+pub(crate) struct TestRng(pub(crate) u64);
+
+#[cfg(test)]
+impl TestRng {
+    pub(crate) fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 as usize) % limit
+    }
+}

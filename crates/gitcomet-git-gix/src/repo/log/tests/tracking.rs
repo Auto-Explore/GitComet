@@ -170,7 +170,7 @@ fn tab_tracking_reads_a_folder_by_path_and_counts_an_unchanged_pair_of_tips_once
     for _ in 0..2 {
         let snapshot = backend.repository_tab_tracking(&local, &token).unwrap();
         assert_eq!(snapshot.tracking, diverged);
-        assert_eq!(count(Work::DivergenceWalk), 2);
+        assert_eq!(count(Work::DivergenceWalk), 1);
     }
 
     let gone = backend
@@ -221,4 +221,162 @@ fn tab_tracking_keeps_clones_with_different_replacements_separate() {
     git_success(&other, &["replace", "-d", "origin/main~1"]);
     assert_eq!(read(&other), normal);
     assert_eq!(count(Work::DivergenceWalk), 0);
+}
+
+/// Build the oracle from the generated parent edges, independent of both
+/// Git's date heuristic and the gix traversal. The first nine commits are a
+/// regression case for two hidden walks counting the shared root as "ahead".
+#[test]
+fn divergence_matches_generated_reachability_with_clock_skew_and_merges() {
+    use crate::repo::{DivergenceCache, divergence::Batch};
+    use crate::test_support::{TestRng, open_gix};
+    use std::fmt::Write as _;
+
+    for seed in [42, 0x5eed, 0xabad1dea, 0x97e2dc] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_test_repo(root);
+        let mut rng = TestRng(seed);
+        let mut history = String::new();
+        let mut ancestors = Vec::new();
+        for i in 0..80 {
+            let time = 1_500_000_000
+                + 86_400
+                    * match i {
+                        0 => 40,
+                        1 => 20,
+                        2..=8 => i - 1,
+                        _ => rng.below(50),
+                    };
+            writeln!(history,"commit refs/heads/n{i:03}\nmark :{}\ncommitter Test <test@example.com> {time} +0000\ndata {}\n{i}",i+1,i.to_string().len()).unwrap();
+            let mut reachable = 1u128 << i;
+            let first = match i {
+                0 => None,
+                1 | 2 => Some(0),
+                3..=8 => Some(i - 1),
+                _ if rng.below(12) == 0 => None,
+                _ => Some(rng.below(i)),
+            };
+            if let Some(parent) = first {
+                writeln!(history, "from :{}", parent + 1).unwrap();
+                reachable |= ancestors[parent];
+                if i > 8 && rng.below(2) == 0 {
+                    let other = rng.below(i);
+                    if other != parent {
+                        writeln!(history, "merge :{}", other + 1).unwrap();
+                        reachable |= ancestors[other];
+                    }
+                }
+            }
+            history.push('\n');
+            ancestors.push(reachable);
+        }
+        git_with_stdin(root, &["fast-import", "--quiet"], history.as_bytes());
+        let ids: Vec<_> = git_stdout(
+            root,
+            &["for-each-ref", "--format=%(objectname)", "refs/heads"],
+        )
+        .lines()
+        .map(|s| gix::ObjectId::from_hex(s.as_bytes()).unwrap())
+        .collect();
+        assert_eq!(ids.len(), ancestors.len());
+        git_success(root, &["commit-graph", "write", "--reachable"]);
+        for graph in ["false", "true"] {
+            git_success(root, &["config", "core.commitGraph", graph]);
+            let repo = open_gix(root);
+            let cache = DivergenceCache::default();
+            let token = CancellationToken::new();
+            let mut batch = Batch::new(&repo, &cache, Some(&token));
+            assert_eq!(
+                git_stdout(
+                    root,
+                    &["rev-list", "--left-right", "--count", "n001...n008"]
+                ),
+                "1\t7"
+            );
+            for (i, &a) in ancestors.iter().enumerate() {
+                for (j, &b) in ancestors.iter().enumerate() {
+                    let actual = batch.between(ids[i], ids[j]).unwrap();
+                    let expected = UpstreamDivergence {
+                        ahead: (a & !b).count_ones() as usize,
+                        behind: (b & !a).count_ones() as usize,
+                    };
+                    assert_eq!(actual, expected, "seed={seed} graph={graph} pair={i},{j}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn graphless_divergence_does_not_count_a_long_repainted_common_tail() {
+    use gitcomet_core::domain::CommitId;
+    use std::fmt::Write as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    init_test_repo(root);
+    git_success(root, &["config", "core.commitGraph", "false"]);
+    let mut stream = String::new();
+    for i in 1..=310 {
+        let (branch, time, parent) = match i {
+            302 => ("base", 40, 301),
+            303 => ("left", 20, 302),
+            304 => ("right", 1, 302),
+            305.. => ("right", i - 303, i - 1),
+            _ => ("base", 15, i - 1),
+        };
+        writeln!(stream,"commit refs/heads/{branch}\nmark :{i}\ncommitter Test <test@example.com> {} +0000\ndata 1\nx",1_500_000_000+time).unwrap();
+        if parent > 0 {
+            writeln!(stream, "from :{parent}").unwrap();
+        }
+        stream.push('\n');
+    }
+    git_with_stdin(root, &["fast-import", "--quiet"], stream.as_bytes());
+    assert_eq!(
+        git_stdout(
+            root,
+            &["rev-list", "--left-right", "--count", "left...right"]
+        ),
+        "1\t7"
+    );
+    let id = |name| CommitId(git_stdout(root, &["rev-parse", name]).into());
+    let counts = open_repo(root)
+        .ref_divergence(&id("left"), &id("right"), &CancellationToken::new())
+        .unwrap();
+    assert_eq!(
+        counts,
+        UpstreamDivergence {
+            ahead: 1,
+            behind: 7
+        }
+    );
+}
+
+#[test]
+fn branch_listing_keeps_existing_upstream_excluded_from_future_fetches() {
+    let (_root, _remote, local) = tracking_fixture();
+    git_success(
+        &local,
+        &["config", "--add", "remote.origin.fetch", "^refs/heads/main"],
+    );
+    assert_eq!(
+        git_stdout(
+            &local,
+            &["for-each-ref", "--format=%(upstream)", "refs/heads/main"]
+        ),
+        "refs/remotes/origin/main"
+    );
+    let branches = open_repo(&local)
+        .list_branches(&CancellationToken::new())
+        .unwrap();
+    let main = branches.iter().find(|b| b.name == "main").unwrap();
+    assert_eq!(main.divergence, Some(UpstreamDivergence::default()));
+    assert_eq!(
+        main.upstream,
+        Some(Upstream {
+            remote: "origin".into(),
+            branch: "main".into()
+        })
+    );
 }

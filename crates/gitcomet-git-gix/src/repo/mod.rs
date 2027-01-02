@@ -68,6 +68,7 @@ mod conflict_stages;
 mod diff;
 mod difftool;
 mod discard;
+mod divergence;
 mod file_browser;
 mod git_flow;
 mod git_flow_preflight;
@@ -217,9 +218,8 @@ impl ShallowSnapshot {
 const OBJECT_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
 /// A clone of `repo` with gix's decoded-object cache enabled, for an operation
-/// that reads the same objects more than once (the ahead/behind divergence
-/// walks cover the same commits twice). Cloning a handle is cheap; the cache
-/// allocates lazily.
+/// that reads the same objects more than once. Cloning a handle is cheap
+/// and the cache allocates lazily.
 pub(super) fn with_object_cache(repo: &gix::Repository) -> gix::Repository {
     let mut cached = repo.clone();
     cached.object_cache_size_if_unset(OBJECT_CACHE_BYTES);
@@ -1415,7 +1415,7 @@ impl GitRepository for GixRepo {
         let _operation = self.operation_lease()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::RefEnumerate);
         cancellation.check_cancelled()?;
-        let branches = self.list_branches_impl()?;
+        let branches = self.list_branches_impl(cancellation)?;
         cancellation.check_cancelled()?;
         Ok(branches)
     }
