@@ -85,7 +85,7 @@ fn generated_buffer_edits_match_git_across_stages_and_line_endings() {
     git_success(root, &["commit", "-am", "second"]);
     let backend = open_repo(root);
     let path = Path::new("file");
-    let repo = backend.blame_repo().unwrap();
+    let repo = backend.repo_with_current_replacements().unwrap();
     let head = crate::refs::head_oid(&repo).unwrap().unwrap();
     let file = super::super::file_at_head(&repo, head, path).unwrap();
     let lists = IgnoreLists::read(&repo, root);
@@ -165,7 +165,7 @@ fn retaining_one_line_after_a_rewrite_does_not_blame_the_entire_previous_file() 
     initial(root, "first\nsecond\nthird\nfourth\nfifth\n");
     let backend = open_repo(root);
     let path = Path::new("file");
-    let repo = backend.blame_repo().unwrap();
+    let repo = backend.repo_with_current_replacements().unwrap();
     let head = crate::refs::head_oid(&repo).unwrap().unwrap();
     let file = super::super::file_at_head(&repo, head, path).unwrap();
     let lists = IgnoreLists::read(&repo, root);
@@ -196,7 +196,7 @@ fn large_binary_and_filtered_inputs_stay_on_the_git_path() {
     initial(root, "original\n");
     let backend = open_repo(root);
     let path = Path::new("file");
-    let repo = backend.blame_repo().unwrap();
+    let repo = backend.repo_with_current_replacements().unwrap();
     let head = crate::refs::head_oid(&repo).unwrap().unwrap();
     let file = super::super::file_at_head(&repo, head, path).unwrap();
     let lists = IgnoreLists::read(&repo, root);

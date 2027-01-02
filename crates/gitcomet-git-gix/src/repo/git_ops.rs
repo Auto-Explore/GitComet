@@ -598,7 +598,8 @@ impl GixRepo {
         right: &CommitId,
         cancellation: &CancellationToken,
     ) -> Result<UpstreamDivergence> {
-        let repo = self.repo();
+        cancellation.check_cancelled()?;
+        let repo = self.repo_with_current_replacements()?;
         let oid = |id: &CommitId| {
             super::object_id_from_commit_id(id, repo.object_hash()).ok_or_else(|| {
                 Error::new(ErrorKind::Backend(format!("not a full commit id: {id}")))

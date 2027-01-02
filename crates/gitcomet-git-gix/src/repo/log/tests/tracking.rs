@@ -223,6 +223,81 @@ fn tab_tracking_keeps_clones_with_different_replacements_separate() {
     assert_eq!(count(Work::DivergenceWalk), 0);
 }
 
+fn replacement_pair(root: &std::path::Path) -> (CommitId, CommitId) {
+    init_test_repo(root);
+    commit_file(root, "first", "a", "first");
+    commit_file(root, "second", "b", "second");
+    let tip = |name| CommitId(git_stdout(root, &["rev-parse", name]).into());
+    (tip("HEAD"), tip("HEAD~1"))
+}
+
+#[test]
+fn loose_replacement_changes_divergence_on_an_already_open_handle() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (child, parent) = replacement_pair(root);
+    let repo = open_repo(root);
+    let token = CancellationToken::new();
+    let read = || repo.ref_divergence(&child, &parent, &token).unwrap();
+    let _capture = capture();
+    let original = read();
+    assert_eq!(
+        original,
+        UpstreamDivergence {
+            ahead: 1,
+            behind: 0
+        }
+    );
+    assert_eq!(read(), original);
+    assert_eq!(count(Work::DivergenceWalk), 1);
+    assert_eq!(count(Work::RepositoryReopen), 0);
+    git_success(root, &["replace", "--graft", "HEAD"]);
+    assert_eq!(
+        read(),
+        UpstreamDivergence {
+            ahead: 1,
+            behind: 1
+        }
+    );
+    git_success(root, &["replace", "-d", "HEAD"]);
+    assert_eq!(read(), original);
+}
+
+#[test]
+fn removing_a_packed_replacement_restores_the_original_parent_for_divergence() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (child, parent) = replacement_pair(root);
+    git_success(root, &["replace", "--graft", "HEAD"]);
+    git_success(root, &["pack-refs", "--all"]);
+    let repo = open_repo(root);
+    let read = || {
+        repo.ref_divergence(&child, &parent, &CancellationToken::new())
+            .unwrap()
+    };
+    assert_eq!(read().behind, 1);
+    git_success(root, &["replace", "-d", "HEAD"]);
+    assert_eq!(read().behind, 0);
+}
+
+#[test]
+fn changing_use_replace_refs_updates_an_existing_divergence_comparison() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (child, parent) = replacement_pair(root);
+    git_success(root, &["replace", "--graft", "HEAD"]);
+    let repo = open_repo(root);
+    let read = || {
+        repo.ref_divergence(&child, &parent, &CancellationToken::new())
+            .unwrap()
+    };
+    assert_eq!(read().behind, 1);
+    git_success(root, &["config", "core.useReplaceRefs", "false"]);
+    assert_eq!(read().behind, 0);
+    git_success(root, &["config", "core.useReplaceRefs", "true"]);
+    assert_eq!(read().behind, 1);
+}
+
 /// Build the oracle from the generated parent edges, independent of both
 /// Git's date heuristic and the gix traversal. The first nine commits are a
 /// regression case for two hidden walks counting the shared root as "ahead".

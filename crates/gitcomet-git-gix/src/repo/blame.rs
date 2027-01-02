@@ -620,27 +620,11 @@ fn may_come_from_a_copy(repo: &gix::Repository, lines: &[BlameLine]) -> bool {
 }
 
 impl GixRepo {
-    /// A replace ref can be added, changed or removed while HEAD and all
-    /// configuration stay fixed. Validate the store before consulting blame
-    /// caches or reading metadata from the long-lived handle.
-    fn blame_repo(&self) -> Result<gix::Repository> {
-        let repo = self.repo_with_current_config()?;
-        if self
-            .shared_store()
-            .replacements_are_current(&repo, self.private_store_scope)
-        {
-            Ok(repo)
-        } else {
-            self.refresh_object_store()?;
-            self.repo_with_current_config()
-        }
-    }
-
     pub(super) fn blame_file_impl(&self, path: &Path, rev: Option<&str>) -> Result<Vec<BlameLine>> {
         // Git reads its configuration anew for every blame, so a snapshot from
         // when the repository was opened would key the cache by settings that
         // no longer hold.
-        let repo = self.blame_repo()?;
+        let repo = self.repo_with_current_replacements()?;
         let git_history = crate::refs::requires_git_history(&repo, None)?;
         let generation = self.store_generation();
         let spec = rev.unwrap_or("HEAD");
@@ -869,7 +853,7 @@ impl GixRepo {
         path: &Path,
         area: DiffArea,
     ) -> Result<Vec<BlameLine>> {
-        let repo = self.blame_repo()?;
+        let repo = self.repo_with_current_replacements()?;
         let git_history = crate::refs::requires_git_history(&repo, None)?;
         let head = crate::refs::head_oid(&repo)?;
         let object = head

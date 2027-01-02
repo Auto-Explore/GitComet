@@ -471,7 +471,7 @@ impl SharedStore {
     }
 
     /// Validate the replacement namespace without reopening or checking all
-    /// pack and alternate locations on every cached blame read.
+    /// pack and alternate locations on every cached history read.
     pub fn replacements_are_current(&self, repo: &gix::Repository, private_scope: u64) -> bool {
         self.key.replacement_refs.is_ok()
             && self.key.replacement_refs == StoreKey::replacement_refs(repo, private_scope)

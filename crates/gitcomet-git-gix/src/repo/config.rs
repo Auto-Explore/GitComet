@@ -167,6 +167,21 @@ impl ConfigRepo {
 }
 
 impl GixRepo {
+    /// A replace ref can change while both tips and the configuration stay
+    /// fixed. Validate the store before reading cached counts or attribution.
+    pub(super) fn repo_with_current_replacements(&self) -> Result<gix::Repository> {
+        let repo = self.repo_with_current_config()?;
+        if self
+            .shared_store()
+            .replacements_are_current(&repo, self.private_store_scope)
+        {
+            Ok(repo)
+        } else {
+            self.refresh_object_store()?;
+            self.repo_with_current_config()
+        }
+    }
+
     pub(super) fn repo_with_current_config(&self) -> Result<gix::Repository> {
         let mut cached = self
             .config_repo
