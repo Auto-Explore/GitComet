@@ -564,10 +564,9 @@ pub(super) fn send_unavailable_git_effect_result(
         Effect::PopStash { repo_id, .. } => unavailable(repo_id, RepoActionKind::PopStash),
         Effect::DropStash { repo_id, .. } => unavailable(repo_id, RepoActionKind::DropStash),
         Effect::StashBranch { repo_id, .. } => unavailable(repo_id, RepoActionKind::StashBranch),
-        Effect::CloneRepo { url, dest, .. } => {
+        Effect::CloneRepo { request, .. } => {
             send(Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-                url,
-                dest,
+                request,
                 result: Err(git_unavailable_error(runtime)),
             }))
         }

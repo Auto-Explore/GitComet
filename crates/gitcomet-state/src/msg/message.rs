@@ -1,3 +1,4 @@
+use crate::model::CloneRequest;
 use crate::model::GitLogTagFetchMode;
 use crate::model::{
     BranchExistsPromptState, CommitRequest, ConflictFileLoadMode, DefaultTagType,
@@ -419,6 +420,9 @@ pub enum Msg {
     /// The candidate is not persisted until the backend has opened it
     /// successfully, and any open failure discards its temporary tab.
     OpenRepoFromExternalDrop(PathBuf),
+    /// Opens a repository just cloned with its submodules asked for, and
+    /// updates them once it has opened.
+    OpenRepoThenUpdateSubmodules(PathBuf),
     /// Release failure receipts already observed by the window, retaining any
     /// newer failures that arrived while the acknowledgement was queued.
     AcknowledgeRepoOpenFailures {
@@ -980,8 +984,7 @@ pub enum Msg {
         force: bool,
     },
     CloneRepo {
-        url: String,
-        dest: PathBuf,
+        request: CloneRequest,
     },
     AbortCloneRepo {
         dest: PathBuf,
@@ -1611,8 +1614,7 @@ pub enum InternalMsg {
         line: String,
     },
     CloneRepoFinished {
-        url: String,
-        dest: PathBuf,
+        request: CloneRequest,
         result: Result<CommandOutput, Error>,
     },
     RepoLoadFinished {

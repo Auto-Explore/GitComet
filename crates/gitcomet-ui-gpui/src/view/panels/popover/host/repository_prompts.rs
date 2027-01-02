@@ -117,6 +117,21 @@ impl PopoverHost {
         (!is_submittable_branch_name(name)).then_some("Complete the tag name after the slash.")
     }
 
+    /// Puts `address` in the Clone dialog's URL field, for it to open with.
+    pub(in crate::view) fn set_clone_address(
+        &mut self,
+        address: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.clone_repo_url_input
+            .update(cx, |input, cx| input.set_text(address, cx));
+    }
+
+    #[cfg(test)]
+    pub(in crate::view) fn clone_address_for_test(&self, cx: &gpui::App) -> String {
+        self.clone_repo_url_input.read(cx).text().to_string()
+    }
+
     pub(in crate::view::panels::popover) fn clone_repo_disabled_reason(
         &self,
         cx: &gpui::App,
@@ -126,12 +141,19 @@ impl PopoverHost {
         {
             return Some("Enter a repository URL or path.");
         }
-        self.clone_repo_parent_dir_input
+        if self
+            .clone_repo_parent_dir_input
             .read(cx)
             .text()
             .trim()
             .is_empty()
-            .then_some("Choose a destination parent folder.")
+        {
+            return Some("Choose a destination parent folder.");
+        }
+        self.clone_repo_options
+            .read(cx)
+            .err()
+            .map(clone_repo::UnusableOption::reason)
     }
 
     pub(in crate::view::panels::popover) fn can_submit_submodule_change_pointer(
@@ -201,10 +223,15 @@ impl PopoverHost {
         if url.is_empty() || parent.is_empty() {
             return;
         }
+        let Ok(options) = self.clone_repo_options.read(cx) else {
+            return;
+        };
 
         let repo_name = clone_repo_name_from_url(&url);
         let dest = std::path::PathBuf::from(parent).join(repo_name);
-        self.store.dispatch(Msg::CloneRepo { url, dest });
+        self.store.dispatch(Msg::CloneRepo {
+            request: gitcomet_state::model::CloneRequest { url, dest, options },
+        });
         self.close_popover(cx);
     }
 

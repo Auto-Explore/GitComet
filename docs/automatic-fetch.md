@@ -73,9 +73,10 @@ successful fetch time. A failure includes its reason in the menu; hover a
 truncated reason to read it in full. Existing data stays visible when the remote
 is unavailable.
 
-Automatic fetch can use stored credentials and unlocked SSH keys. It does not
-open sign-in dialogs or interrupt the current task with notifications. If
-authentication needs input, use **Fetch all** to complete it.
+Automatic fetch can use stored credentials, unlocked SSH keys and the
+credentials an extension provides. It does not open sign-in dialogs or
+interrupt the current task with notifications. If authentication needs input,
+use **Fetch all** to complete it.
 
 ## Failures
 

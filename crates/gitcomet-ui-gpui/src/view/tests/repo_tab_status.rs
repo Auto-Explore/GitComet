@@ -504,16 +504,7 @@ fn a_crowded_named_worktree_tab_keeps_its_trailing_icon_whole_and_inside(
 #[cfg(target_os = "linux")]
 #[ignore = "renders repository tab statuses using the native text backend and a GPU"]
 fn repo_tab_status_visual_capture() {
-    let text_system = gpui_platform::current_platform(true).text_system();
-    let mut cx = gpui::HeadlessAppContext::with_platform(
-        text_system,
-        Arc::new(crate::assets::GitCometAssets::default()),
-        || {
-            Some(Box::new(
-                gpui_wgpu::WgpuHeadlessRenderer::new().expect("headless GPU renderer"),
-            ))
-        },
-    );
+    let mut cx = crate::view::test_support::capture_context();
     let decorators = Decorators::default();
     let statuses = [
         working("Reviewing"),

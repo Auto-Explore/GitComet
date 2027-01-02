@@ -52,6 +52,11 @@ pub use progress::{ProgressCard, ProgressCardSpec, ProgressDetail, ProgressUpdat
 #[cfg(feature = "test-support")]
 pub mod fake_host;
 pub mod registry;
+pub mod repository_source;
+pub use repository_source::{
+    AskRepositoryListing, ListedRepository, RepositoryListing, RepositoryListingBody,
+    RepositoryListingMenu, RepositoryListingShown, RepositoryMenu, RepositorySource, SetupStep,
+};
 pub mod services;
 pub mod storage;
 pub use services::{RepositoryReader, StoreView, SyntaxService};
@@ -113,5 +118,9 @@ pub trait Extension: 'static {
 }
 
 mod startup;
+pub use gitcomet_core::auth::provided::{
+    GitCredentialAnswer, GitCredentialProvider, GitCredentialRequest, GitCredentialTarget,
+    InvalidGitCredential, ProvidedGitCredential,
+};
 pub use gitcomet_core::commit_identity::{CommitIdentity, CommitIdentityResolver};
 pub use startup::{StartupContinuation, StartupWorkflow};

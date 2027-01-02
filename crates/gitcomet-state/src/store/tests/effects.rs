@@ -121,8 +121,10 @@ fn recv_effect_message(
     }
 }
 
-/// The worker sends progress, then completion, then OpenRepo on success only.
-/// Check the channel through disconnection so a late OpenRepo cannot go unnoticed.
+/// For a clone that updates no submodules and either succeeds or keeps no
+/// repository: the worker sends progress, then completion, then OpenRepo on
+/// success only. Check the channel through disconnection so a late OpenRepo
+/// cannot go unnoticed.
 #[track_caller]
 fn recv_clone_result(rx: &std::sync::mpsc::Receiver<Msg>, dest: &Path) -> Result<CommandOutput> {
     use crate::msg::InternalMsg::{CloneRepoFinished, CloneRepoProgress};
@@ -133,10 +135,8 @@ fn recv_clone_result(rx: &std::sync::mpsc::Receiver<Msg>, dest: &Path) -> Result
     let result = loop {
         match next() {
             Ok(Msg::Internal(CloneRepoProgress { .. })) => {}
-            Ok(Msg::Internal(CloneRepoFinished {
-                dest: path, result, ..
-            })) => {
-                assert_eq!(path, dest);
+            Ok(Msg::Internal(CloneRepoFinished { request, result })) => {
+                assert_eq!(request.dest, dest);
                 break result;
             }
             other => panic!("expected clone completion, got {other:?}"),

@@ -2,9 +2,10 @@
 //! use the real `git-lfs` filter (installed on every CI lane); annex fixtures
 //! are built by hand so they need no git-annex binary.
 
-use crate::git_cli::{git_cmd, git_command, git_stdout, git_stdout_raw, run_git};
+use crate::git_cli::{git_cmd, git_stdout, git_stdout_raw, run_git};
 #[cfg(unix)]
 use crate::test_git_env;
+use gitcomet_core::test_support::git_lfs::git_lfs_available;
 
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatus, FileStatusKind, RepoStatus};
 use gitcomet_core::large_files::{
@@ -21,21 +22,6 @@ mod bare;
 
 const ANNEX_KEY: &str =
     "SHA256E-s5--2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824.bin";
-
-fn git_lfs_available() -> bool {
-    let available = git_command()
-        .args(["lfs", "version"])
-        .output()
-        .is_ok_and(|output| output.status.success());
-    if !available {
-        assert!(
-            std::env::var("GITCOMET_REQUIRE_GIT_LFS").as_deref() != Ok("1"),
-            "git-lfs is required for this test run",
-        );
-        eprintln!("skipping: git-lfs is not installed");
-    }
-    available
-}
 
 fn init_repo(repo: &Path) {
     fs::create_dir_all(repo).unwrap();

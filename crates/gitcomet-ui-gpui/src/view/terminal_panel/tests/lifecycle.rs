@@ -453,12 +453,7 @@ fn reflog_rows_are_visible_with_the_terminal_open(cx: &mut gpui::TestAppContext)
 #[test]
 #[ignore = "renders reflog previews using the native text backend and a GPU"]
 fn reflog_panel_visual_capture() {
-    let text_system = gpui_platform::current_platform(true).text_system();
-    let mut cx = gpui::HeadlessAppContext::with_platform(
-        text_system,
-        Arc::new(crate::assets::GitCometAssets::default()),
-        || Some(Box::new(gpui_wgpu::WgpuHeadlessRenderer::new().unwrap())),
-    );
+    let mut cx = crate::view::test_support::capture_context();
     let repo_id = RepoId(1);
     let (store, events) = AppStore::new_test(Arc::new(TerminalTestBackend));
     let handle = cx

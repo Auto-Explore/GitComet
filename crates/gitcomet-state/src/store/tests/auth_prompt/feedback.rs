@@ -27,6 +27,7 @@ fn windows_ssh_error(command: &str) -> Error {
                 prompt: "Enter passphrase for key 'C:\\Users\\sampo/.ssh/id_ed25519':".into(),
                 key_path: None,
                 key_fingerprint: None,
+                refused_credential_at: None,
             },
         )),
     ))
@@ -294,8 +295,11 @@ fn clone_authentication_waits_then_retries_or_cancels_quietly() {
             &id_alloc,
             &mut state,
             Msg::CloneRepo {
-                url: url.clone(),
-                dest: dest.clone(),
+                request: crate::model::CloneRequest {
+                    url: url.clone(),
+                    dest: dest.clone(),
+                    options: Default::default(),
+                },
             },
         );
         reduce(
@@ -303,8 +307,11 @@ fn clone_authentication_waits_then_retries_or_cancels_quietly() {
             &id_alloc,
             &mut state,
             Msg::Internal(InternalMsg::CloneRepoFinished {
-                url: url.clone(),
-                dest: dest.clone(),
+                request: crate::model::CloneRequest {
+                    url: url.clone(),
+                    dest: dest.clone(),
+                    options: Default::default(),
+                },
                 result: Err(windows_ssh_error("git clone")),
             }),
         );
@@ -343,8 +350,11 @@ fn clone_authentication_waits_then_retries_or_cancels_quietly() {
             &id_alloc,
             &mut state,
             Msg::Internal(InternalMsg::CloneRepoFinished {
-                url,
-                dest,
+                request: crate::model::CloneRequest {
+                    url,
+                    dest,
+                    options: Default::default(),
+                },
                 result: if outcome == "success" {
                     Ok(CommandOutput {
                         command: "git clone".into(),
@@ -381,8 +391,11 @@ fn cancelling_auth_does_not_remove_an_unrelated_clone() {
         kind: AuthPromptKind::Passphrase,
         output: Some("passphrase required".into()),
         operation: AuthRetryOperation::Clone {
-            url: "git@github.com:first/repo.git".into(),
-            dest: PathBuf::from("/tmp/first"),
+            request: crate::model::CloneRequest {
+                url: "git@github.com:first/repo.git".into(),
+                dest: PathBuf::from("/tmp/first"),
+                options: Default::default(),
+            },
         },
     });
     reduce(
@@ -390,8 +403,11 @@ fn cancelling_auth_does_not_remove_an_unrelated_clone() {
         &id_alloc,
         &mut state,
         Msg::CloneRepo {
-            url: "git@github.com:second/repo.git".into(),
-            dest: PathBuf::from("/tmp/second"),
+            request: crate::model::CloneRequest {
+                url: "git@github.com:second/repo.git".into(),
+                dest: PathBuf::from("/tmp/second"),
+                options: Default::default(),
+            },
         },
     );
     reduce(&mut repos, &id_alloc, &mut state, Msg::CancelAuthPrompt);
@@ -412,8 +428,11 @@ fn aborting_a_clone_that_exits_for_credentials_cancels_without_a_prompt() {
         &id_alloc,
         &mut state,
         Msg::CloneRepo {
-            url: url.clone(),
-            dest: dest.clone(),
+            request: crate::model::CloneRequest {
+                url: url.clone(),
+                dest: dest.clone(),
+                options: Default::default(),
+            },
         },
     );
     reduce(
@@ -428,8 +447,11 @@ fn aborting_a_clone_that_exits_for_credentials_cancels_without_a_prompt() {
         &id_alloc,
         &mut state,
         Msg::Internal(InternalMsg::CloneRepoFinished {
-            url,
-            dest,
+            request: crate::model::CloneRequest {
+                url,
+                dest,
+                options: Default::default(),
+            },
             result: Err(windows_ssh_error("git clone")),
         }),
     );
@@ -464,8 +486,11 @@ fn aborting_a_clone_that_exits_for_credentials_stays_quiet_behind_another_prompt
         &id_alloc,
         &mut state,
         Msg::CloneRepo {
-            url: url.clone(),
-            dest: dest.clone(),
+            request: crate::model::CloneRequest {
+                url: url.clone(),
+                dest: dest.clone(),
+                options: Default::default(),
+            },
         },
     );
     reduce(
@@ -479,8 +504,11 @@ fn aborting_a_clone_that_exits_for_credentials_stays_quiet_behind_another_prompt
         &id_alloc,
         &mut state,
         Msg::Internal(InternalMsg::CloneRepoFinished {
-            url,
-            dest,
+            request: crate::model::CloneRequest {
+                url,
+                dest,
+                options: Default::default(),
+            },
             result: Err(windows_ssh_error("git clone")),
         }),
     );
