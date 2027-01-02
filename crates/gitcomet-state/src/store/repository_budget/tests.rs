@@ -273,8 +273,11 @@ fn clone_authentication_does_not_pin_existing_repository_tabs() {
         kind: crate::model::AuthPromptKind::UsernamePassword,
         output: Some("authentication required".into()),
         operation: AuthRetryOperation::Clone {
-            url: "https://example.com/repo.git".into(),
-            dest: "/clone".into(),
+            request: crate::model::CloneRequest {
+                url: "https://example.com/repo.git".into(),
+                dest: "/clone".into(),
+                options: Default::default(),
+            },
         },
     });
     park_inactive(&mut state, &mut runtimes, SystemTime::now());
@@ -330,9 +333,12 @@ fn only_read_failures_with_typed_descriptor_errors_request_recovery() {
     );
     assert_eq!(
         descriptor_read_failure(&InternalMsg::CloneRepoFinished {
-            url: "example".into(),
-            dest: "/clone".into(),
-            result: Err(exhausted()),
+            request: crate::model::CloneRequest {
+                url: "example".into(),
+                dest: "/clone".into(),
+                options: Default::default()
+            },
+            result: Err(exhausted())
         }),
         None
     );

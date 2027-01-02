@@ -1809,10 +1809,15 @@ pub(super) fn format_error_for_user(error: &Error) -> String {
 }
 
 pub(super) fn format_failure_summary(label: &str, error: &Error) -> String {
-    if let Some((_git_command, details)) = try_format_git_backend_error(error) {
-        return format!("{label} failed:\n\n{details}");
+    format!("{label} failed:\n\n{}", failure_details(error))
+}
+
+/// The command and output behind `error` as indented blocks, or its text.
+pub(super) fn failure_details(error: &Error) -> String {
+    match try_format_git_backend_error(error) {
+        Some((_git_command, details)) => details,
+        None => format_error_for_user(error),
     }
-    format!("{label} failed:\n\n{}", format_error_for_user(error))
 }
 
 fn try_format_git_backend_error(error: &Error) -> Option<(String, String)> {

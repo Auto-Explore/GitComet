@@ -108,11 +108,63 @@ An extension with work running on a repository registers `Registrar::abort_hook(
 
 The confirmation stays open with its button busy while the host waits for those tasks, at most `ABORT_HOOK_WAIT`, and the abort runs when it closes itself. Closing or replacing the confirmation first cancels the abort; the host says so in a toast when one of its own prompts displaced it. A hook's task runs to its end either way, also after the host has stopped waiting for it. [Abort confirmation](../crates/gitcomet-ui-gpui/src/view/panels/popover/abort_wait.rs)
 
+### Signing Git in from an extension
+
+An extension that holds credentials for a Git host registers `Registrar::git_credential_provider(local, provider)`. At most one extension may. The host asks it before Git runs, on the thread that runs Git, so a command signs in on its first attempt. [Provided credentials](../crates/gitcomet-core/src/auth/provided.rs)
+
+- **When it is asked:** before `clone`, `fetch`, `pull`, `push`, `ls-remote`, `submodule`, `lfs` and `annex`, background fetch included.
+- **With the Git LFS filter:** also before a command that writes the working tree, such as `checkout`, `merge` or `stash pop`, which can download objects. A fresh clone's first checkout counts.
+- **What counts as the filter:** a `process` command, or a `smudge` command with no `process` key. An empty `process` turns it off. The repository, the user or the whole machine may configure it, as Git for Windows does.
+- **Otherwise:** no local command asks, including `worktree list` and the `reset` that unstages a file.
+- **What it is told:** the repository's working directory, or the address a clone is about to read, and whether the operation was cancelled.
+- **Cancelled:** Git does not start for an operation cancelled by the time the provider answers.
+- **What it answers:** a `GitCredentialAnswer`. Each `ProvidedGitCredential` names the `http` or `https` address it is for, a user name, a secret and one sentence saying whose it is. An `unavailable` entry is one sentence about a credential the extension should have had and why it has none.
+- **Overlapping addresses:** the one further down answers for its own, whatever order the extension lists them in.
+
+A credential is passed in the environment of one Git command, so every program that command starts inherits it, hooks and filters included. Git offers it only for its own address and what lies under it, such as the repository's LFS endpoint. It is never written to a file, a remote URL or Git's configuration. For that address Git asks none of the user's own credential helpers, and they are not told to store it.
+
+- **Rejected:** when the server refuses a provided credential in a command the user started, such as a fetch or a push, the command fails and the host opens its user name and password prompt for that credential's address.
+- **Refused once:** the same command is not offered a login again for a repository address where the server refused it. Git LFS before 3.8 asks again after every refusal, and the command would never end.
+- **Retry:** the typed login replaces only the provided credential whose address the prompt names, also where the extension no longer provides that credential. Other provided credentials still answer, and the user's own credential helpers are not asked.
+- **Tag push preview:** the provided credential signs it in. It asks none of the user's own credential helpers, for any address, since they can open a dialog.
+- **Background fetch:** it opens no prompt, and its error does not include the refused credential's sentence. **Fetch all** asks for the login, as [Automatic fetch](automatic-fetch.md) describes.
+- **Commands that cannot prompt:** a command that only writes the working tree, such as `checkout`, has no prompt and takes no typed login. When its credential is refused it fails with that credential's sentence.
+- **A clone's checkout:** when a clone fetches its repository and fails after that, as where a large file is refused or a `post-checkout` hook fails, it opens no prompt. Git keeps the repository, and a retry would clone into it again. The host opens that repository, and its notice says whether the files were checked out and what is left to do there. A repository with all its files has its submodules updated where the clone asked for that.
+- **Failure text:** a failed command ends with each `unavailable` sentence, and with the sentence of each provided credential it used. The credential the prompt asks to replace is not named again.
+- **Local failures:** nothing is added when Git refused for a local reason. Examples are a merge stopped by local changes, a checkout of an unknown path and a clone into a directory that is not empty.
+
+### Listing repositories from an extension
+
+An extension that knows of repositories elsewhere, such as an account's on a Git host, lists them on Home beside the user's own. [Repository source API](../crates/gitcomet-extension-api/src/repository_source.rs)
+
+- **Register:** `Registrar::repository_source(local, RepositorySource::new(signal, listing))`. One extension may register a source, and a second one fails the registry's build.
+- **Listing:** `listing` answers a `RepositoryListing`: a title, an optional header menu whose label names what is chosen now, and a body. The body is `Setup` with a message and steps, `Loading`, or `Repositories` with rows and an optional caption.
+- **Row:** a `ListedRepository` has a name, an id that stays the same between listings and the address a clone is made from. It may add a note, a picture or icon, the path of its local clone and a menu.
+- **Draw:** Home draws the listing as a third column. The search box filters its rows and setup steps by name and note, and the arrow keys walk all three columns as one run. Where three columns do not fit, the listed one goes under the other two.
+- **Activate:** Enter or a click opens a row that has a path, and opens the Clone dialog with the row's address for one that has none. A row built with `ListedRepository::with_activation(action)` runs that action instead and shows its label in place of "Open" or "Clone", for an extension that has something to do before the clone or the opening. A setup step runs its action.
+- **Menu:** a row's menu opens on right click, from the row's button and with Shift+F10. An entry that clones from another address calls `WindowHost::open_clone_dialog(address)`.
+- **Update:** the host asks `listing` while it draws, and again only after the source's `SlotSignal` has moved. After the list changes, bump the signal and invalidate `Slot::Home` in each window.
+- **Reading:** `listing` must not start work. Start reading in `RepositorySource::on_shown`. The host calls it, once the current update has ended, when Home's lists come into view and when their window becomes active again.
+- **Not in view:** lists behind a document, a window gate or the screen shown while Git is looked for or missing. The host does not call `on_shown` for them.
+
+Only a main window has a Clone dialog, so `open_clone_dialog` answers `HostError::Unsupported` in a Settings, focused diff or merge tool window. Open it in the main window instead, as [Reaching a main window from Settings](#reaching-a-main-window-from-settings) says. Nothing opens while the main window lets no repository in, as behind a window gate or without Git.
+
+### Reaching a main window from Settings
+
+A Settings window has no repository, no Clone dialog and no store. An extension's page there asks its host for the main window and works through that window's host. [Window host](../crates/gitcomet-extension-api/src/host.rs)
+
+- **Find:** `WindowHost::main_window(cx)` answers the host of the main window the app routes its own commands to. That is the main window in front, else the one last worked in, else any open one. A main window answers itself.
+- **Use:** the answered host does everything a main window's host does, such as `open_clone_dialog`, `dispatch` and `navigate`.
+- **Show:** `WindowHost::activate(cx)` brings a host's window to the front once the current update ends.
+- **None open:** `main_window` answers `HostError::WindowClosed`. `open_workspace` opens a main window from any host.
+
 ### Testing with FakeWindowHost
 
 The extension API's `test-support` feature provides `FakeWindowHost`. Register the descriptor with `register_repository_view` and use a GPUI test window's ID to exercise preparation. After running pending GPUI tasks, `requests()` reports actual selections, declines and cancellations. Register canvas overlays with `register_canvas_overlay` to receive visibility callbacks, including `Dropped` when an overlay is forgotten or its repository closes. [Fake host](../crates/gitcomet-extension-api/src/fake_host.rs)
 
 A progress card records `Progress`, each `ProgressSet` and one `ProgressClosed`, under the card's number.
+
+`open_clone_dialog` records `OpenCloneDialog` with the address it was given. `open_workspace` records `OpenWorkspace` with its paths and answers the fake's own window. `main_window` records nothing. It answers the fake's own window until `set_main_window` names another host, or none for `HostError::WindowClosed`. `activate` records `Activate`.
 
 Register History visit handlers with `register_history_visit_handler` before calling `update_history_visit`, which `requests()` then records. The fake keeps one History visit per repository. `history_visit_data` returns what a contribution last kept there, to hand to its handler's restore, until the repository closes.
 
@@ -526,9 +578,15 @@ The viewed file is the pane's own state. A scroll or a step into another file se
 
 A hosted stream offers file actions through its path menus. Its panes keep their own selection and policy. Only History’s stream gives way to the built-in editor. Stage follows the pane's policy.
 
-A hosted stream can show one action per file through `DiffPaneOptions::stream_header_button`. It queries the owner as it draws each regular or pinned heading, including headings that are still loading. The action runs after the click and targets the file in that heading without moving the viewport.
+**Hosted headings.** A hosted pane's owner can list what each heading holds after its path through `DiffPaneOptions::stream_header`. The list is drawn in its order and mixes three kinds of `DiffHeaderItem`: the owner's buttons, the host's view controls and the host's Stage or Unstage. The stream asks for the list as it draws each regular or pinned heading, including headings that are still loading, and when it opens the file's menu. Without `stream_header` a heading holds the host's view controls, then Stage or Unstage.
 
-Each stacked file is decorated as a file of its own. When a section loads, the stream asks the pane owner's `file_decor` for its file in a deferred callback, and gives the answer to the section's renderer if the section still shows that file. A section that unloads, is retargeted or leaves the list lets go of its decoration with `FileReleased`, and so does every section when the stream closes. `refresh_file` asks again for a loaded section. While the stream stands in for the pane's body, the pane's own file holds no decoration.
+A host control or a button id shows once, at its first place in the list. A host control left out is hidden from the heading only. Stage or Unstage and the view choices join the file's menu under a heading that leaves them out, and `DiffPanePolicy` still decides what the user may do.
+
+A `DiffHeaderButton` is an icon, with its action's label as its tooltip and an id the owner chooses. Its action runs after the click and targets the file in that heading without moving the viewport. An owner can add a visible label with `DiffHeaderButton::with_label`, and the icon and label are then one click target. `DiffHeaderButton::with_style` picks one of four looks the host draws from its theme: plain, accent, selected or danger. `DiffHeaderButton::disabled_reason` disables the button and shows the reason as its tooltip.
+
+The list sets how wide a heading must be before it shortens. That width counts each button with its label, and each listed host control whether or not the file draws it. Labels therefore move the view controls into the View menu sooner, and a heading too narrow for its labels shows every button as its icon alone.
+
+**Hosted decorations.** Each stacked file is decorated as a file of its own. When a section loads, the stream asks the pane owner's `file_decor` for its file in a deferred callback, and gives the answer to the section's renderer if the section still shows that file. A section that unloads, is retargeted or leaves the list lets go of its decoration with `FileReleased`, and so does every section when the stream closes. `refresh_file` asks again for a loaded section. While the stream stands in for the pane's body, the pane's own file holds no decoration.
 
 A section measures its hosted views and places its inset and view rows at the stream's row pitch before its rows are counted. It sends its own `ChangeStops` once drawn. Over views are not drawn in a section, and its annotations get no scrollbar markers.
 

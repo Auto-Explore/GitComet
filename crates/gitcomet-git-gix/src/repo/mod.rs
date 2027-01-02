@@ -78,7 +78,7 @@ mod history;
 mod history_rebase;
 mod history_transaction;
 mod hooks;
-mod large_files;
+pub(crate) mod large_files;
 mod lfs;
 mod line_stats;
 mod log;

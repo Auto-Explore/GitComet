@@ -348,6 +348,204 @@ fn submodule_add_popover_escape_closes_from_advanced_toggle(cx: &mut gpui::TestA
     );
 }
 
+/// A window with two repositories open, `CLONED` and `IN_FRONT`, and what
+/// shows each state the store publishes for it.
+mod a_trust_prompt_for_a_tab_behind {
+    use super::*;
+    use gitcomet_core::domain::RepoSpec;
+    use gitcomet_core::services::SubmoduleTrustTarget;
+    use gitcomet_state::model::{
+        SubmoduleTrustCheckOperation, SubmoduleTrustCheckState, SubmoduleTrustPromptOperation,
+        SubmoduleTrustPromptState,
+    };
+
+    const CLONED: RepoId = RepoId(1);
+    const IN_FRONT: RepoId = RepoId(2);
+
+    fn two_repositories() -> AppState {
+        let repo = |id, workdir: &str| {
+            let mut repo = RepoState::new_opening(
+                id,
+                RepoSpec {
+                    workdir: workdir.into(),
+                },
+            );
+            repo.open = Loadable::Ready(());
+            repo
+        };
+        AppState {
+            repos: vec![repo(CLONED, "/cloned"), repo(IN_FRONT, "/in-front")],
+            active_repo: Some(IN_FRONT),
+            ..AppState::test_default()
+        }
+    }
+
+    fn checking() -> Option<SubmoduleTrustCheckState> {
+        Some(SubmoduleTrustCheckState {
+            repo_id: CLONED,
+            operation: SubmoduleTrustCheckOperation::Update,
+        })
+    }
+
+    fn asking() -> Option<SubmoduleTrustPromptState> {
+        Some(SubmoduleTrustPromptState {
+            repo_id: CLONED,
+            operation: SubmoduleTrustPromptOperation::Update,
+            sources: vec![SubmoduleTrustTarget {
+                submodule_path: "vendor/library".into(),
+                display_source: "../library".into(),
+                local_source_path: "/library".into(),
+            }],
+        })
+    }
+
+    fn open_window(
+        cx: &mut gpui::TestAppContext,
+    ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
+        cx.update(|window, _| window.activate());
+        (view, cx)
+    }
+
+    /// Publishes `state` and answers the popover open once it is drawn.
+    fn shown(
+        view: &gpui::Entity<GitCometView>,
+        state: AppState,
+        cx: &mut gpui::VisualTestContext,
+    ) -> Option<PopoverKind> {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                crate::view::test_support::push_test_state(this, Arc::new(state), cx);
+            });
+        });
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        cx.update(|_window, app| {
+            view.read(app)
+                .popover_host
+                .read(app)
+                .popover_kind_for_tests()
+        })
+    }
+
+    fn trust_dialog() -> Option<PopoverKind> {
+        Some(PopoverKind::submodule(
+            CLONED,
+            SubmodulePopoverKind::TrustConfirm,
+        ))
+    }
+
+    /// Saves the window with the question waiting behind another tab, and
+    /// with it open where the pointer chose its tab, in both themes.
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "renders the submodule trust prompt using the native text backend and a GPU"]
+    fn trust_prompt_on_tab_return_visual_capture() {
+        let mut cx = crate::view::test_support::capture_context();
+        let directory = std::env::var_os("GITCOMET_TRUST_PROMPT_PREVIEWS").map_or_else(
+            || {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/trust-prompt-preview")
+            },
+            std::path::PathBuf::from,
+        );
+        std::fs::create_dir_all(&directory).unwrap();
+        let where_the_tab_was_chosen = point(px(150.0), px(52.0));
+        for (theme_name, theme) in [
+            ("dark", AppTheme::gitcomet_dark()),
+            ("light", AppTheme::gitcomet_light()),
+        ] {
+            let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+            let handle = cx
+                .open_window(gpui::size(px(1280.0), px(800.0)), |window, app| {
+                    app.new(|cx| GitCometView::new(store.clone(), events, None, window, cx))
+                })
+                .unwrap();
+            let mut show = |state: AppState, name: &str| {
+                handle
+                    .update(&mut cx, |view, _window, cx| {
+                        view.set_theme(theme, cx);
+                        crate::view::test_support::push_test_state(view, Arc::new(state), cx);
+                    })
+                    .unwrap();
+                cx.run_until_parked();
+                cx.update_window(handle.into(), |_, window, app| {
+                    window.refresh();
+                    let _ = window.draw(app);
+                    window.dispatch_event(
+                        gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                            position: where_the_tab_was_chosen,
+                            pressed_button: None,
+                            modifiers: gpui::Modifiers::default(),
+                        }),
+                        app,
+                    );
+                    let _ = window.draw(app);
+                })
+                .unwrap();
+                let open = handle
+                    .update(&mut cx, |view, _window, cx| {
+                        view.popover_host.read(cx).popover_kind_for_tests()
+                    })
+                    .unwrap();
+                cx.capture_screenshot(handle.into())
+                    .unwrap()
+                    .save(directory.join(format!("{theme_name}-{name}.png")))
+                    .unwrap();
+                open
+            };
+            let asked_behind = AppState {
+                submodule_trust_prompt: asking(),
+                ..two_repositories()
+            };
+            assert_eq!(show(asked_behind.clone(), "asked-behind"), None);
+            let in_front = AppState {
+                active_repo: Some(CLONED),
+                ..asked_behind
+            };
+            assert_eq!(show(in_front, "tab-in-front"), trust_dialog());
+        }
+    }
+
+    #[gpui::test]
+    fn the_question_waits_until_its_tab_comes_to_the_front(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = open_window(cx);
+        let behind = two_repositories();
+        assert_eq!(shown(&view, behind.clone(), cx), None);
+
+        let asked_behind = AppState {
+            submodule_trust_prompt: asking(),
+            ..behind
+        };
+        assert_eq!(shown(&view, asked_behind.clone(), cx), None);
+
+        let in_front = AppState {
+            active_repo: Some(CLONED),
+            ..asked_behind
+        };
+        assert_eq!(shown(&view, in_front, cx), trust_dialog());
+    }
+
+    #[gpui::test]
+    fn the_check_still_running_shows_once_its_tab_comes_to_the_front(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (view, cx) = open_window(cx);
+        let checking_behind = AppState {
+            submodule_trust_check_pending: checking(),
+            ..two_repositories()
+        };
+        assert_eq!(shown(&view, checking_behind.clone(), cx), None);
+
+        let in_front = AppState {
+            active_repo: Some(CLONED),
+            ..checking_behind
+        };
+        assert_eq!(shown(&view, in_front, cx), trust_dialog());
+    }
+}
+
 #[gpui::test]
 fn a_push_stopped_for_unpushed_submodules_opens_its_prompt(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::domain::{CommitId, RepoSpec, SubmodulePointer};

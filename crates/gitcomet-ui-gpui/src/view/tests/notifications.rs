@@ -1732,6 +1732,143 @@ fn apply_state_snapshot_routes_clone_progress_errors_into_global_error_toasts(
     );
 }
 
+/// Saves the window after a clone that fetched its repository and failed
+/// after that, under the notice that says so: once as Git leaves it where
+/// the checkout failed, every file a staged deletion, and once whole,
+/// where a hook failed after the checkout.
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "renders the kept clone's notice using the native text backend and a GPU"]
+fn kept_clone_notice_visual_capture() {
+    const WITHOUT_ITS_FILES: &str = "Repository cloned, but its files could not be checked out\n\n\
+         It is open without its files. Fix what Git reports, then use Reset hard on its latest commit.\n\n\
+         \x20   git clone https://example.com/team/example.git /home/someone/src/example\n\n\
+         \x20   Cloning into '/home/someone/src/example'...\n\
+         \x20   error: external filter 'git-lfs filter-process' failed\n\
+         \x20   fatal: a.bin: smudge filter lfs failed\n\
+         \x20   warning: Clone succeeded, but checkout failed.\n\
+         \x20   You can inspect what was checked out with 'git status'\n\
+         \x20   and retry with 'git restore --source=HEAD :/'\n\
+         \x20   Git signed in as alice through Example Forge.";
+    const WHOLE: &str = "Repository cloned, but Git reported an error afterwards\n\n\
+         It is open with its files. Git's report says what failed after the checkout.\n\n\
+         \x20   git clone https://example.com/team/example.git /home/someone/src/example\n\n\
+         \x20   Cloning into '/home/someone/src/example'...\n\
+         \x20   git-lfs: command not found\n\
+         \x20   error: hook 'post-checkout' failed";
+    let mut cx = test_support::capture_context();
+    let directory = std::env::var_os("GITCOMET_KEPT_CLONE_PREVIEWS").map_or_else(
+        || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/kept-clone-preview"),
+        PathBuf::from,
+    );
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = |path: &str, kind| FileStatus {
+        path: PathBuf::from(path),
+        kind,
+        conflict: None,
+        submodule: None,
+    };
+    let state = |whole: bool| {
+        let mut repo = open_repo_state_with_workdir("/home/someone/src/example");
+        let (staged, unstaged) = if whole {
+            (Vec::new(), Vec::new())
+        } else {
+            (
+                vec![
+                    file(".gitattributes", FileStatusKind::Deleted),
+                    file("a.bin", FileStatusKind::Deleted),
+                    file("readme.txt", FileStatusKind::Deleted),
+                ],
+                vec![file(".gitattributes", FileStatusKind::Untracked)],
+            )
+        };
+        repo.staged_status = Loadable::Ready(Arc::new(staged));
+        repo.worktree_status = Loadable::Ready(Arc::new(unstaged));
+        let mut state = AppState {
+            active_repo: Some(RepoId(1)),
+            ..AppState::test_default()
+        };
+        state.repos.push(repo);
+        state.clone = Some(gitcomet_state::model::CloneOpState {
+            url: Arc::<str>::from("https://example.com/team/example.git"),
+            dest: Arc::new(PathBuf::from("/home/someone/src/example")),
+            status: gitcomet_state::model::CloneOpStatus::FinishedErr(
+                if whole { WHOLE } else { WITHOUT_ITS_FILES }.to_string(),
+            ),
+            progress: gitcomet_state::model::CloneProgressMeter::default(),
+            seq: 1,
+            output_tail: std::collections::VecDeque::new(),
+        });
+        Arc::new(state)
+    };
+    for (size_name, percent, size) in [
+        ("laptop", 100, gpui::size(px(1280.0), px(800.0))),
+        (
+            "smallest",
+            100,
+            crate::app::main_window_min_size_for_percent(100),
+        ),
+        (
+            "smallest",
+            200,
+            crate::app::main_window_min_size_for_percent(200),
+        ),
+    ] {
+        for (theme_name, theme, whole) in [
+            ("dark", AppTheme::gitcomet_dark(), false),
+            ("light", AppTheme::gitcomet_light(), false),
+            ("dark", AppTheme::gitcomet_dark(), true),
+            ("light", AppTheme::gitcomet_light(), true),
+        ] {
+            cx.update(|app| crate::ui_scale::set_default(app, percent));
+            let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+            let handle = cx
+                .open_window(size, |window, app| {
+                    app.new(|cx| GitCometView::new(store.clone(), events, None, window, cx))
+                })
+                .unwrap();
+            let draw = |cx: &mut gpui::HeadlessAppContext| {
+                cx.run_until_parked();
+                cx.update_window(handle.into(), |_, window, app| {
+                    window.refresh();
+                    let _ = window.draw(app);
+                })
+                .unwrap();
+            };
+            handle
+                .update(&mut cx, |view, window, cx| {
+                    view.set_theme(theme, cx);
+                    view.apply_ui_scale_percent(percent, window, cx);
+                    crate::ui_scale::apply_to_window(window, percent);
+                })
+                .unwrap();
+            draw(&mut cx);
+            handle
+                .update(&mut cx, |view, _window, cx| {
+                    test_support::push_test_state(view, state(whole), cx);
+                })
+                .unwrap();
+            draw(&mut cx);
+            // The notice slides in over a few frames.
+            cx.advance_clock(std::time::Duration::from_secs(1));
+            draw(&mut cx);
+            let notices = handle
+                .update(&mut cx, |view, _window, cx| {
+                    view.toast_host.read(cx).error_notices().len()
+                })
+                .unwrap();
+            assert_eq!(notices, 1, "the kept clone's notice is up");
+            cx.capture_screenshot(handle.into())
+                .unwrap()
+                .save(directory.join(format!(
+                    "{}-{size_name}-{theme_name}-{percent}.png",
+                    if whole { "whole" } else { "without-files" }
+                )))
+                .unwrap();
+        }
+    }
+}
+
 #[gpui::test]
 fn try_auth_prompt_submit_passphrase_without_secret_shows_inline_error(
     cx: &mut gpui::TestAppContext,
@@ -1747,8 +1884,11 @@ fn try_auth_prompt_submit_passphrase_without_secret_shows_inline_error(
         kind: AuthPromptKind::Passphrase,
         output: Some("Enter passphrase".to_string()),
         operation: AuthRetryOperation::Clone {
-            url: "git@example.com:repo.git".to_string(),
-            dest: PathBuf::from("/tmp/repo"),
+            request: gitcomet_state::model::CloneRequest {
+                url: "git@example.com:repo.git".to_string(),
+                dest: PathBuf::from("/tmp/repo"),
+                options: Default::default(),
+            },
         },
     });
     let state = Arc::new(state);
@@ -1784,8 +1924,11 @@ fn try_auth_prompt_submit_passphrase_dispatches_submit(cx: &mut gpui::TestAppCon
         kind: AuthPromptKind::Passphrase,
         output: Some("Enter passphrase".to_string()),
         operation: AuthRetryOperation::Clone {
-            url: "git@example.com:repo.git".to_string(),
-            dest: PathBuf::from("/tmp/repo"),
+            request: gitcomet_state::model::CloneRequest {
+                url: "git@example.com:repo.git".to_string(),
+                dest: PathBuf::from("/tmp/repo"),
+                options: Default::default(),
+            },
         },
     });
     let state = Arc::new(state);
@@ -1828,8 +1971,11 @@ fn try_auth_prompt_submit_username_password_empty_username_shows_inline_error(
         kind: AuthPromptKind::UsernamePassword,
         output: Some("auth required".to_string()),
         operation: AuthRetryOperation::Clone {
-            url: "https://example.com/repo.git".to_string(),
-            dest: PathBuf::from("/tmp/repo"),
+            request: gitcomet_state::model::CloneRequest {
+                url: "https://example.com/repo.git".to_string(),
+                dest: PathBuf::from("/tmp/repo"),
+                options: Default::default(),
+            },
         },
     });
     let state = Arc::new(state);
@@ -1867,8 +2013,11 @@ fn try_auth_prompt_submit_username_password_dispatches_submit(cx: &mut gpui::Tes
         kind: AuthPromptKind::UsernamePassword,
         output: Some("auth required".to_string()),
         operation: AuthRetryOperation::Clone {
-            url: "https://example.com/repo.git".to_string(),
-            dest: PathBuf::from("/tmp/repo"),
+            request: gitcomet_state::model::CloneRequest {
+                url: "https://example.com/repo.git".to_string(),
+                dest: PathBuf::from("/tmp/repo"),
+                options: Default::default(),
+            },
         },
     });
     let state = Arc::new(state);
@@ -2088,8 +2237,11 @@ fn auth_prompt_is_a_toast_that_stays_until_answered(cx: &mut gpui::TestAppContex
         kind: AuthPromptKind::Passphrase,
         output: Some("Enter passphrase for key '/home/me/.ssh/id_ed25519':".to_string()),
         operation: AuthRetryOperation::Clone {
-            url: "git@example.com:repo.git".to_string(),
-            dest: PathBuf::from("/tmp/repo"),
+            request: gitcomet_state::model::CloneRequest {
+                url: "git@example.com:repo.git".to_string(),
+                dest: PathBuf::from("/tmp/repo"),
+                options: Default::default(),
+            },
         },
     });
     let state = Arc::new(state);

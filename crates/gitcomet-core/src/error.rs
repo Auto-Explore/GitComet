@@ -153,6 +153,12 @@ pub enum GitFailureId {
     /// `git branch -d` refused a branch its upstream, or HEAD without one,
     /// does not contain.
     BranchNotFullyMerged,
+    /// `git clone` fetched the repository and could not check its files
+    /// out. Git kept the repository.
+    CloneCheckoutFailed,
+    /// `git clone` checked every file out and reported an error after
+    /// that, as where a `post-checkout` hook fails. The repository is whole.
+    CloneFailedAfterCheckout,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -164,8 +170,9 @@ pub enum WorktreeRemovalBlocker {
 }
 
 /// Git refused for a local reason (working-tree changes, merge or branch
-/// reconciliation). Any credential exchange earlier in the same command, such
-/// as a pull's fetch, did its job and is not why the command failed.
+/// reconciliation, a path it does not know, an occupied clone destination).
+/// Any credential exchange earlier in the same command, such as a pull's
+/// fetch, did its job and is not why the command failed.
 pub fn git_output_reports_local_refusal(output: &str) -> bool {
     let lower = output.to_ascii_lowercase();
     [
@@ -175,6 +182,8 @@ pub fn git_output_reports_local_refusal(output: &str) -> bool {
         "cannot pull with rebase: your index contains uncommitted changes",
         "not possible to fast-forward",
         "need to specify how to reconcile divergent branches",
+        "did not match any file(s) known to git",
+        "already exists and is not an empty directory",
     ]
     .iter()
     .any(|refusal| lower.contains(refusal))

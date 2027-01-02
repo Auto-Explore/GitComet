@@ -386,6 +386,7 @@ impl PopoverHost {
 
         let clone_repo_parent_dir_input =
             components::TextInput::single_line("/path/to/parent/folder", cx);
+        let clone_repo_options = clone_repo::OptionsForm::new(cx);
 
         let create_tag_input = components::TextInput::single_line("v1.0.0", cx);
 
@@ -506,15 +507,12 @@ impl PopoverHost {
                     }
                 }),
             ];
-        for input in [&clone_repo_url_input, &clone_repo_parent_dir_input] {
-            prompt_input_subscriptions.push(Self::prompt_enter_subscription(
-                input,
-                window,
-                cx,
-                |this| matches!(this.popover, Some(PopoverKind::CloneRepo)),
-                |this, _window, cx| this.submit_clone_repo(cx),
-            ));
-        }
+        prompt_input_subscriptions.extend(clone_repo::enter_subscriptions(
+            [&clone_repo_url_input, &clone_repo_parent_dir_input],
+            &clone_repo_options,
+            window,
+            cx,
+        ));
         prompt_input_subscriptions.push(Self::prompt_enter_subscription(
             &create_tag_input,
             window,
@@ -840,6 +838,7 @@ impl PopoverHost {
             picker_prompt_scroll: ScrollHandle::new(),
             clone_repo_url_input,
             clone_repo_parent_dir_input,
+            clone_repo_options,
             create_tag_input,
             create_tag_message_input,
             create_tag_message_scroll,
@@ -2189,28 +2188,7 @@ impl PopoverHost {
                         }
                     }
                 }
-                PopoverKind::CloneRepo => {
-                    let url_text = self
-                        .clone_repo_url_input
-                        .read_with(cx, |i, _| i.text().to_string());
-                    let parent_text = self
-                        .clone_repo_parent_dir_input
-                        .read_with(cx, |i, _| i.text().to_string());
-                    self.clone_repo_url_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(url_text, cx);
-                        cx.notify();
-                    });
-                    self.clone_repo_parent_dir_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(parent_text, cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .clone_repo_url_input
-                        .read_with(cx, |i, _| i.focus_handle());
-                    window.focus(&focus, cx);
-                }
+                PopoverKind::CloneRepo => clone_repo::opened(self, window, cx),
                 PopoverKind::SquashPrompt { .. } => {
                     self.squash_prompt_prefilled_range = None;
                     self.squash_message_input.update(cx, |input, cx| {

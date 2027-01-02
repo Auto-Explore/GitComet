@@ -102,8 +102,8 @@ pub(super) fn reduce(
         InternalMsg::CloneRepoProgress { dest, line } => {
             repo_management::clone_repo_progress(state, dest, line)
         }
-        InternalMsg::CloneRepoFinished { url, dest, result } => {
-            auth::clone_repo_finished(state, url, dest, result)
+        InternalMsg::CloneRepoFinished { request, result } => {
+            auth::clone_repo_finished(state, request, result)
         }
         InternalMsg::AnnexWhereisLoaded {
             repo_id,
