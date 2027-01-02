@@ -9,18 +9,20 @@ use super::mergetool_builtin::{
 use crate::util::{
     bytes_to_text_preserving_utf8, fnv1a_64, push_literal_paths, run_git_simple, stable_path_bytes,
 };
+use gitcomet_core::conflict_session::ConflictMarkerScan;
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::external_tool::MergetoolCommand;
 use gitcomet_core::path_utils::{
-    canonicalize_or_original, symlink_free_write_target, validated_repo_relative_path,
+    canonicalize_or_original, open_worktree_regular_file, symlink_free_write_target,
+    validated_repo_relative_path,
 };
 use gitcomet_core::process::background_command as no_window_command;
-use gitcomet_core::services::{
-    CommandOutput, MergetoolResult, Result, validate_conflict_resolution_text,
-};
+use gitcomet_core::services::{CommandOutput, MergetoolResult, Result};
+use gitcomet_core::text_format::Utf8Validator;
 #[cfg(any(test, feature = "test-support"))]
 use rustc_hash::FxHashSet;
 use std::ffi::{OsStr, OsString};
+use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 #[cfg(any(not(windows), test))]
 use std::process::Command;
@@ -63,7 +65,7 @@ impl GixRepo {
         let pre_merged_state = if config.trust_exit_code {
             None
         } else {
-            Some(read_merged_file_state(&merged_path)?)
+            Some(read_merged_file(workdir, &filesystem_path)?)
         };
         let files = MergetoolFiles {
             base: &stages.base,
@@ -89,12 +91,11 @@ impl GixRepo {
         // The tool may leave a symlink here, so re-check before reading. It has
         // already run: report that rather than losing its output.
         let post_merged_state = match mergetool_worktree_target(workdir, &filesystem_path) {
-            Ok(merged_path) => read_merged_file_state(&merged_path)?,
+            Ok(_) => read_merged_file(workdir, &filesystem_path)?,
             Err(err) => {
                 return Ok(MergetoolResult {
                     tool_name,
                     success: false,
-                    merged_contents: None,
                     output: append_stderr_note(cmd_output, &err.to_string()),
                 });
             }
@@ -110,26 +111,19 @@ impl GixRepo {
             return Ok(MergetoolResult {
                 tool_name,
                 success: false,
-                merged_contents: None,
                 output: cmd_output,
             });
         }
 
-        // Stage tool output. For deleted output, stage deletion instead
-        // of reading/staging file contents.
-        let merged_contents = match post_merged_state {
-            MergedFileState::Present(bytes) => {
-                // Validate textual merged output and refuse staging if conflict
-                // markers are still present.
-                if let Ok(merged_text) = std::str::from_utf8(&bytes) {
-                    let validation = validate_conflict_resolution_text(merged_text);
-                    if validation.has_conflict_markers {
-                        return Err(Error::new(ErrorKind::Backend(format!(
-                            "Mergetool '{tool_name}' left unresolved conflict markers in {} ({} marker lines); refusing to stage",
-                            path.display(),
-                            validation.marker_lines
-                        ))));
-                    }
+        // Stage tool output. For deleted output, stage deletion instead.
+        match post_merged_state {
+            Some(MergedFile { marker_lines, .. }) => {
+                // Refuse staging if conflict markers are still present.
+                if marker_lines > 0 {
+                    return Err(Error::new(ErrorKind::Backend(format!(
+                        "Mergetool '{tool_name}' left unresolved conflict markers in {} ({marker_lines} marker lines); refusing to stage",
+                        path.display()
+                    ))));
                 }
 
                 // Stage the file
@@ -137,22 +131,18 @@ impl GixRepo {
                 add.arg("add");
                 push_literal_paths(&mut add, [path]);
                 run_git_simple(add, "git add (after mergetool)")?;
-
-                Some(bytes)
             }
-            MergedFileState::Missing => {
+            None => {
                 let mut rm = self.git_index_write_cmd();
                 rm.arg("rm");
                 push_literal_paths(&mut rm, [path]);
                 run_git_simple(rm, "git rm (after mergetool)")?;
-                None
             }
-        };
+        }
 
         Ok(MergetoolResult {
             tool_name,
             success: true,
-            merged_contents,
             output: cmd_output,
         })
     }
@@ -544,6 +534,7 @@ struct StagePaths {
     base_present: bool,
     _temp_dir: Option<tempfile::TempDir>,
     cleanup_files: bool,
+    created_files: Vec<(PathBuf, same_file::Handle)>,
 }
 
 impl Drop for StagePaths {
@@ -551,9 +542,14 @@ impl Drop for StagePaths {
         if !self.cleanup_files {
             return;
         }
-        for path in [&self.base, &self.local, &self.remote] {
-            if let Ok(path) = stage_path_to_fs_path(&self.workdir, path) {
-                let _ = std::fs::remove_file(path);
+        for (path, created) in &self.created_files {
+            let Ok(Some(file)) =
+                gitcomet_core::path_utils::open_worktree_regular_file(&self.workdir, path)
+            else {
+                continue;
+            };
+            if same_file::Handle::from_file(file).is_ok_and(|current| &current == created) {
+                let _ = std::fs::remove_file(self.workdir.join(path));
             }
         }
     }
@@ -573,18 +569,58 @@ fn materialize_mergetool_stage_files(
             conflict_path.display()
         ))));
     }
-    let mut stage_paths =
-        build_stage_paths(workdir, conflict_path, write_to_temp, keep_temporaries)?;
+    let (mut stage_paths, files) =
+        create_stage_files(workdir, conflict_path, write_to_temp, keep_temporaries)?;
     stage_paths.base_present = base.is_some();
-    for (stage, id, path) in [
-        (1, base, &stage_paths.base),
-        (2, ours, &stage_paths.local),
-        (3, theirs, &stage_paths.remote),
-    ] {
+    for ((stage, id), mut file) in [(1, base), (2, ours), (3, theirs)].into_iter().zip(files) {
         let bytes = gix_blob_bytes_from_object_id_optional(repo, conflict_path, stage, id)?;
-        write_stage_bytes(workdir, path, bytes.as_deref().unwrap_or_default())?;
+        file.write_all(bytes.as_deref().unwrap_or_default())?;
     }
     Ok(stage_paths)
+}
+
+/// How many names a set of stage files tries before it gives up.
+const MAX_STAGE_NAME_ATTEMPTS: u32 = 1000;
+
+/// Creates the three stage files, still empty, all with the same number in
+/// their names. When one of the names is taken, for example by the files that
+/// `mergetool.keepTemporaries` left behind, the whole set gets another number.
+fn create_stage_files(
+    workdir: &Path,
+    conflict_path: &Path,
+    write_to_temp: bool,
+    keep_temporaries: bool,
+) -> Result<(StagePaths, Vec<std::fs::File>)> {
+    let pid = std::process::id();
+    for attempt in 1..=MAX_STAGE_NAME_ATTEMPTS {
+        let suffix = match attempt {
+            1 => pid.to_string(),
+            _ => format!("{pid}_{attempt}"),
+        };
+        let mut paths = build_stage_paths(
+            workdir,
+            conflict_path,
+            write_to_temp,
+            keep_temporaries,
+            &suffix,
+        )?;
+        let mut files = Vec::with_capacity(3);
+        for path in [&paths.base, &paths.local, &paths.remote] {
+            match create_stage_file(workdir, path, &mut paths.created_files)? {
+                Some(file) => files.push(file),
+                None => break,
+            }
+        }
+        if files.len() == 3 {
+            return Ok((paths, files));
+        }
+        // Only a complete set is worth keeping.
+        paths.cleanup_files = true;
+    }
+    Err(
+        Error::from(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+            .with_context("create merge stages", Some(conflict_path)),
+    )
 }
 
 fn build_stage_paths(
@@ -592,10 +628,10 @@ fn build_stage_paths(
     conflict_path: &Path,
     write_to_temp: bool,
     keep_temporaries: bool,
+    suffix: &str,
 ) -> Result<StagePaths> {
     let normalized_conflict_path = validated_mergetool_path(conflict_path)?;
     let (mut merge_base, ext) = split_merged_path_and_extension(&normalized_conflict_path);
-    let pid = std::process::id();
 
     if write_to_temp {
         let tmp_dir = tempfile::Builder::new()
@@ -613,19 +649,19 @@ fn build_stage_paths(
         let base = tmp_dir_path.join(build_stage_variant_file_name(
             merge_base_name,
             "BASE",
-            pid,
+            suffix,
             &ext,
         ));
         let local = tmp_dir_path.join(build_stage_variant_file_name(
             merge_base_name,
             "LOCAL",
-            pid,
+            suffix,
             &ext,
         ));
         let remote = tmp_dir_path.join(build_stage_variant_file_name(
             merge_base_name,
             "REMOTE",
-            pid,
+            suffix,
             &ext,
         ));
 
@@ -637,6 +673,7 @@ fn build_stage_paths(
             base_present: false,
             _temp_dir: temp_dir_guard,
             cleanup_files: false,
+            created_files: Vec::new(),
         });
     }
 
@@ -646,19 +683,19 @@ fn build_stage_paths(
     let base = parent.join(build_stage_variant_file_name(
         merge_base_name,
         "BASE",
-        pid,
+        suffix,
         &ext,
     ));
     let local = parent.join(build_stage_variant_file_name(
         merge_base_name,
         "LOCAL",
-        pid,
+        suffix,
         &ext,
     ));
     let remote = parent.join(build_stage_variant_file_name(
         merge_base_name,
         "REMOTE",
-        pid,
+        suffix,
         &ext,
     ));
 
@@ -670,6 +707,7 @@ fn build_stage_paths(
         base_present: false,
         _temp_dir: None,
         cleanup_files: !keep_temporaries,
+        created_files: Vec::new(),
     })
 }
 
@@ -685,11 +723,11 @@ fn split_merged_path_and_extension(path: &Path) -> (PathBuf, Option<OsString>) {
 fn build_stage_variant_file_name(
     base_name: &OsStr,
     role: &str,
-    pid: u32,
+    suffix: &str,
     ext: &Option<OsString>,
 ) -> OsString {
     let mut name = base_name.to_os_string();
-    name.push(format!("_{role}_{pid}"));
+    name.push(format!("_{role}_{suffix}"));
     if let Some(ext) = ext.as_deref() {
         name.push(".");
         name.push(ext);
@@ -753,12 +791,35 @@ fn stage_path_to_fs_path(workdir: &Path, stage_path: &Path) -> Result<PathBuf> {
     }
 }
 
-fn write_stage_bytes(workdir: &Path, stage_path: &Path, bytes: &[u8]) -> Result<()> {
+/// Creates an empty stage file. `None` when something has that name already.
+fn create_stage_file(
+    workdir: &Path,
+    stage_path: &Path,
+    created_files: &mut Vec<(PathBuf, same_file::Handle)>,
+) -> Result<Option<std::fs::File>> {
     let path = stage_path_to_fs_path(workdir, stage_path)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(Error::from)?;
     }
-    std::fs::write(path, bytes).map_err(Error::from)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let file = match options.open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
+        Err(error) => {
+            return Err(Error::from(error).with_context("create merge stage", Some(&path)));
+        }
+    };
+    if !stage_path.is_absolute() {
+        let identity = same_file::Handle::from_file(file.try_clone()?)?;
+        created_files.push((stage_path.to_path_buf(), identity));
+    }
+    Ok(Some(file))
 }
 
 /// Read a git config value. Returns `Ok(None)` if the key is not set.
@@ -853,18 +914,48 @@ fn parse_git_bool(value: &str) -> Option<bool> {
     }
 }
 
-#[derive(Debug, Clone, Eq, PartialEq)]
-enum MergedFileState {
-    Present(Vec<u8>),
-    Missing,
+/// The merged file before or after a tool ran.
+#[derive(Debug, Eq, PartialEq)]
+struct MergedFile {
+    digest: gix::ObjectId,
+    /// Unresolved conflict markers, looked for in text only.
+    marker_lines: usize,
 }
 
-fn read_merged_file_state(path: &Path) -> Result<MergedFileState> {
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(MergedFileState::Present(bytes)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(MergedFileState::Missing),
-        Err(e) => Err(Error::from(e)),
+/// Reads the merged file in pieces: unlike a preview, a tool may resolve a file
+/// of any size. `None` when the file is missing.
+fn read_merged_file(workdir: &Path, path: &Path) -> Result<Option<MergedFile>> {
+    let Some(mut file) = open_worktree_regular_file(workdir, path)? else {
+        return Ok(None);
+    };
+    let mut hasher = gix::hash::hasher(gix::hash::Kind::Sha256);
+    let mut utf8 = Utf8Validator::default();
+    let mut markers = ConflictMarkerScan::default();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let piece = match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => &buffer[..read],
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
+        };
+        hasher.update(piece);
+        if utf8.feed(piece) {
+            markers.feed(piece);
+        }
     }
+    let digest = hasher
+        .try_finalize()
+        .map_err(|error| Error::new(ErrorKind::Backend(error.to_string())))?;
+    let marker_lines = if utf8.is_complete() {
+        markers.finish()
+    } else {
+        0
+    };
+    Ok(Some(MergedFile {
+        digest,
+        marker_lines,
+    }))
 }
 
 #[cfg(test)]

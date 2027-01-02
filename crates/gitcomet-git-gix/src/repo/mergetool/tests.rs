@@ -91,7 +91,7 @@ fn test_read_index_stage_bytes_optional_no_conflict() {
 #[test]
 fn test_build_stage_paths_write_to_temp_false_uses_workdir_prefix() {
     let tmp = tempfile::tempdir().unwrap();
-    let paths = build_stage_paths(tmp.path(), Path::new("dir/a.txt"), false, false).unwrap();
+    let paths = build_stage_paths(tmp.path(), Path::new("dir/a.txt"), false, false, "7").unwrap();
 
     assert!(paths._temp_dir.is_none());
     assert!(paths.cleanup_files);
@@ -125,10 +125,117 @@ fn test_build_stage_paths_write_to_temp_false_uses_workdir_prefix() {
     assert!(remote_name.ends_with(".txt"));
 }
 
+/// A repository whose merge stopped because both sides changed `note.txt`.
+fn open_repo_with_conflicting_notes(workdir: &Path) -> gix::Repository {
+    use crate::test_support::{git_expect_failure, git_success, init_test_repo, write_file};
+    let commit = |note: &str| {
+        write_file(workdir, "note.txt", note);
+        git_success(workdir, &["add", "note.txt"]);
+        git_success(workdir, &["commit", "-q", "-m", note]);
+    };
+    init_test_repo(workdir);
+    commit("base");
+    git_success(workdir, &["checkout", "-q", "-b", "ours"]);
+    commit("ours");
+    git_success(workdir, &["checkout", "-q", "-b", "theirs", "HEAD~1"]);
+    commit("theirs");
+    git_expect_failure(workdir, &["merge", "-q", "ours"]);
+    open_repo(workdir)
+}
+
+/// The names and contents of the files beside `note.txt`, in order.
+fn stage_files(workdir: &Path) -> Vec<(String, String)> {
+    let mut files: Vec<_> = std::fs::read_dir(workdir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_file() && !path.ends_with("note.txt"))
+        .map(|path| {
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            (name, std::fs::read_to_string(path).unwrap())
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn a_merge_stage_collision_moves_the_whole_set_to_other_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let workdir = tmp.path();
+    let repo = open_repo_with_conflicting_notes(workdir);
+    let pid = std::process::id();
+    let existing = (format!("note_REMOTE_{pid}.txt"), "my notes".to_owned());
+    std::fs::write(workdir.join(&existing.0), &existing.1).unwrap();
+
+    let stage =
+        materialize_mergetool_stage_files(&repo, workdir, Path::new("note.txt"), false, false)
+            .unwrap();
+    assert_eq!(
+        stage_files(workdir),
+        [
+            (format!("note_BASE_{pid}_2.txt"), "base".to_owned()),
+            (format!("note_LOCAL_{pid}_2.txt"), "theirs".to_owned()),
+            existing.clone(),
+            (format!("note_REMOTE_{pid}_2.txt"), "ours".to_owned()),
+        ]
+    );
+
+    drop(stage);
+    assert_eq!(stage_files(workdir), [existing]);
+}
+
+#[test]
+fn a_second_merge_in_the_same_process_keeps_the_stage_files_of_the_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let workdir = tmp.path();
+    let repo = open_repo_with_conflicting_notes(workdir);
+    let mut names = Vec::new();
+    for _ in 0..2 {
+        let stage =
+            materialize_mergetool_stage_files(&repo, workdir, Path::new("note.txt"), false, true)
+                .unwrap();
+        for (path, contents) in [
+            (&stage.base, "base"),
+            (&stage.local, "theirs"),
+            (&stage.remote, "ours"),
+        ] {
+            names.push((workdir.join(path), contents));
+        }
+    }
+
+    assert_eq!(stage_files(workdir).len(), 6);
+    for (path, contents) in names {
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            contents,
+            "{path:?}"
+        );
+    }
+}
+
+#[test]
+fn merge_stage_cleanup_preserves_a_replacement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let workdir = tmp.path();
+    let repo = open_repo_with_conflicting_notes(workdir);
+    let stage =
+        materialize_mergetool_stage_files(&repo, workdir, Path::new("note.txt"), false, false)
+            .unwrap();
+    let local = workdir.join(&stage.local);
+    let remote = workdir.join(&stage.remote);
+    std::fs::remove_file(&local).unwrap();
+    std::fs::write(&local, b"replacement note").unwrap();
+
+    drop(stage);
+
+    assert_eq!(std::fs::read(local).unwrap(), b"replacement note");
+    assert!(!remote.exists());
+}
+
 #[test]
 fn test_build_stage_paths_write_to_temp_true_uses_tempdir() {
     let tmp = tempfile::tempdir().unwrap();
-    let paths = build_stage_paths(tmp.path(), Path::new("nested/a.txt"), true, false).unwrap();
+    let paths = build_stage_paths(tmp.path(), Path::new("nested/a.txt"), true, false, "7").unwrap();
 
     assert!(paths._temp_dir.is_some());
     assert!(!paths.cleanup_files);
@@ -188,7 +295,7 @@ fn test_build_stage_paths_rejects_paths_outside_worktree_metadata() {
     let tmp = tempfile::tempdir().unwrap();
     for path in ["../outside.txt", "/outside.txt", ".git/config"] {
         assert!(
-            build_stage_paths(tmp.path(), Path::new(path), false, false).is_err(),
+            build_stage_paths(tmp.path(), Path::new(path), false, false, "7").is_err(),
             "{path:?} must be rejected"
         );
     }
@@ -196,14 +303,16 @@ fn test_build_stage_paths_rejects_paths_outside_worktree_metadata() {
 
 #[cfg(unix)]
 #[test]
-fn test_write_stage_bytes_does_not_follow_symlink() {
+fn test_create_stage_file_does_not_follow_symlink() {
     let tmp = tempfile::tempdir().unwrap();
     let victim = tmp.path().join("victim");
     std::fs::write(&victim, b"keep").unwrap();
     let stage_path = Path::new("file_BASE_test.txt");
     std::os::unix::fs::symlink(&victim, tmp.path().join(stage_path)).unwrap();
 
-    assert!(write_stage_bytes(tmp.path(), stage_path, b"replace").is_err());
+    let mut created_files = Vec::new();
+    assert!(create_stage_file(tmp.path(), stage_path, &mut created_files).is_err());
+    assert!(created_files.is_empty());
     assert_eq!(std::fs::read(victim).unwrap(), b"keep");
 }
 
@@ -211,7 +320,8 @@ fn test_write_stage_bytes_does_not_follow_symlink() {
 #[test]
 fn test_build_stage_paths_write_to_temp_false_normalizes_windows_separators() {
     let tmp = tempfile::tempdir().unwrap();
-    let paths = build_stage_paths(tmp.path(), Path::new("docs/a space.txt"), false, false).unwrap();
+    let paths =
+        build_stage_paths(tmp.path(), Path::new("docs/a space.txt"), false, false, "7").unwrap();
     let base = paths.base.to_str().expect("path should be unicode");
     let local = paths.local.to_str().expect("path should be unicode");
     let remote = paths.remote.to_str().expect("path should be unicode");

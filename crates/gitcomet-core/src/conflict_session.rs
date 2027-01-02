@@ -22,7 +22,6 @@ use autosolve::{
 };
 #[cfg(test)]
 use history::history_section_suffix;
-pub(crate) use marker_parse::conflict_marker_run;
 #[cfg(test)]
 use marker_parse::parse_conflict_regions_from_markers;
 #[cfg(test)]
@@ -35,7 +34,7 @@ pub use autosolve::{
 pub use history::{HistoryAutosolveOptions, history_merge_region};
 pub use marker_parse::worktree_file_has_conflict_markers;
 pub use marker_parse::{
-    ParsedConflictBlock, ParsedConflictBlockRanges, ParsedConflictSegment,
+    ConflictMarkerScan, ParsedConflictBlock, ParsedConflictBlockRanges, ParsedConflictSegment,
     ParsedConflictSegmentRanges, parse_conflict_marker_ranges, parse_conflict_marker_ranges_bytes,
     parse_conflict_marker_segments, reader_has_conflict_markers, reconstruct_conflict_marker_sides,
     text_has_conflict_markers,
