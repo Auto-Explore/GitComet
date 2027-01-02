@@ -339,7 +339,7 @@ fn only_the_selected_lane_keeps_its_colour() {
         "reusing the row dimming's mix keeps the two reading alike"
     );
     assert_eq!(
-        washed.alpha, 1.0,
+        washed.a, 1.0,
         "opaque on purpose: lanes are stroked over the graph fade wash"
     );
 }

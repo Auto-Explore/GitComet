@@ -4,6 +4,7 @@
 use super::*;
 use crate::view::hosted::diff_pane::DiffPaneView;
 use gitcomet_extension_api::{DiffFile, DiffFileDecor, DiffPaneEvent};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -55,10 +56,7 @@ impl Owner {
 }
 
 /// Draws `cx`'s window, then reads `ready`.
-fn drawn(
-    cx: &mut gpui::VisualTestContext,
-    ready: impl FnOnce(&mut gpui::VisualTestContext) -> bool,
-) -> bool {
+fn drawn(cx: &mut VisualTestContext, ready: impl FnOnce(&mut VisualTestContext) -> bool) -> bool {
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -91,7 +89,7 @@ fn a_pane_lets_go_of_a_files_decoration_when_retargeted_or_dropped_but_not_on_re
         pane
     });
     let mounted = pane.view();
-    let (holder, cx) = cx.add_window_view(move |_, _| PaneHolder(mounted));
+    let (holder, cx) = cx.open_view(move |_, _| PaneHolder(mounted));
     settle(cx, &view, &store, "a.rs", |cx| {
         drawn(cx, |cx| cx.update(|_, app| !pane.is_loading(app)))
     });

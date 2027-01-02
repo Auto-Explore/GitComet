@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn backing_out_of_submodule_trust_restores_the_add_form(cx: &mut gpui::TestAppContext) {
@@ -37,7 +38,7 @@ fn backing_out_of_submodule_trust_restores_the_add_form(cx: &mut gpui::TestAppCo
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         view.update(app, |this, cx| {
             crate::view::test_support::push_test_state(this, state, cx);
         });
@@ -75,8 +76,8 @@ fn backing_out_of_submodule_trust_restores_the_add_form(cx: &mut gpui::TestAppCo
 fn submodule_add_advanced_toggle_keeps_its_geometry_when_focused(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -131,8 +132,8 @@ fn submodule_add_advanced_toggle_keeps_its_geometry_when_focused(cx: &mut gpui::
 fn submodule_add_popover_tabs_through_advanced_fields_and_wraps(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -311,8 +312,8 @@ fn submodule_add_popover_tabs_through_advanced_fields_and_wraps(cx: &mut gpui::T
 fn submodule_add_popover_escape_closes_from_advanced_toggle(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -401,10 +402,10 @@ mod a_trust_prompt_for_a_tab_behind {
 
     fn open_window(
         cx: &mut gpui::TestAppContext,
-    ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+    ) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = GitCometView::open_test_window(cx, store, events);
-        cx.update(|window, _| window.activate());
+        cx.update(|window, _| window.activate_window());
         (view, cx)
     }
 
@@ -412,7 +413,7 @@ mod a_trust_prompt_for_a_tab_behind {
     fn shown(
         view: &gpui::Entity<GitCometView>,
         state: AppState,
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
     ) -> Option<PopoverKind> {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
@@ -458,7 +459,7 @@ mod a_trust_prompt_for_a_tab_behind {
         ] {
             let (store, events) = AppStore::new_test(Arc::new(TestBackend));
             let handle = cx
-                .open_window(gpui::size(px(1280.0), px(800.0)), |window, app| {
+                .open_headless_window(gpui::size(px(1280.0), px(800.0)), |window, app| {
                     app.new(|cx| GitCometView::new(store.clone(), events, None, window, cx))
                 })
                 .unwrap();
@@ -489,10 +490,11 @@ mod a_trust_prompt_for_a_tab_behind {
                         view.popover_host.read(cx).popover_kind_for_tests()
                     })
                     .unwrap();
-                cx.capture_screenshot(handle.into())
-                    .unwrap()
-                    .save(directory.join(format!("{theme_name}-{name}.png")))
-                    .unwrap();
+                crate::test_support::pictures::save(
+                    &mut cx,
+                    handle.into(),
+                    &directory.join(format!("{theme_name}-{name}.png")),
+                );
                 open
             };
             let asked_behind = AppState {
@@ -577,7 +579,7 @@ fn a_push_stopped_for_unpushed_submodules_opens_its_prompt(cx: &mut gpui::TestAp
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         view.update(app, |this, cx| {
             crate::view::test_support::push_test_state(this, state, cx);
         });
@@ -639,7 +641,7 @@ fn a_discard_stopped_by_the_submodule_guard_opens_its_prompt(cx: &mut gpui::Test
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         view.update(app, |this, cx| {
             crate::view::test_support::push_test_state(this, state, cx);
         });
@@ -733,7 +735,7 @@ fn the_checkout_prompt_buttons_fit_its_dialog_at_double_zoom(cx: &mut gpui::Test
             ..AppState::test_default()
         });
         cx.update(|window, app| {
-            window.activate();
+            window.activate_window();
             view.update(app, |this, cx| {
                 crate::view::test_support::push_test_state(this, state, cx);
             });

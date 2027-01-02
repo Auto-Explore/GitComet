@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 /// Wrap columns come from a measured character, so that measurement has to
 /// answer the editor font size and the UI zoom. (Family cannot be checked
@@ -16,7 +17,7 @@ fn wrap_char_width_follows_the_editor_font_and_zoom(cx: &mut gpui::TestAppContex
         }
     }
 
-    let (_view, cx) = cx.add_window_view(|_window, _cx| Probe);
+    let (_view, cx) = cx.open_view(|_window, _cx| Probe);
     cx.update(|window, _app| {
         fn width(window: &mut Window, size: u32) -> Pixels {
             crate::view::rows::diff_canvas_text_wrap_char_width(

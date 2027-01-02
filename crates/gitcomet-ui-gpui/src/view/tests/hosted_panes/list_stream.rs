@@ -13,6 +13,7 @@ use gitcomet_extension_api::{
 };
 use gitcomet_state::diff_session::{DiffStreamMsg, DiffViewId, StreamOwner};
 use gitcomet_state::model::DiffSelectionMode;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -59,7 +60,7 @@ struct Followed<'a> {
     view: gpui::Entity<GitCometView>,
     /// The window that draws the menus a hosted pane opens.
     shell: gpui::AnyWindowHandle,
-    cx: &'a mut gpui::VisualTestContext,
+    cx: &'a mut VisualTestContext,
     pane: DiffPane,
     list: FileList,
     events: Rc<RefCell<Vec<DiffPaneEvent>>>,
@@ -131,7 +132,7 @@ fn follow_with_options(cx: &mut gpui::TestAppContext, options: DiffPaneOptions) 
     });
     let shown = pane.view();
     let shell = app_cx.update(|window, _| window.window_handle());
-    let (holder, cx) = cx.add_window_view(move |_, _| PaneHolder(shown));
+    let (holder, cx) = cx.open_view(move |_, _| PaneHolder(shown));
     let mut followed = Followed {
         holder,
         shell,
@@ -622,7 +623,7 @@ fn close_file_menu(followed: &mut Followed) {
 
 /// Clicks an entry of the open menu, in the window that draws it.
 fn click_menu_entry(followed: &mut Followed, selector: &'static str) {
-    let mut shell = gpui::VisualTestContext::from_window(followed.shell, followed.cx);
+    let mut shell = VisualTestContext::from_window(followed.shell, followed.cx);
     shell.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -770,7 +771,7 @@ fn painted_ground(followed: &mut Followed, selector: &'static str) -> Option<gpu
     crate::test_support::painted_control_quads(followed.cx, selector)
         .into_iter()
         .filter_map(|(fill, _)| crate::kit::test_support::solid_color(&fill))
-        .find(|fill| fill.alpha > 0.0)
+        .find(|fill| fill.a > 0.0)
 }
 
 fn narrow_the_window(followed: &mut Followed) {
@@ -1559,7 +1560,7 @@ fn a_view_kept_across_refresh_file_in_a_stacked_file_keeps_its_entity_and_focus(
         followed.decorated(FILES[0])
     });
     followed.cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         app.bind_keys([
             gpui::KeyBinding::new("left", crate::kit::Left, Some("TextInput")),
             gpui::KeyBinding::new("right", crate::kit::Right, Some("TextInput")),

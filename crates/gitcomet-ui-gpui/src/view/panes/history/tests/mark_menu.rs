@@ -3,6 +3,7 @@ use gitcomet_extension_api::{
     Extension, ExtensionId, HistoryAnnotator, HistoryRowAnnotation, HostedAction, HostedMenuItem,
     MarkEdge, MarkTarget, Registrar, Registry, RowMark, SlotSignal,
 };
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -146,35 +147,33 @@ fn a_right_click_on_a_mark_opens_its_annotators_menu(cx: &mut gpui::TestAppConte
     let message = cx
         .debug_bounds("history_message_header_cell")
         .expect("the message column");
-    let at = |cx: &mut gpui::VisualTestContext, row: &'static str, x: Pixels| {
+    let at = |cx: &mut VisualTestContext, row: &'static str, x: Pixels| {
         point(x, cx.debug_bounds(row).expect(row).center().y)
     };
     // The trailing mark ends just inside the message column's right edge; the
     // leading one starts just inside its left.
-    let trailing = |cx: &mut gpui::VisualTestContext, row| at(cx, row, message.right() - px(8.0));
-    let leading = |cx: &mut gpui::VisualTestContext, row| at(cx, row, message.left() + px(8.0));
-    let subject = |cx: &mut gpui::VisualTestContext, row| at(cx, row, message.center().x);
+    let trailing = |cx: &mut VisualTestContext, row| at(cx, row, message.right() - px(8.0));
+    let leading = |cx: &mut VisualTestContext, row| at(cx, row, message.left() + px(8.0));
+    let subject = |cx: &mut VisualTestContext, row| at(cx, row, message.center().x);
     // Pressed at `press`, released at `release` on the same row.
-    let right_drag =
-        |cx: &mut gpui::VisualTestContext, press: Point<Pixels>, release: Point<Pixels>| {
-            cx.simulate_mouse_move(press, None, gpui::Modifiers::default());
-            cx.simulate_mouse_down(press, gpui::MouseButton::Right, gpui::Modifiers::default());
-            cx.simulate_mouse_move(
-                release,
-                Some(gpui::MouseButton::Right),
-                gpui::Modifiers::default(),
-            );
-            cx.simulate_mouse_up(
-                release,
-                gpui::MouseButton::Right,
-                gpui::Modifiers::default(),
-            );
-            cx.run_until_parked();
-            redraw(cx);
-        };
-    let right_click = |cx: &mut gpui::VisualTestContext, position: Point<Pixels>| {
-        right_drag(cx, position, position)
+    let right_drag = |cx: &mut VisualTestContext, press: Point<Pixels>, release: Point<Pixels>| {
+        cx.simulate_mouse_move(press, None, gpui::Modifiers::default());
+        cx.simulate_mouse_down(press, gpui::MouseButton::Right, gpui::Modifiers::default());
+        cx.simulate_mouse_move(
+            release,
+            Some(gpui::MouseButton::Right),
+            gpui::Modifiers::default(),
+        );
+        cx.simulate_mouse_up(
+            release,
+            gpui::MouseButton::Right,
+            gpui::Modifiers::default(),
+        );
+        cx.run_until_parked();
+        redraw(cx);
     };
+    let right_click =
+        |cx: &mut VisualTestContext, position: Point<Pixels>| right_drag(cx, position, position);
     let selected = || {
         store_for_assert
             .snapshot()
@@ -183,7 +182,7 @@ fn a_right_click_on_a_mark_opens_its_annotators_menu(cx: &mut gpui::TestAppConte
             .find(|repo| repo.id == repo_id)
             .and_then(|repo| repo.history_state.selected_commit.clone())
     };
-    let opened = |cx: &mut gpui::VisualTestContext| {
+    let opened = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             (
                 crate::view::test_support::popover_kind(view.read(app), app),
@@ -194,7 +193,7 @@ fn a_right_click_on_a_mark_opens_its_annotators_menu(cx: &mut gpui::TestAppConte
             )
         })
     };
-    let close = |cx: &mut gpui::VisualTestContext| {
+    let close = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let popover_host = view.read(app).popover_host.clone();
             popover_host.update(app, |host, cx| host.close_popover(cx));
@@ -322,7 +321,7 @@ fn a_right_click_on_a_mark_opens_its_annotators_menu(cx: &mut gpui::TestAppConte
 
     // Several marks: each chip asks for its own, right to left; those that
     // did not fit are asked for together, from their "+5".
-    let along = |cx: &mut gpui::VisualTestContext, row: &'static str| {
+    let along = |cx: &mut VisualTestContext, row: &'static str| {
         let mut found: Vec<MarkTarget> = Vec::new();
         let mut x = message.right() - px(2.0);
         while x > message.right() - px(110.0) {

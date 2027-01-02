@@ -148,7 +148,7 @@ pub fn context_menu_surface(theme: AppTheme, ui_scale: impl Into<UiScale>) -> Di
     super::popover_surface(theme)
         .border_color(theme.colors.stroke.subtle)
         .shadow(vec![
-            gpui::BoxShadow::new(px(0.0), scale.px(4.0), shadow).blur_radius(scale.px(14.0)),
+            gpui::BoxShadow::new(px(0.0), scale.px(4.0), shadow.into()).blur_radius(scale.px(14.0)),
         ])
 }
 

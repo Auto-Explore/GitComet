@@ -210,9 +210,8 @@ impl MainPaneView {
     pub(in crate::view) fn active_repo(&self) -> Option<&RepoState> {
         self.active_repo_index.get(&self.state)
     }
-    /// The pane's mount in its parent. A cached view that re-renders
-    /// re-renders every cache inside it, so the split, whose halves are
-    /// cached on their own, mounts the pane uncached.
+    /// The pane's mount in its parent. The split's halves are cached on their
+    /// own, so the split mounts the pane uncached.
     pub(in crate::view) fn mount(pane: &Entity<Self>, cx: &App) -> AnyElement {
         if pane.read(cx).active_content(cx) == MainPaneContent::Split {
             pane.clone().into_any_element()

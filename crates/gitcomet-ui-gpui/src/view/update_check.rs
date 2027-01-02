@@ -1,8 +1,8 @@
 use super::*;
 #[cfg(not(test))]
-use futures::future;
+use futures::{AsyncReadExt as _, future};
 #[cfg(not(test))]
-use gpui::http_client::HttpClient;
+use gpui::http_client::{AsyncBody, HttpClient};
 use semver::Version;
 #[cfg(not(test))]
 use serde::Deserialize;
@@ -228,15 +228,21 @@ async fn fetch_update_check_outcome_with_client(
     repo: GitHubRepo,
     http_client: Arc<dyn HttpClient>,
 ) -> Result<UpdateCheckOutcome, ()> {
-    let response = http_client
-        .get(&repo.releases_latest_api_url(), true)
+    let mut response = http_client
+        .get(&repo.releases_latest_api_url(), AsyncBody::empty(), true)
         .await
         .map_err(|_| ())?;
-    if !response.status.is_success() {
+    if !response.status().is_success() {
         return Err(());
     }
 
-    let release = serde_json::from_slice::<GitHubRelease>(&response.body).map_err(|_| ())?;
+    let mut body = Vec::new();
+    response
+        .body_mut()
+        .read_to_end(&mut body)
+        .await
+        .map_err(|_| ())?;
+    let release = serde_json::from_slice::<GitHubRelease>(&body).map_err(|_| ())?;
 
     classify_update(current_version, &release, &repo).ok_or(())
 }

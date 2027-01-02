@@ -45,7 +45,7 @@ fn line_index_built(input: &Entity<TextInput>, app: &App) -> bool {
 fn frames_after_edits_do_not_build_a_whole_document_line_index(cx: &mut gpui::TestAppContext) {
     let text = large_document(60_000);
     assert!(text.len() > 4 * 1024 * 1024);
-    let (view, cx) = cx.add_window_view(ScrolledPlainInputView::new);
+    let (view, cx) = cx.open_view(ScrolledPlainInputView::new);
     let input = cx.update(|_window, app| view.read(app).input.clone());
 
     let first_frame_builds = cx.update(|window, app| {
@@ -245,7 +245,7 @@ fn rope_line_lookups_agree_with_the_whole_array_across_random_edits() {
 #[ignore = "timing probe"]
 fn timing_post_edit_frame_100k_rows(cx: &mut gpui::TestAppContext) {
     let text = large_document(100_000);
-    let (view, cx) = cx.add_window_view(ScrolledPlainInputView::new);
+    let (view, cx) = cx.open_view(ScrolledPlainInputView::new);
     let input = cx.update(|_window, app| view.read(app).input.clone());
     let middle = text.len() / 2;
 

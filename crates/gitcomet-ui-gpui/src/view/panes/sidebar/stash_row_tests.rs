@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::test_support::{self, TestBackend};
 use gitcomet_core::domain::StashEntry;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 fn stash_fixture() -> Arc<AppState> {
     let mut state = long_list_tests::branch_fixture(1);
@@ -18,12 +19,12 @@ fn stash_fixture() -> Arc<AppState> {
 /// of its one stash row.
 fn open_stash_sidebar(
     cx: &mut gpui::TestAppContext,
-) -> (AppStore, gpui::Point<Pixels>, &mut gpui::VisualTestContext) {
+) -> (AppStore, gpui::Point<Pixels>, &mut VisualTestContext) {
     let state = stash_fixture();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.replace_snapshot_for_test(state.clone());
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             test_support::push_test_state(view, state.clone(), cx);
@@ -67,7 +68,7 @@ fn settled_ops_rev(store: &AppStore) -> u64 {
 #[gpui::test]
 fn sidebar_stash_row_triple_click_applies_the_stash_once(cx: &mut gpui::TestAppContext) {
     let (store, center, cx) = open_stash_sidebar(cx);
-    let click = |cx: &mut gpui::VisualTestContext, click_count| {
+    let click = |cx: &mut VisualTestContext, click_count| {
         cx.simulate_event(gpui::MouseDownEvent {
             position: center,
             modifiers: gpui::Modifiers::default(),
@@ -159,7 +160,7 @@ fn stash_and_submodule_rows_are_one_line(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.replace_snapshot_for_test(state.clone());
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             test_support::push_test_state(view, state.clone(), cx);

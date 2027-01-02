@@ -86,7 +86,7 @@ impl EditorShaper {
         self.probes += 1;
         self.run.len = text.len();
         self.cache
-            .layout_line(text, size, std::slice::from_ref(&self.run))
+            .layout_line(text, size, std::slice::from_ref(&self.run), None)
             .width
     }
 }

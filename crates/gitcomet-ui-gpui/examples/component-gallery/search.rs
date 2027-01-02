@@ -6,7 +6,6 @@ use gitcomet_ui_kit::{
 };
 use gpui::prelude::*;
 use gpui::{Context, Div, Entity, HighlightStyle, StyledText, Window, div};
-use palette::IntoColor;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -190,7 +189,7 @@ impl Search {
                 (editor.search_match_foreground, editor.search_match_background)
             };
             (range.clone(), HighlightStyle {
-                color: Some(text.into_color()), background_color: Some(bg.into_color()), ..Default::default()
+                color: Some(text.into()), background_color: Some(bg.into()), ..Default::default()
             })
         });
         div()

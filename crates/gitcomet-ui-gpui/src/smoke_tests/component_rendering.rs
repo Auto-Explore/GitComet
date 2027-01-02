@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[test]
 fn builds_pure_components_without_panics() {
@@ -106,17 +107,12 @@ fn builds_pure_components_without_panics() {
 /// (`scripts/ci/run.py display`), where opening the window is the check.
 #[gpui::test]
 fn smoke_view_renders_without_panicking(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        cx.open_window(Default::default(), |window, cx| {
-            cx.new(|cx| SmokeView::new(window, cx))
-        })
-        .unwrap();
-    });
+    cx.open_view(SmokeView::new);
 }
 
 #[gpui::test]
 fn tab_selection_border_keeps_content_inset_stable(cx: &mut gpui::TestAppContext) {
-    let (_view, cx) = cx.add_window_view(SmokeView::new);
+    let (_view, cx) = cx.open_view(SmokeView::new);
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -148,7 +144,7 @@ fn tab_selection_border_keeps_content_inset_stable(cx: &mut gpui::TestAppContext
 
 #[gpui::test]
 fn panel_allows_flex_body_to_have_height(cx: &mut gpui::TestAppContext) {
-    let (_view, cx) = cx.add_window_view(|_window, _cx| PanelLayoutTestView::new());
+    let (_view, cx) = cx.open_view(|_window, _cx| PanelLayoutTestView::new());
     cx.update(|window, app| {
         let _ = window.draw(app);
     });

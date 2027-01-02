@@ -1,9 +1,10 @@
 //! File and change navigation from every focus context.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn set_change_tracking_view_for_test(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     next: ChangeTrackingView,
 ) {
@@ -15,7 +16,7 @@ fn set_change_tracking_view_for_test(
 }
 
 fn active_commit_diff_target_path(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) -> Option<std::path::PathBuf> {
     cx.update(|_window, app| {
@@ -30,7 +31,7 @@ fn active_commit_diff_target_path(
 }
 
 fn set_diff_selection_area(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     anchor: Option<usize>,
     range: Option<(usize, usize)>,
@@ -324,7 +325,7 @@ fn commit_details_file_list_keys_preview_without_moving_focus(cx: &mut gpui::Tes
     draw_and_drain_test_window(cx);
 
     // Presses `key` and waits for the store to open `files[expected]`.
-    let press = |cx: &mut gpui::VisualTestContext, key: &str, expected: usize| {
+    let press = |cx: &mut VisualTestContext, key: &str, expected: usize| {
         cx.simulate_keystrokes(key);
         draw_and_drain_test_window(cx);
         wait_until_store_diff_target_path(cx, &view, files[expected].path.as_path());
@@ -335,7 +336,7 @@ fn commit_details_file_list_keys_preview_without_moving_focus(cx: &mut gpui::Tes
             "after `{key}`"
         );
     };
-    let unchanged = |cx: &mut gpui::VisualTestContext, key: &str, expected: usize| {
+    let unchanged = |cx: &mut VisualTestContext, key: &str, expected: usize| {
         cx.simulate_keystrokes(key);
         draw_and_drain_test_window(cx);
         sync_store_snapshot(cx, &view);
@@ -1297,7 +1298,7 @@ fn image_toolbar_preserves_file_navigation_and_staging_at_normal_window_widths(
     wait_until_store_diff_target_path(cx, &view, &paths[2]);
 }
 
-fn assert_diff_tooltips(cx: &mut gpui::VisualTestContext, controls: &[(&'static str, &str)]) {
+fn assert_diff_tooltips(cx: &mut VisualTestContext, controls: &[(&'static str, &str)]) {
     for &(selector, expected) in controls {
         assert_eq!(
             crate::kit::test_support::hover_tooltip(cx, selector).as_deref(),

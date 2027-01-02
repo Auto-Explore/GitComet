@@ -5,6 +5,7 @@
 
 use super::*;
 use gitcomet_core::permalink;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use permalink::RemoteWebPage;
 
 fn remote(name: &str, url: Option<&str>) -> Remote {
@@ -164,16 +165,12 @@ fn only_unavailable_requests_explain_themselves() {
 fn remote_browser_view(
     cx: &mut gpui::TestAppContext,
     remotes: Loadable<Arc<Vec<Remote>>>,
-) -> (
-    AppStore,
-    gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
-) {
+) -> (AppStore, gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     install_app_shortcuts_for_test(cx, backend);
     set_remotes(&store, &view, cx, remotes);
     (store, view, cx)
@@ -182,7 +179,7 @@ fn remote_browser_view(
 fn set_remotes(
     store: &AppStore,
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     remotes: Loadable<Arc<Vec<Remote>>>,
 ) {
     // What the window asked for has no backend. Let those failures land in the
@@ -202,13 +199,13 @@ fn set_remotes(
     sync_view_snapshot(cx, view);
 }
 
-fn picker_is_open(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) -> bool {
+fn picker_is_open(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> bool {
     let picker = PopoverKind::remote(RepoId(1), RemotePopoverKind::OpenInBrowserMenu);
     cx.update(|_window, app| view.read(app).popover_host.read(app).is_kind_open(&picker))
 }
 
 fn toasts(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
 ) -> Vec<(components::ToastKind, String)> {
     cx.update(|_window, app| view.read(app).toast_host.read(app).toasts_for_tests(app))
@@ -218,7 +215,7 @@ type Opened = Arc<Mutex<Vec<String>>>;
 
 /// Drive the real entry point with a recording opener standing in for the
 /// browser, so assertions describe a page that was actually handed over.
-fn open_with_stub(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) -> Opened {
+fn open_with_stub(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> Opened {
     let opened = Opened::default();
     let recorder = Arc::clone(&opened);
     cx.update(|window, app| {
@@ -349,7 +346,7 @@ fn without_a_repository_nothing_happens(cx: &mut gpui::TestAppContext) {
     });
 }
 
-fn press(cx: &mut gpui::VisualTestContext, keystroke: &str) {
+fn press(cx: &mut VisualTestContext, keystroke: &str) {
     cx.simulate_keystrokes(keystroke);
     test_support::redraw(cx);
 }
@@ -434,7 +431,7 @@ fn secondary_k_warns_once_per_press_without_a_web_remote(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn the_palette_command_opens_the_picker_and_tracks_the_remotes(cx: &mut gpui::TestAppContext) {
     let (store, view, cx) = remote_browser_view(cx, ready(two_web_remotes()));
-    let unavailable = |cx: &mut gpui::VisualTestContext| {
+    let unavailable = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.read(app)
                 .command_palette_context(app)

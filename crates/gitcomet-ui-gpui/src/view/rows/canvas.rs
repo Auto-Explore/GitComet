@@ -1,8 +1,8 @@
 use super::*;
 use crate::kit::interaction_paint::InteractionPaint;
 use gpui::{
-    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, Pixels,
-    Style, StyleRefinement, Styled, Window,
+    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, Pixels, Style,
+    StyleRefinement, Styled, Window,
 };
 
 type PrepaintCallback<T> = Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> T>;
@@ -50,14 +50,6 @@ pub(super) struct KeyedCanvas<T> {
 impl<T> KeyedCanvas<T> {
     pub(super) fn track_interaction(mut self, interaction: InteractionPaint) -> Self {
         self.interaction = Some(interaction);
-        self
-    }
-}
-
-impl<T: 'static> IntoElement for KeyedCanvas<T> {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
         self
     }
 }

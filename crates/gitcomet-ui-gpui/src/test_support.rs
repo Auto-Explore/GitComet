@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+pub(crate) mod pictures;
+
 pub(crate) use gitcomet_ui_kit::test_support::{painted_control_quads, refresh_and_draw};
 
 /// Match the paths used by repository opens and native transfers even when

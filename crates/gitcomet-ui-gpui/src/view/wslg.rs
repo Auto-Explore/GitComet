@@ -88,7 +88,7 @@ fn install(cx: &mut App) -> Receiver<Request> {
 }
 
 pub(super) fn focus(source: AnyWindowHandle, target: AnyWindowHandle, cx: &mut App) {
-    if cx.try_read_global::<Bridge>().is_some() {
+    if cx.try_global::<Bridge>().is_some() {
         let serial = input_serial(cx);
         send(
             Request::Focus(Focus {
@@ -102,7 +102,7 @@ pub(super) fn focus(source: AnyWindowHandle, target: AnyWindowHandle, cx: &mut A
 }
 
 fn send(request: Request, cx: &App) {
-    if let Some(bridge) = cx.try_read_global::<Bridge>() {
+    if let Some(bridge) = cx.try_global::<Bridge>() {
         let _ = bridge.requests.try_send(request);
     }
 }
@@ -166,7 +166,9 @@ fn remap_can_reach_the_target_before_windows_activates_it(cx: &mut gpui::TestApp
         (other, false),
         (target, true),
     ] {
-        window.update(cx, |_, window, _| window.activate()).unwrap();
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap();
         assert_eq!(cx.update(|app| request.current(app)), current);
     }
     cx.update(|app| super::review_navigation::cancel_focus(app));

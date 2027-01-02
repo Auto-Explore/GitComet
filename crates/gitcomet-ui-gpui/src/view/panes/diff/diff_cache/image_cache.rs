@@ -191,15 +191,13 @@ fn decode_file_image_diff_bytes(
     bytes: &[u8],
     cached_path: Option<&mut Option<std::path::PathBuf>>,
 ) -> Option<Arc<gpui::Image>> {
-    match format {
-        gpui::ImageFormat::Svg => {
-            if let Some(path) = cached_path {
-                *path = Some(cached_image_diff_path(bytes, "svg")?);
-            }
-            None
+    if format == gpui::ImageFormat::SVG {
+        if let Some(path) = cached_path {
+            *path = Some(cached_image_diff_path(bytes, "svg")?);
         }
-        _ => Some(Arc::new(gpui::Image::from_bytes(format, bytes.to_vec()))),
+        return None;
     }
+    Some(Arc::new(gpui::Image::from_bytes(format, bytes.to_vec())))
 }
 
 #[derive(Clone, Default)]
@@ -451,13 +449,13 @@ fn decode_oriented_static_raster_frame(
 }
 
 fn decode_raster_preview_frames(
-    format: gpui::ImageFormat,
+    format: &gpui::ImageFormat,
     bytes: &[u8],
     policy: RasterPreviewPolicy,
 ) -> Option<Vec<image::Frame>> {
     let image_format = crate::view::image_preview::raster_format(format)?;
-    let frames = match format {
-        gpui::ImageFormat::Gif => {
+    let frames = match image_format {
+        image::ImageFormat::Gif => {
             let mut decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).ok()?;
             limit_decoder(&mut decoder, policy.max_decode_bytes).ok()?;
             let dimensions = decoder.dimensions();
@@ -468,7 +466,7 @@ fn decode_raster_preview_frames(
                 policy,
             )
         }
-        gpui::ImageFormat::Webp => {
+        image::ImageFormat::WebP => {
             let mut decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).ok()?;
             limit_decoder(&mut decoder, policy.max_decode_bytes).ok()?;
             if decoder.has_animation() {
@@ -536,7 +534,7 @@ pub(in crate::view) fn render_svg_image_diff_preview(
 }
 
 pub(in crate::view) fn render_raster_image_diff_preview(
-    format: gpui::ImageFormat,
+    format: &gpui::ImageFormat,
     bytes: &[u8],
 ) -> Option<Arc<gpui::RenderImage>> {
     let frames = decode_raster_preview_frames(format, bytes, FILE_DIFF_RASTER_PREVIEW_POLICY)?;
@@ -544,7 +542,7 @@ pub(in crate::view) fn render_raster_image_diff_preview(
 }
 
 pub(in crate::view) fn render_raster_conflict_preview(
-    format: gpui::ImageFormat,
+    format: &gpui::ImageFormat,
     bytes: &[u8],
 ) -> Option<Arc<gpui::RenderImage>> {
     let frames = decode_raster_preview_frames(format, bytes, CONFLICT_RASTER_PREVIEW_POLICY)?;
@@ -552,37 +550,32 @@ pub(in crate::view) fn render_raster_conflict_preview(
 }
 
 fn decode_file_image_diff_preview_side(
-    format: gpui::ImageFormat,
+    format: &gpui::ImageFormat,
     bytes: &[u8],
 ) -> DecodedImageDiffPreview {
     let source = crate::view::image_preview::Source::new(
-        format,
+        format.clone(),
         bytes,
         IMAGE_DIFF_RASTER_PREVIEW_MAX_DECODE_BYTES,
     );
-    match format {
-        gpui::ImageFormat::Svg => {
-            if let Some(render) = source
-                .as_ref()
-                .and_then(|source| render_svg_image_diff_preview(source.svg()?))
-            {
-                return DecodedImageDiffPreview {
-                    source,
-                    render: Some(render),
-                    cached_path: None,
-                };
-            }
-            DecodedImageDiffPreview {
-                source,
-                render: None,
-                cached_path: cached_image_diff_path(bytes, "svg"),
-            }
-        }
-        _ => DecodedImageDiffPreview {
+    if *format != gpui::ImageFormat::SVG {
+        return DecodedImageDiffPreview {
             source,
             render: render_raster_image_diff_preview(format, bytes),
             cached_path: None,
-        },
+        };
+    }
+    let render = source
+        .as_ref()
+        .and_then(|source| render_svg_image_diff_preview(source.svg()?));
+    let cached_path = render
+        .is_none()
+        .then(|| cached_image_diff_path(bytes, "svg"))
+        .flatten();
+    DecodedImageDiffPreview {
+        source,
+        render,
+        cached_path,
     }
 }
 
@@ -664,7 +657,7 @@ struct ImageDiffCacheRebuild {
 }
 
 fn decode_file_image_diff_preview_pair(
-    format: gpui::ImageFormat,
+    format: &gpui::ImageFormat,
     old: Option<&[u8]>,
     new: Option<&[u8]>,
 ) -> (DecodedImageDiffPreview, DecodedImageDiffPreview) {
@@ -739,7 +732,7 @@ fn build_file_image_diff_cache_rebuild(
     };
 
     let (old_preview, new_preview) =
-        decode_file_image_diff_preview_pair(format, file.old.as_deref(), file.new.as_deref());
+        decode_file_image_diff_preview_pair(&format, file.old.as_deref(), file.new.as_deref());
     let failed =
         (file.old.is_some() && old_preview.render.is_none() && old_preview.cached_path.is_none())
             || (file.new.is_some()
@@ -785,7 +778,8 @@ impl DiffRenderer {
         let started = state.frame_started_at.get_or_insert(now);
         let mut elapsed = now.saturating_duration_since(*started);
         for _ in 0..frame_count {
-            let delay = std::time::Duration::from(image.delay(state.frame_index))
+            let delay = image
+                .frame_duration(state.frame_index)
                 .max(std::time::Duration::from_millis(16));
             if elapsed < delay {
                 return Some(*started + delay);
@@ -799,7 +793,8 @@ impl DiffRenderer {
         // cycles. Preserve the current frame but discard whole-cycle lag so a
         // resume never schedules a run of immediate catch-up renders.
         *started = now;
-        let delay = std::time::Duration::from(image.delay(state.frame_index))
+        let delay = image
+            .frame_duration(state.frame_index)
             .max(std::time::Duration::from_millis(16));
         Some(*started + delay)
     }

@@ -129,6 +129,7 @@ pub(super) fn paint_selection_glow(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
     #[test]
     fn history_glow_fits_inside_rows_and_pinned_columns() {
@@ -218,10 +219,7 @@ mod tests {
                     let cell = Bounds::new(point(px(10.0), px(10.0)), size(px(40.0), px(28.0)));
                     let node = Bounds::new(point(px(22.0), px(16.0)), size(px(16.0), px(16.0)));
                     let mask = Bounds::new(point(px(0.0), mask_top), size(px(200.0), px(200.0)));
-                    let mask = gpui::ContentMask {
-                        bounds: mask,
-                        ..Default::default()
-                    };
+                    let mask = gpui::ContentMask { bounds: mask };
                     window.with_content_mask(Some(mask), |window| {
                         paint_selection_glow(
                             AppTheme::gitcomet_dark(),
@@ -242,16 +240,15 @@ mod tests {
     /// its node, instead of dropping it or shrinking it frame by frame.
     #[gpui::test]
     fn history_glow_is_clipped_not_resized_by_scrolling(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| ClippedGlowView { mask_top: px(0.0) });
-        let rings = |cx: &mut gpui::VisualTestContext, mask_top: f32| {
+        let (view, cx) = cx.open_view(|_, _| ClippedGlowView { mask_top: px(0.0) });
+        let rings = |cx: &mut VisualTestContext, mask_top: f32| {
             cx.update(|window, app| {
                 view.update(app, |view, cx| {
                     view.mask_top = px(mask_top);
                     cx.notify();
                 });
                 let _ = window.draw(app);
-                window
-                    .painted_quads()
+                gitcomet_ui_kit::test_support::painted_quads(window)
                     .iter()
                     .map(|quad| quad.bounds)
                     .collect::<Vec<_>>()

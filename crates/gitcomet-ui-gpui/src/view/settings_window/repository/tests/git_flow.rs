@@ -2,6 +2,7 @@ use super::*;
 use gitcomet_core::git_flow::config::{FlowConfig, MergeStrategy};
 use gitcomet_core::git_flow::settings::FlowPreset;
 use gitcomet_state::store::repository_settings::GitFlowSettingsChange;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::process::Command;
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -56,31 +57,28 @@ fn open_editor(
     settings: RepositorySettings,
     target: RepositorySettingsTarget,
     cx: &mut gpui::TestAppContext,
-) -> (
-    gpui::WindowHandle<RepositoryWindow>,
-    gpui::VisualTestContext,
-) {
+) -> (gpui::WindowHandle<RepositoryWindow>, VisualTestContext) {
     cx.update(|app| {
         crate::app::bind_text_input_keys_for_test(app);
         show_section(settings, target, RepositorySection::GitFlow, app);
     });
-    let handle = cx.update(|app| windows(app)[0]);
-    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
-    editor.update(|window, _| window.activate());
+    let handle = opened_window(cx);
+    let mut editor = VisualTestContext::from_window(*handle.deref(), cx);
+    editor.update(|window, _| window.activate_window());
     editor.simulate_resize(super::super::super::settings_window_default_size_for_percent(100));
     editor.run_until_parked();
     redraw(&mut editor);
     (handle, editor)
 }
 
-fn click(editor: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click(editor: &mut VisualTestContext, selector: &'static str) {
     click_with(editor, selector, gpui::Modifiers::default());
     editor.run_until_parked();
     redraw(editor);
 }
 
 /// Opens the Presets menu and picks the entry, which closes it.
-fn choose_preset(editor: &mut gpui::VisualTestContext, entry: &'static str) {
+fn choose_preset(editor: &mut VisualTestContext, entry: &'static str) {
     click(editor, "git_flow_presets");
     click(editor, entry);
     assert!(editor.debug_bounds("git_flow_presets_list").is_none());
@@ -152,7 +150,7 @@ fn invalid_prefixes_block_setup_and_stay_marked_until_corrected(cx: &mut gpui::T
             view.git_flow.form().unwrap().topics[0].prefix.clone()
         })
         .unwrap();
-    let mut change = |text: &'static str, editor: &mut gpui::VisualTestContext| {
+    let mut change = |text: &'static str, editor: &mut VisualTestContext| {
         prefix.update(cx, |input, cx| input.set_text(text, cx));
         editor.run_until_parked();
         redraw(editor);
@@ -186,7 +184,7 @@ fn invalid_prefixes_block_setup_and_stay_marked_until_corrected(cx: &mut gpui::T
         .update(cx, |view, window, cx| view.request_close(false, window, cx))
         .unwrap();
     editor.run_until_parked();
-    assert!(cx.has_pending_prompt());
+    assert!(cx.platform().has_pending_prompt());
 }
 
 #[gpui::test]
@@ -402,7 +400,7 @@ fn the_git_flow_shortcut_reuses_the_editor_and_clears_an_unrelated_search(
         crate::app::install_app_shortcuts_for_test(app, Arc::new(gitcomet_git_gix::GixBackend));
         show(settings, target.clone(), app);
     });
-    let handle = cx.update(|app| windows(app)[0]);
+    let handle = opened_window(cx);
     handle
         .update(cx, |view, _, cx| {
             view.input
@@ -474,7 +472,7 @@ fn the_summary_line_describes_the_type_row_holding_focus(cx: &mut gpui::TestAppC
     let (_dir, settings, target) = repository("main");
     configure(&settings, &target, FlowPreset::Classic.config("main"));
     let (handle, mut editor) = open_editor(settings, target, cx);
-    let summarized = |editor: &mut gpui::VisualTestContext| {
+    let summarized = |editor: &mut VisualTestContext| {
         handle
             .update(editor, |view, window, cx| {
                 view.git_flow.form().unwrap().summarized_topic(window, cx)
@@ -685,8 +683,8 @@ fn a_linked_worktree_shortcut_cannot_redirect_a_git_flow_draft(cx: &mut gpui::Te
         )
     });
     cx.run_until_parked();
-    assert!(cx.has_pending_prompt());
-    cx.simulate_prompt_answer("OK");
+    assert!(cx.platform().has_pending_prompt());
+    cx.platform().simulate_prompt_answer("OK");
     assert_eq!(
         handle
             .read_with(cx, |view, _| view.target.workdir.clone())

@@ -3,7 +3,8 @@ use crate::view::panes::diff::helpers::state::DiffWrapVisibleCacheKey;
 use crate::view::panes::diff::helpers::state::DiffWrapVisualRow;
 use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 use gitcomet_core::domain::{CommitDetails, CommitFileChange};
-use gpui::{ScrollDelta, ScrollWheelEvent};
+use gitcomet_ui_kit::test_support::VisualTestContext;
+use gpui::{ScrollDelta, ScrollEvent};
 use std::time::{Duration, Instant};
 
 fn shortcut_entry<'a>(
@@ -64,7 +65,7 @@ macro_rules! assert_shortcut_action {
 }
 
 pub(super) fn apply_state(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     state: Arc<AppState>,
 ) {
@@ -82,7 +83,7 @@ pub(super) fn apply_state(
 /// Changes the store's state in place and shows it, so that nothing the store
 /// reduces in the meantime is lost.
 pub(super) fn change_state(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     change: impl FnOnce(&mut AppState),
 ) {
@@ -96,7 +97,7 @@ pub(super) fn change_state(
 }
 
 pub(super) fn sync_store_snapshot(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) {
     cx.update(|_window, app| {
@@ -108,9 +109,9 @@ pub(super) fn sync_store_snapshot(
 }
 
 pub(super) fn wait_until(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     description: &str,
-    ready: impl Fn(&mut gpui::VisualTestContext) -> bool,
+    ready: impl Fn(&mut VisualTestContext) -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -128,7 +129,7 @@ pub(super) fn wait_until(
 }
 
 fn wait_until_store_diff_target_path(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     expected: &std::path::Path,
 ) {
@@ -165,7 +166,7 @@ pub(super) fn app_state_with_active_repo(repo: RepoState) -> Arc<AppState> {
 }
 
 fn diff_panel_is_focused(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> bool {
     cx.update(|window, app| {
@@ -178,14 +179,14 @@ fn diff_panel_is_focused(
 }
 
 fn popover_is_open(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> bool {
     cx.update(|_window, app| view.read(app).popover_host.read(app).is_open())
 }
 
 fn active_worktree_diff_target_path(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<std::path::PathBuf> {
     cx.update(|_window, app| {
@@ -200,7 +201,7 @@ fn active_worktree_diff_target_path(
 }
 
 fn focus_commit_message_input(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) {
     cx.update(|window, app| {
@@ -217,7 +218,7 @@ fn focus_commit_message_input(
 }
 
 fn commit_message_input_is_focused(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> bool {
     cx.update(|window, app| {
@@ -232,7 +233,7 @@ fn commit_message_input_is_focused(
 }
 
 fn diff_search_input_is_focused(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> bool {
     cx.update(|window, app| {
@@ -247,21 +248,21 @@ fn diff_search_input_is_focused(
 }
 
 fn diff_selection_anchor(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<usize> {
     cx.update(|_window, app| view.read(app).diff_renderer.read(app).diff_selection_anchor)
 }
 
 fn diff_selection_range(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<(usize, usize)> {
     cx.update(|_window, app| view.read(app).diff_renderer.read(app).diff_selection_range)
 }
 
 fn diff_text_has_selection(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> bool {
     cx.update(|_window, app| {
@@ -273,7 +274,7 @@ fn diff_text_has_selection(
 }
 
 fn set_diff_selection_anchor(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     anchor: Option<usize>,
 ) {
@@ -291,7 +292,7 @@ fn set_diff_selection_anchor(
 }
 
 fn set_diff_text_selection_on_row(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     visible_ix: usize,
 ) {
@@ -322,14 +323,14 @@ fn set_diff_text_selection_on_row(
 }
 
 fn diff_search_active(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> bool {
     cx.update(|_window, app| view.read(app).diff_renderer.read(app).diff_search_active)
 }
 
 fn conflict_navigation_anchor(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<usize> {
     cx.update(|_window, app| {
@@ -343,7 +344,7 @@ fn conflict_navigation_anchor(
 }
 
 fn active_conflict_ix(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> usize {
     cx.update(|_window, app| {
@@ -357,7 +358,7 @@ fn active_conflict_ix(
 }
 
 fn open_change_tracking_settings_popover(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) {
     cx.update(|window, app| {
@@ -375,14 +376,14 @@ fn open_change_tracking_settings_popover(
     });
 }
 
-fn bind_app_keys_for_test(cx: &mut gpui::VisualTestContext) {
+fn bind_app_keys_for_test(cx: &mut VisualTestContext) {
     cx.update(|_window, app| {
         app.clear_key_bindings();
         crate::app::bind_app_keys_for_test(app);
     });
 }
 
-fn bind_app_keys_and_global_diff_fallback_for_test(cx: &mut gpui::VisualTestContext) {
+fn bind_app_keys_and_global_diff_fallback_for_test(cx: &mut VisualTestContext) {
     cx.update(|_window, app| {
         app.clear_key_bindings();
         crate::app::bind_app_keys_for_test(app);
@@ -390,13 +391,13 @@ fn bind_app_keys_and_global_diff_fallback_for_test(cx: &mut gpui::VisualTestCont
     });
 }
 
-fn install_global_diff_shortcut_fallback_for_test(cx: &mut gpui::VisualTestContext) {
+fn install_global_diff_shortcut_fallback_for_test(cx: &mut VisualTestContext) {
     cx.update(|_window, app| {
         crate::app::install_global_diff_shortcut_fallback_for_test(app);
     });
 }
 
-fn focus_detached_window_focus(cx: &mut gpui::VisualTestContext) {
+fn focus_detached_window_focus(cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         let focus = app.focus_handle();
         window.focus(&focus, app);
@@ -406,7 +407,7 @@ fn focus_detached_window_focus(cx: &mut gpui::VisualTestContext) {
 }
 
 fn open_popover_for_test(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     kind: impl Into<PopoverRequest>,
 ) {
@@ -422,7 +423,7 @@ fn open_popover_for_test(
     });
 }
 
-fn debug_width(cx: &mut gpui::VisualTestContext, selector: &'static str) -> f32 {
+fn debug_width(cx: &mut VisualTestContext, selector: &'static str) -> f32 {
     let bounds = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected `{selector}` bounds"));
@@ -430,7 +431,7 @@ fn debug_width(cx: &mut gpui::VisualTestContext, selector: &'static str) -> f32 
 }
 
 fn assert_context_menu_entry_fills_popover_width(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     selector: &'static str,
 ) {
     let popover_width = debug_width(cx, "app_popover");

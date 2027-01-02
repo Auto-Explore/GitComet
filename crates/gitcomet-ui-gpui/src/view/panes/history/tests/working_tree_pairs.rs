@@ -3,6 +3,7 @@ use super::*;
 use crate::view::test_support::{click_with, ctrl, shift};
 use gitcomet_core::domain::{FileStatus, FileStatusKind};
 use gitcomet_state::model::{ComparisonSource, SelectedWorkingTree};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const WORKING_TREE_ROW: &str = "history_working_tree_summary_row";
 const HEAD_ROW: &str = "history_row_1";
@@ -32,7 +33,7 @@ fn repo(store: &AppStore) -> RepoState {
 }
 
 fn wait_for_selection(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
     description: &str,

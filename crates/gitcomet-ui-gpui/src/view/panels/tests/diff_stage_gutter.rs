@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 use super::shortcuts::{app_state_with_active_repo, apply_state};
 use crate::view::rows::{DiffStageHover, DiffStageSlot};
@@ -90,7 +91,7 @@ fn open_stage_gutter_view(
     diff_view: DiffViewMode,
 ) -> (
     gpui::Entity<super::super::GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
@@ -147,7 +148,7 @@ fn visible_ix_for_text(pane: &DiffRenderer, text: &str) -> usize {
 }
 
 fn stage_gutter_patch(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     text: &str,
     kind: DiffLineKind,
@@ -161,7 +162,7 @@ fn stage_gutter_patch(
 }
 
 fn stage_gutter_cell(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     text: &str,
     slot: DiffStageSlot,
@@ -492,7 +493,7 @@ fn stage_gutter_is_painted_whether_or_not_line_numbers_are_shown(cx: &mut gpui::
 
 /// Left edge of a row's diff text, as its hitbox reports it.
 fn diff_row_text_left(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     visible_ix: usize,
 ) -> Option<Pixels> {
@@ -788,7 +789,7 @@ fn open_generated_diff_view(
     mode: DiffViewMode,
 ) -> (
     gpui::Entity<super::super::GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     std::path::PathBuf,
 ) {
     open_generated_diff_view_with_status(cx, repo_id, lines, mode, 0)
@@ -804,7 +805,7 @@ fn open_generated_diff_view_with_status(
     extra_unstaged: usize,
 ) -> (
     gpui::Entity<super::super::GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     std::path::PathBuf,
 ) {
     use std::fmt::Write as _;
@@ -1003,7 +1004,7 @@ fn timing_main_pane_frame_with_large_status(cx: &mut gpui::TestAppContext) {
         .unwrap_or(20_000);
     let (view, cx, workdir) =
         open_generated_diff_view_with_status(cx, RepoId(70932), 400, DiffViewMode::Inline, extra);
-    let notify_and_draw = |cx: &mut gpui::VisualTestContext| {
+    let notify_and_draw = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             let diff_renderer = view.read(app).diff_renderer.clone();
             diff_renderer.update(app, |_pane, cx| cx.notify());
@@ -1073,7 +1074,7 @@ fn timing_main_pane_frame_with_open_toast(cx: &mut gpui::TestAppContext) {
             });
         });
     });
-    let notify_and_draw = |cx: &mut gpui::VisualTestContext| {
+    let notify_and_draw = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             let diff_renderer = view.read(app).diff_renderer.clone();
             diff_renderer.update(app, |_pane, cx| cx.notify());
@@ -1082,8 +1083,7 @@ fn timing_main_pane_frame_with_open_toast(cx: &mut gpui::TestAppContext) {
     };
     // Past the toast's fade-in.
     for _ in 0..10 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(100));
+        cx.advance_clock(std::time::Duration::from_millis(100));
         notify_and_draw(cx);
     }
     const FRAMES: usize = 200;

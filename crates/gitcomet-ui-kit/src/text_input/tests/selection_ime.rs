@@ -310,7 +310,7 @@ fn replacing_a_large_selection_does_not_copy_it(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn truncated_read_only_select_all_returns_full_source_text(cx: &mut gpui::TestAppContext) {
     let text = "0123456789abcdef0123456789abcdef";
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
@@ -721,7 +721,7 @@ fn select_all_takes_ownership_only_when_it_highlights_something(cx: &mut gpui::T
 /// column and scroll the caret into view; the edge flag only rides along.
 #[gpui::test]
 fn arrow_keys_at_the_text_edges_keep_caret_bookkeeping(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,

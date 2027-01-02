@@ -1,13 +1,14 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use gitcomet_ui_kit::test_support::{refresh_and_draw, use_real_text_backend};
-use gpui::{TestAppContext, VisualTestContext, size};
+use gpui::{TestAppContext, size};
 
 fn setup(cx: &mut TestAppContext) -> &mut VisualTestContext {
     use_real_text_backend(cx);
     cx.update(gallery::bind_keys);
-    let (_, cx) = cx.add_window_view(Gallery::new);
+    let (_, cx) = cx.open_view(Gallery::new);
     cx.simulate_resize(size(px(1280.), px(900.)));
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     refresh_and_draw(cx);
     cx

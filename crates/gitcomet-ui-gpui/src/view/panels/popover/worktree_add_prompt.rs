@@ -343,7 +343,7 @@ fn browse_folder(
         directories: true,
         multiple: false,
         prompt: Some("Select worktree folder".into()),
-        directory,
+        starting_directory: directory,
     });
 
     window

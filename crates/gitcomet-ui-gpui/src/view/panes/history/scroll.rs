@@ -199,7 +199,7 @@ impl HistoryView {
     }
     pub(super) fn history_wheel(
         &mut self,
-        event: &gpui::ScrollWheelEvent,
+        event: &gpui::ScrollEvent,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -208,7 +208,8 @@ impl HistoryView {
         let mut scroll = self.scroll_interaction.borrow_mut();
         scroll.generation = scroll.generation.wrapping_add(1);
         if let Some(logical) = &mut scroll.logical {
-            let delta = event.delta.pixel_delta(window.line_height());
+            let viewport = self.history_scroll.0.borrow().base_handle.bounds().size;
+            let delta = event.delta.pixel_delta(window.line_height(), viewport);
             logical.set_position(logical.position() - f64::from(f32::from(delta.y)));
             cx.stop_propagation();
             cx.notify();

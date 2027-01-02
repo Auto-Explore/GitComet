@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::test_support::{self, TestBackend};
 use gitcomet_core::domain::{RepoSpec, RepoStatus, Submodule, SubmoduleDiffRange};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::path::PathBuf;
 
 fn summary(count: usize) -> SubmoduleDiffSummary {
@@ -34,7 +35,7 @@ fn summary(count: usize) -> SubmoduleDiffSummary {
 
 fn publish(
     view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo_id: RepoId,
     summary: SubmoduleDiffSummary,
 ) {
@@ -89,7 +90,7 @@ fn publish(
 /// repository; this is for moving one field of the one it built.
 fn restate(
     view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     edit: impl FnOnce(&mut RepoState),
 ) {
     cx.update(|_window, app| {
@@ -107,7 +108,7 @@ fn restate(
 
 fn wait_for_inline_selection(
     view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     expected: Option<usize>,
 ) {
     let store = cx.update(|_window, app| Arc::clone(&view.read(app).store));

@@ -1,21 +1,41 @@
 use super::*;
 use gitcomet_core::domain::{FileStatus, FileStatusKind, RepoStatus};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[derive(Debug, PartialEq)]
 struct GraphQuad {
     bounds: Bounds<gpui::ScaledPixels>,
     background: gpui::Background,
-    border_color: gpui::Background,
+    border_color: gpui::Hsla,
     corner_radii: gpui::Corners<gpui::ScaledPixels>,
     border_widths: gpui::Edges<gpui::ScaledPixels>,
 }
 
 struct GraphPaint {
     quads: Vec<GraphQuad>,
-    fade_opacities: Vec<f32>,
+    /// As the colour's last byte, as a background tells its stops only when it
+    /// is written out.
+    fade_opacities: Vec<u8>,
 }
 
-fn graph_paint(cx: &mut gpui::VisualTestContext, area: Bounds<Pixels>) -> GraphPaint {
+fn byte(opacity: f32) -> u8 {
+    (opacity * 255.0).round() as u8
+}
+
+/// The alphas of the first and last stop of a linear gradient.
+fn gradient_alphas(background: gpui::Background) -> Option<[u8; 2]> {
+    let written = serde_json::to_value(background).expect("write out a background");
+    (written["tag"] == "LinearGradient").then(|| {
+        [0, 1].map(|stop| {
+            let color = written["colors"][stop]["color"]
+                .as_str()
+                .expect("#rrggbbaa");
+            u8::from_str_radix(&color[7..], 16).expect("an alpha")
+        })
+    })
+}
+
+fn graph_paint(cx: &mut VisualTestContext, area: Bounds<Pixels>) -> GraphPaint {
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -24,17 +44,15 @@ fn graph_paint(cx: &mut gpui::VisualTestContext, area: Bounds<Pixels>) -> GraphP
             quads: Vec::new(),
             fade_opacities: Vec::new(),
         };
-        for quad in window.painted_quads() {
+        for quad in gitcomet_ui_kit::test_support::painted_quads(window) {
             let center = quad.bounds.center();
             let center = point(px(center.x.0 / scale), px(center.y.0 / scale));
             if !area.contains(&center) {
                 continue;
             }
-            if let gpui::BackgroundKind::LinearGradient { stops, .. } = quad.background.kind() {
-                let start: gpui::Hsla = stops[0].color.into();
-                let end: gpui::Hsla = stops[1].color.into();
-                assert_eq!(start.alpha, 0.0);
-                paint.fade_opacities.push(end.alpha);
+            if let Some([start, end]) = gradient_alphas(quad.background) {
+                assert_eq!(start, 0);
+                paint.fade_opacities.push(end);
             } else {
                 paint.quads.push(GraphQuad {
                     bounds: quad.bounds,
@@ -79,7 +97,7 @@ fn assert_scroll_hover_clears(cx: &mut gpui::TestAppContext, worktree: bool) {
     let at = point(header.center().x, row.center().y);
     let _guard = crate::view::enable_stable_cached_views_for_test();
     cx.update(|window, _| window.refresh());
-    let highlighted = |cx: &mut gpui::VisualTestContext| {
+    let highlighted = |cx: &mut VisualTestContext| {
         graph_paint(cx, row)
             .quads
             .iter()
@@ -88,7 +106,7 @@ fn assert_scroll_hover_clears(cx: &mut gpui::TestAppContext, worktree: bool) {
     assert!(!highlighted(cx));
     cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
     assert!(highlighted(cx));
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: at,
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), -row.size.height * 30.0)),
         ..Default::default()
@@ -200,7 +218,7 @@ fn assert_graph_gradient_changes_only_the_fade(cx: &mut gpui::TestAppContext, in
     let _cache_guard = crate::view::enable_stable_cached_views_for_test();
     cx.update(|window, _| window.refresh());
     let baseline = graph_paint(cx, area);
-    assert_eq!(baseline.fade_opacities, vec![0.10; 8]);
+    assert_eq!(baseline.fade_opacities, vec![byte(0.10); 8]);
     assert!(
         baseline
             .quads
@@ -238,7 +256,7 @@ fn assert_graph_gradient_changes_only_the_fade(cx: &mut gpui::TestAppContext, in
             if expected == 0.0 {
                 Vec::new()
             } else {
-                vec![expected; 8]
+                vec![byte(expected); 8]
             }
         );
         let mut remaining = paint.quads;

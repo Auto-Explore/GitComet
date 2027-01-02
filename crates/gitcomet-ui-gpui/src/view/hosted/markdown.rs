@@ -631,7 +631,6 @@ impl Render for MarkdownView {
                 approval_view: Some(MarkdownInteraction::Hosted(cx.entity())),
             },
             picture_sizes: Default::default(),
-            drawn_pictures: None,
             row_boxes: Default::default(),
             block_scrolls: self.block_scrolls.clone(),
             blocks: self.blocks.clone(),

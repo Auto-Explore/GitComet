@@ -32,8 +32,6 @@ mod startup_probe;
 mod view;
 #[cfg(test)]
 mod window_focus_tests;
-#[cfg(any(target_os = "windows", test))]
-mod windows_renderer;
 mod workspaces;
 
 #[cfg(feature = "component-gallery")]
@@ -65,4 +63,3 @@ pub mod benchmarks {
 mod smoke_tests;
 #[cfg(test)]
 mod test_support;
-pub use gitcomet_ui_kit::gpui::set_native_panic_observer;

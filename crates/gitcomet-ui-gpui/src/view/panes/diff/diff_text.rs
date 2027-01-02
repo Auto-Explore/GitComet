@@ -2,7 +2,6 @@ use super::*;
 use crate::kit::drag_autoscroll::{DRAG_AUTOSCROLL_TICK, drag_autoscroll_step};
 use crate::text_selection::{SelectionUnit, UnitAnchor};
 use crate::view::text_geometry::DiffTextHit;
-use gitcomet_ui_kit::text_layout::TextLayoutExt as _;
 mod editor_context_menu;
 mod line_actions;
 pub(in crate::view) use line_actions::DiffLineAction;

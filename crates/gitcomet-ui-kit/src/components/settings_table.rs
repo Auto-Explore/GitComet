@@ -391,6 +391,7 @@ fn stacked_row(
 mod tests {
     use super::*;
     use crate::test_support::redraw;
+    use crate::test_support::{TestWindows as _, VisualTestContext};
 
     struct Tables {
         theme: AppTheme,
@@ -452,9 +453,9 @@ mod tests {
         }
     }
 
-    fn tables(cx: &mut gpui::TestAppContext) -> &mut gpui::VisualTestContext {
+    fn tables(cx: &mut gpui::TestAppContext) -> &mut VisualTestContext {
         let theme = AppTheme::gitcomet_dark();
-        let (_view, cx) = cx.add_window_view(|_, _| Tables { theme });
+        let (_view, cx) = cx.open_view(|_, _| Tables { theme });
         redraw(cx);
         cx
     }
@@ -471,8 +472,7 @@ mod tests {
     #[gpui::test]
     fn header_labels_share_their_columns_with_the_cells_below(cx: &mut gpui::TestAppContext) {
         let cx = tables(cx);
-        let bounds =
-            |cx: &mut gpui::VisualTestContext, selector| cx.debug_bounds(selector).unwrap();
+        let bounds = |cx: &mut VisualTestContext, selector| cx.debug_bounds(selector).unwrap();
         for (header, cell) in [
             ("wide_header_0", "wide_name"),
             ("wide_header_2", "wide_target"),

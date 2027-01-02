@@ -462,6 +462,7 @@ impl Render for CommitMessageHoverHost {
 mod tests {
     use super::*;
     use crate::view::test_support::NoopBackend;
+    use gitcomet_ui_kit::test_support::TestWindows as _;
 
     fn state(summary: &str) -> CommitMessageHoverState {
         state_for("abc", summary)
@@ -601,7 +602,7 @@ mod tests {
         let (dark, light) = (AppTheme::gitcomet_dark(), AppTheme::gitcomet_light());
         let (store, _events) = AppStore::new_test(Arc::new(NoopBackend));
         let store = Arc::new(store);
-        let (host, cx) = cx.add_window_view(|_, cx| {
+        let (host, cx) = cx.open_view(|_, cx| {
             let ui_model =
                 cx.new(|cx| AppUiModel::new(store.snapshot(), Arc::downgrade(&store), cx));
             CommitMessageHoverHost::new(store.clone(), ui_model)

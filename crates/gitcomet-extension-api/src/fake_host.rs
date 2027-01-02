@@ -6,8 +6,9 @@
 //! menus and pop-out windows are recorded by title without building content.
 
 use crate::host::{
-    DialogContent, DialogHandle, HostError, OnWindowClosed, PopOutImpl, PopOutWindow,
-    RepositoryHandle, RepositoryWatch, StateObserver, WindowContent, WindowHost, WindowHostImpl,
+    DialogContent, DialogHandle, HostError, OnWindowClosed, OnWorkspaceOpened, PopOutImpl,
+    PopOutWindow, RepositoryHandle, RepositoryWatch, StateObserver, WindowContent, WindowHost,
+    WindowHostImpl,
 };
 use crate::id::{ContributionId, ExtensionId};
 use crate::navigation::{HistoryVisitHandler, Place};
@@ -976,13 +977,18 @@ impl WindowHostImpl for FakeWindowHost {
         Ok(())
     }
 
-    /// Records the paths and answers this fake's own window, since it opens
-    /// no other.
-    fn open_workspace(&self, paths: Vec<PathBuf>, _cx: &mut App) -> Result<WindowHost, HostError> {
+    /// Records the paths and gives `opened` this fake's own window, since it
+    /// opens no other. As in the app, that happens after the current update.
+    fn open_workspace(
+        &self,
+        paths: Vec<PathBuf>,
+        opened: OnWorkspaceOpened,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
         self.record(HostRequest::OpenWorkspace(paths));
-        Ok(WindowHost::new(
-            self.weak.upgrade().expect("live fake host"),
-        ))
+        let window = WindowHost::new(self.weak.upgrade().expect("live fake host"));
+        cx.defer(move |cx| opened(Ok(window), cx));
+        Ok(())
     }
 
     fn open_path(&self, path: &Path, _cx: &mut App) -> Result<(), HostError> {
@@ -1039,9 +1045,20 @@ mod tests {
         let host = fake.host();
         let paths = vec![PathBuf::from("/work/api"), PathBuf::from("/work/web")];
 
-        let opened = cx.update(|cx| host.open_workspace(paths.clone(), cx));
+        let opened = Rc::new(RefCell::new(None));
+        let record = Rc::clone(&opened);
 
-        assert_eq!(opened.map(|window| window.id()), Ok(host.id()));
+        cx.update(|cx| {
+            host.open_workspace(
+                paths.clone(),
+                move |window, _| *record.borrow_mut() = Some(window.map(|window| window.id())),
+                cx,
+            )
+            .unwrap();
+            assert!(opened.borrow().is_none());
+        });
+
+        assert_eq!(*opened.borrow(), Some(Ok(host.id())));
         assert_eq!(fake.requests(), [HostRequest::OpenWorkspace(paths)]);
     }
 

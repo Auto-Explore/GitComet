@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[test]
 fn workspaces_category_is_listed_after_appearance_and_matches_its_search_terms() {
@@ -50,7 +51,7 @@ fn workspace_tab_group_counts_wait_for_all_checkouts_to_resolve(cx: &mut gpui::T
         resolve(0, app);
         resolve(1, app);
     });
-    let (view, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (view, cx) = cx.open_view(SettingsWindowView::new);
     cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.)));
     view.update(cx, |view, cx| {
         view.select_category(SettingsCategory::Workspaces, cx)
@@ -113,13 +114,13 @@ fn workspace_tab_groups_can_be_renamed_and_reset_without_changing_shared_names(
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .unwrap()
     });
-    let mut settings = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    let mut settings = VisualTestContext::from_window(*handle.deref(), cx);
     settings.simulate_resize(size(px(SETTINGS_WINDOW_MIN_WIDTH_PX), px(1400.)));
     settings.update(|window, app| {
-        window.activate();
+        window.activate_window();
         let _ = window.draw(app);
     });
-    let click = |settings: &mut gpui::VisualTestContext, selector| {
+    let click = |settings: &mut VisualTestContext, selector| {
         click_with(settings, selector, Modifiers::default());
         settings.run_until_parked();
         redraw(settings);
@@ -197,10 +198,10 @@ fn saved_tab_group_names_remain_editable_after_the_last_checkout_closes(
         crate::app::bind_text_input_keys_for_test(app);
         crate::workspaces::initialize_for_test(app, vec![empty, other]);
     });
-    let (view, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (view, cx) = cx.open_view(SettingsWindowView::new);
     cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.)));
     view.update_in(cx, |view, window, cx| {
-        window.activate();
+        window.activate_window();
         view.select_category(SettingsCategory::Workspaces, cx);
         view.select_workspace(id, cx);
     });
@@ -266,7 +267,7 @@ fn appearance_theme_tiles_switch_main_windows_and_explain_workspace_overrides(
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(2400.0)));
     let _ = settings_window.update(&mut settings_cx, |settings, _window, cx| {
         settings.select_category(SettingsCategory::Appearance, cx);
@@ -296,7 +297,7 @@ fn appearance_theme_tiles_switch_main_windows_and_explain_workspace_overrides(
         "each tile carries its orb"
     );
 
-    let click = |settings_cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let click = |settings_cx: &mut VisualTestContext, selector: &'static str| {
         let bounds = settings_cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("expected {selector} to be rendered"));
@@ -354,7 +355,7 @@ fn appearance_page_hides_the_workspace_override_note_without_overrides(
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     let _ = settings_window.update(&mut settings_cx, |settings, _window, cx| {
         settings.select_category(SettingsCategory::Appearance, cx);
     });
@@ -398,7 +399,7 @@ fn workspace_theme_picker_offers_follow_app_when_the_app_theme_is_gone(
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1400.0)));
     let _ = settings_window.update(&mut settings_cx, |settings, _window, cx| {
         settings.theme_mode = ThemeMode::Named("deleted_custom_theme".to_string());
@@ -446,18 +447,18 @@ fn workspaces_page_edits_colour_theme_name_and_deletes(cx: &mut gpui::TestAppCon
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1400.0)));
     let _ = settings_window.update(&mut settings_cx, |settings, _window, cx| {
         settings.select_category(SettingsCategory::Workspaces, cx);
     });
-    let redraw = |settings_cx: &mut gpui::VisualTestContext| {
+    let redraw = |settings_cx: &mut VisualTestContext| {
         settings_cx.run_until_parked();
         settings_cx.update(|window, app| {
             let _ = window.draw(app);
         });
     };
-    let click = |settings_cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let click = |settings_cx: &mut VisualTestContext, selector: &'static str| {
         let bounds = settings_cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("expected {selector} to be rendered"));
@@ -512,7 +513,7 @@ fn workspaces_page_edits_colour_theme_name_and_deletes(cx: &mut gpui::TestAppCon
     );
 
     click(&mut settings_cx, "settings_window_workspace_color_blue");
-    let read = |settings_cx: &mut gpui::VisualTestContext| {
+    let read = |settings_cx: &mut VisualTestContext| {
         settings_cx.update(|_window, app| crate::workspaces::workspace(app, id))
     };
     assert_eq!(
@@ -629,13 +630,13 @@ fn deleting_an_open_workspace_from_settings_closes_its_window(cx: &mut gpui::Tes
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1400.0)));
     let _ = settings_window.update(&mut settings_cx, |settings, _window, cx| {
         settings.select_category(SettingsCategory::Workspaces, cx);
         settings.select_workspace(id, cx);
     });
-    let click = |settings_cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let click = |settings_cx: &mut VisualTestContext, selector: &'static str| {
         settings_cx.run_until_parked();
         settings_cx.update(|window, app| {
             let _ = window.draw(app);
@@ -680,7 +681,7 @@ fn opening_settings_to_a_workspace_selects_its_page_and_row(cx: &mut gpui::TestA
         let _ = window.draw(app);
     });
 
-    let selection = |cx: &mut gpui::VisualTestContext| {
+    let selection = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let window = app
                 .windows()
@@ -737,7 +738,7 @@ fn new_workspace_button_opens_an_empty_window(cx: &mut gpui::TestAppContext) {
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     let _ = settings_window.update(&mut settings_cx, |settings, _window, cx| {
         settings.select_category(SettingsCategory::Workspaces, cx);
     });
@@ -745,7 +746,7 @@ fn new_workspace_button_opens_an_empty_window(cx: &mut gpui::TestAppContext) {
     settings_cx.update(|window, app| {
         let _ = window.draw(app);
     });
-    let count_views = |cx: &mut gpui::VisualTestContext| {
+    let count_views = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             app.windows()
                 .into_iter()

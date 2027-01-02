@@ -2,6 +2,7 @@ use super::super::*;
 use crate::view::test_support::terminal_instance;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{GitBackend, GitRepository};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 // A 20x6 grid with 100 lines of scrollback.
 pub(super) const TEST_COLS: usize = 20;
@@ -23,7 +24,7 @@ impl GitBackend for TerminalTestBackend {
 
 pub(super) fn test_root_view_with_active_repo(
     cx: &mut gpui::TestAppContext,
-) -> (Entity<GitCometView>, RepoId, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, RepoId, &mut VisualTestContext) {
     let repo_id = RepoId(1);
     let (store, events) = AppStore::new_test(Arc::new(TerminalTestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);

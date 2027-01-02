@@ -134,13 +134,6 @@ struct Tracker {
     paint: InteractionPaint,
 }
 
-impl IntoElement for Tracker {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Tracker {
     type RequestLayoutState = ();
     type PrepaintState = (Hitbox, Rc<Cell<bool>>);

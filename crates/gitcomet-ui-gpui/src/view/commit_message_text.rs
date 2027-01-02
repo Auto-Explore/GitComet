@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::text_selection::{MessageLinkKind, MessageLinkRange, commit_message_link_ranges};
-use palette::IntoColor;
 
 pub(in crate::view) const COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX: f32 = 240.0;
 pub(in crate::view) const COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX: f32 = 200.0;
@@ -13,10 +12,10 @@ pub(in crate::view) type TextHighlights = Vec<TextHighlight>;
 /// Accent + underline for a SHA or URL inside a commit message.
 pub(in crate::view) fn commit_link_style(theme: AppTheme) -> gpui::HighlightStyle {
     gpui::HighlightStyle {
-        color: Some(theme.colors.accent.foreground.into_color()),
+        color: Some(theme.colors.accent.foreground.into()),
         underline: Some(gpui::UnderlineStyle {
             thickness: px(1.0),
-            color: Some(theme.colors.accent.foreground.into_color()),
+            color: Some(theme.colors.accent.foreground.into()),
             wavy: false,
         }),
         ..gpui::HighlightStyle::default()
@@ -36,7 +35,7 @@ pub(in crate::view) fn commit_message_summary_highlights(
         return Vec::new();
     }
     let style = gpui::HighlightStyle {
-        color: Some(theme.colors.foreground.emphasis.into_color()),
+        color: Some(theme.colors.foreground.emphasis.into()),
         font_weight: Some(FontWeight::SEMIBOLD),
         ..gpui::HighlightStyle::default()
     };

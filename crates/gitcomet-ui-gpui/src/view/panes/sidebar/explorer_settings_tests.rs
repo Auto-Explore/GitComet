@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::test_support::{self, TestBackend};
 use gitcomet_core::domain::RepoSpec;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const REPO: RepoId = RepoId(7);
 
@@ -33,7 +34,7 @@ fn files_state(mode: SidebarMode) -> Arc<AppState> {
 fn sidebar_window(
     cx: &mut gpui::TestAppContext,
     state: Arc<AppState>,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
@@ -47,7 +48,7 @@ fn sidebar_window(
     (view, cx)
 }
 
-fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let bounds = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is not painted"));
@@ -135,7 +136,7 @@ fn the_open_settings_menu_is_notified_when_its_model_changes(cx: &mut gpui::Test
         app.observe(&host, move |_, _| notified.set(notified.get() + 1))
             .detach();
     });
-    let push = |cx: &mut gpui::VisualTestContext, state: Arc<AppState>| {
+    let push = |cx: &mut VisualTestContext, state: Arc<AppState>| {
         cx.update(|_window, app| {
             view.update(app, |view, cx| {
                 view.store.replace_snapshot_for_test(Arc::clone(&state));

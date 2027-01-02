@@ -123,7 +123,7 @@ impl PopoverHost {
                 directories: true,
                 multiple: false,
                 prompt: Some("Export patch to folder".into()),
-                directory: None,
+                starting_directory: None,
             });
             Either::Right(async move {
                 folder.await.map(|result| {

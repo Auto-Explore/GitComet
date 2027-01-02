@@ -8,6 +8,7 @@ use gitcomet_core::services::{
 };
 use gitcomet_state::model::{AppState, RepoId, RewordRequestId, RewordStatus};
 use gitcomet_state::msg::Msg;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -274,7 +275,7 @@ fn fixture<'a>(
     selected: &str,
 ) -> (
     gpui::Entity<crate::view::GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
     Arc<ControlledRewordRepo>,
     mpsc::Sender<Reply>,
 ) {
@@ -312,7 +313,7 @@ fn fixture<'a>(
 #[track_caller]
 fn wait_for(
     view: &gpui::Entity<crate::view::GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     ready: impl Fn(&AppState) -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -353,7 +354,7 @@ fn wait_for(
 
 fn submission(
     view: &gpui::Entity<crate::view::GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Option<RewordRequestId> {
     cx.update(|_, app| {
         view.read(app)
@@ -367,7 +368,7 @@ fn submission(
 
 fn assert_read_only(
     view: &gpui::Entity<crate::view::GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     expected: bool,
 ) {
     assert_eq!(
@@ -608,7 +609,7 @@ fn closing_a_pending_reword_editor_does_not_cancel_the_git_operation(
 
 fn pause_and_cancel_auth(
     view: &gpui::Entity<crate::view::GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repository: &ControlledRewordRepo,
     reply: &mpsc::Sender<Reply>,
 ) -> RewordRequestId {

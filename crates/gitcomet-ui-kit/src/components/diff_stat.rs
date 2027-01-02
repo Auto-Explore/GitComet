@@ -53,6 +53,7 @@ fn diff_stat_columns(theme: AppTheme, scale: UiScale, added: String, removed: St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
     use gpui::{Context, Window, px};
 
     struct Counts;
@@ -76,7 +77,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         crate::test_support::use_real_text_backend(cx);
-        let (_, cx) = cx.add_window_view(|_, _| Counts);
+        let (_, cx) = cx.open_view(|_, _| Counts);
         crate::test_support::redraw(cx);
 
         let mut width = |key| cx.debug_bounds(key).unwrap().size.width;

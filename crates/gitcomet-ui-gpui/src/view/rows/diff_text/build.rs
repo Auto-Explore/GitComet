@@ -1,7 +1,6 @@
 use super::*;
 use crate::kit::click::PointerClickExt as _;
 use crate::view::panes::diff::diff_search::{DiffSearchMatcher, normalize_diff_search_query};
-use palette::IntoColor;
 
 #[inline]
 pub(super) fn segment_overlaps_sorted_ranges(
@@ -264,10 +263,10 @@ pub(in crate::view::rows) fn hash_text_content(text: &str) -> u64 {
 }
 
 pub(in crate::view::rows) fn hash_rgba_bits(hasher: &mut FxHasher, rgba: gpui::Rgba) {
-    rgba.red.to_bits().hash(hasher);
-    rgba.green.to_bits().hash(hasher);
-    rgba.blue.to_bits().hash(hasher);
-    rgba.alpha.to_bits().hash(hasher);
+    rgba.r.to_bits().hash(hasher);
+    rgba.g.to_bits().hash(hasher);
+    rgba.b.to_bits().hash(hasher);
+    rgba.a.to_bits().hash(hasher);
 }
 
 pub(in crate::view::rows) fn syntax_theme_signature(theme: AppTheme) -> u64 {
@@ -412,8 +411,8 @@ pub(super) fn query_highlight_colors(theme: AppTheme) -> (gpui::Rgba, Option<gpu
 pub(in crate::view) fn query_highlight_style(theme: AppTheme) -> gpui::HighlightStyle {
     let (background, foreground) = query_highlight_colors(theme);
     gpui::HighlightStyle {
-        color: foreground.map(IntoColor::into_color),
-        background_color: Some(background.into_color()),
+        color: foreground.map(Into::into),
+        background_color: Some(background.into()),
         ..gpui::HighlightStyle::default()
     }
 }
@@ -848,8 +847,8 @@ pub(in super::super) fn build_cached_diff_query_overlay_styled_text(
 
         let base_highlights = base.highlights.as_ref();
         let (query_bg, query_fg) = query_highlight_colors_for(theme, emphasis);
-        let query_bg: gpui::Hsla = query_bg.into_color();
-        let query_fg: Option<gpui::Hsla> = query_fg.map(IntoColor::into_color);
+        let query_bg: gpui::Hsla = query_bg.into();
+        let query_fg: Option<gpui::Hsla> = query_fg.map(Into::into);
         if base_highlights.is_empty() {
             let mut merged = Vec::with_capacity(query_ranges.len());
             for range in query_ranges.iter().cloned() {
@@ -1281,18 +1280,18 @@ fn segment_highlight_style(
     let mut style = syntax_style.unwrap_or_default();
     if let Some(kind) = word_kind {
         let (background, foreground) = word_highlight_colors(theme, kind);
-        style.background_color = Some(background.into_color());
+        style.background_color = Some(background.into());
         if syntax_style.is_none()
             && let Some(foreground) = foreground
         {
-            style.color = Some(foreground.into_color());
+            style.color = Some(foreground.into());
         }
     }
     if in_query {
         let (background, foreground) = query_highlight_colors(theme);
-        style.background_color = Some(background.into_color());
+        style.background_color = Some(background.into());
         if let Some(foreground) = foreground {
-            style.color = Some(foreground.into_color());
+            style.color = Some(foreground.into());
         }
     }
     style

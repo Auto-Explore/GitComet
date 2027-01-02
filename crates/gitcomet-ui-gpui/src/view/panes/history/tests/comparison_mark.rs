@@ -4,6 +4,7 @@ use gitcomet_extension_api::{
     Registrar, Registry, RowMark, SlotSignal,
 };
 use gitcomet_state::model::ComparisonMark;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -44,7 +45,7 @@ fn mount(
     cx: &mut gpui::TestAppContext,
     mark: Option<ComparisonMark>,
     width: Option<Pixels>,
-) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     if let Some(width) = width {
@@ -85,7 +86,7 @@ fn mount(
 /// Where along row 0's message cell the pointer finds the comparison mark's
 /// chip, and the tooltip it shows there.
 fn find_chip(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
 ) -> Option<(Vec<Pixels>, Option<SharedString>)> {
     let row = cx.debug_bounds("history_row_0").unwrap();
@@ -143,7 +144,7 @@ fn leading_extension_marks_start_after_the_chip(cx: &mut gpui::TestAppContext) {
     let (view, cx) = mount(cx, Some(mark("c00", "main")), None);
     let (on_chip, _) = find_chip(cx, &view).expect("the marked row shows the chip");
     let row = cx.debug_bounds("history_row_0").unwrap();
-    let right_click = |cx: &mut gpui::VisualTestContext, x: Pixels| {
+    let right_click = |cx: &mut VisualTestContext, x: Pixels| {
         let position = point(x, row.center().y);
         cx.simulate_mouse_move(position, None, gpui::Modifiers::default());
         cx.simulate_mouse_down(position, gpui::MouseButton::Right, Default::default());

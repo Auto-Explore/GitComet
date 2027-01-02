@@ -11,6 +11,7 @@ use gitcomet_core::git_flow::record::FlowPause;
 use gitcomet_core::services::SequencerState;
 use gitcomet_extension_api::{ABORT_HOOK_WAIT, Extension, ExtensionId, Registrar, Registry};
 use gitcomet_state::model::{AppState, Loadable, RepoState};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::cell::RefCell;
 use std::path::PathBuf;
 
@@ -55,7 +56,7 @@ fn hook_calls() -> Vec<PathBuf> {
     CALLS.with_borrow(Clone::clone)
 }
 
-fn work_stops(cx: &mut gpui::VisualTestContext) {
+fn work_stops(cx: &mut VisualTestContext) {
     let stopped = STOPPED.take().expect("a hook returned a task");
     let _ = stopped.send(());
     cx.run_until_parked();
@@ -80,7 +81,7 @@ fn window(
     cx: &mut gpui::TestAppContext,
     hooked: bool,
     repo: impl FnOnce(PathBuf) -> RepoState,
-) -> (Fixture, &mut gpui::VisualTestContext) {
+) -> (Fixture, &mut VisualTestContext) {
     CALLS.take();
     STOPPED.take();
     FINISHED.take();
@@ -114,7 +115,7 @@ fn window(
     (fixture, cx)
 }
 
-fn open_abort_confirmation(fixture: &Fixture, cx: &mut gpui::VisualTestContext) {
+fn open_abort_confirmation(fixture: &Fixture, cx: &mut VisualTestContext) {
     open_popover(
         fixture,
         PopoverKind::MergeAbortConfirm { repo_id: REPO },
@@ -122,7 +123,7 @@ fn open_abort_confirmation(fixture: &Fixture, cx: &mut gpui::VisualTestContext) 
     );
 }
 
-fn open_popover(fixture: &Fixture, kind: PopoverKind, cx: &mut gpui::VisualTestContext) {
+fn open_popover(fixture: &Fixture, kind: PopoverKind, cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         fixture.view.update(app, |view, cx| {
             view.popover_host.update(cx, |host, cx| {
@@ -136,7 +137,7 @@ fn open_popover(fixture: &Fixture, kind: PopoverKind, cx: &mut gpui::VisualTestC
 
 /// What the repository was told to do, once the store has run everything
 /// dispatched so far.
-fn ran(fixture: &Fixture, cx: &mut gpui::VisualTestContext) -> Vec<String> {
+fn ran(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<String> {
     crate::view::test_support::drain_store_worker(&fixture.view, cx);
     fixture.tracking.actions()
 }
@@ -144,16 +145,13 @@ fn ran(fixture: &Fixture, cx: &mut gpui::VisualTestContext) -> Vec<String> {
 /// The repository is told to do exactly `action`. The store hands it to a
 /// worker, which can still be about to start once the store itself is idle.
 #[track_caller]
-fn assert_runs(fixture: &Fixture, action: &str, cx: &mut gpui::VisualTestContext) {
+fn assert_runs(fixture: &Fixture, action: &str, cx: &mut VisualTestContext) {
     crate::view::test_support::drain_store_worker(&fixture.view, cx);
     super::branch::wait_until(action, || !fixture.tracking.actions().is_empty());
     assert_eq!(ran(fixture, cx), [action]);
 }
 
-fn toasts(
-    fixture: &Fixture,
-    cx: &mut gpui::VisualTestContext,
-) -> Vec<(components::ToastKind, String)> {
+fn toasts(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<(components::ToastKind, String)> {
     cx.update(|_, app| {
         fixture
             .view
@@ -167,7 +165,7 @@ fn toasts(
 fn hovered_reason(
     fixture: &Fixture,
     selector: &'static str,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Option<String> {
     let button = cx.debug_bounds(selector).expect("the confirm button");
     cx.simulate_mouse_move(button.center(), None, gpui::Modifiers::default());
@@ -228,13 +226,11 @@ fn the_abort_runs_once_the_wait_bound_passes_though_the_work_has_not_stopped(
     open_abort_confirmation(&fixture, cx);
     click(cx, "merge_abort_go");
 
-    cx.executor()
-        .advance_clock(ABORT_HOOK_WAIT - std::time::Duration::from_millis(1));
+    cx.advance_clock(ABORT_HOOK_WAIT - std::time::Duration::from_millis(1));
     cx.run_until_parked();
     assert!(ran(&fixture, cx).is_empty());
 
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(1));
+    cx.advance_clock(std::time::Duration::from_millis(1));
     cx.run_until_parked();
     assert!(!is_open(&fixture.view, cx));
     assert_runs(&fixture, "merge-abort", cx);
@@ -245,7 +241,7 @@ fn a_hooks_task_runs_to_its_end_after_the_wait_bound_gave_up_on_it(cx: &mut gpui
     let (fixture, cx) = window(cx, true, merging);
     open_abort_confirmation(&fixture, cx);
     click(cx, "merge_abort_go");
-    cx.executor().advance_clock(ABORT_HOOK_WAIT);
+    cx.advance_clock(ABORT_HOOK_WAIT);
     cx.run_until_parked();
     assert_runs(&fixture, "merge-abort", cx);
     assert_eq!(FINISHED.get(), 0);
@@ -278,7 +274,7 @@ fn cancelling_the_waiting_confirmation_cancels_the_abort_and_a_new_one_asks_agai
     assert!(!is_open(&fixture.view, cx));
 
     work_stops(cx);
-    cx.executor().advance_clock(ABORT_HOOK_WAIT);
+    cx.advance_clock(ABORT_HOOK_WAIT);
     cx.run_until_parked();
     assert!(
         ran(&fixture, cx).is_empty(),
@@ -382,7 +378,7 @@ fn a_prompt_that_displaces_the_waiting_confirmation_says_the_abort_did_not_run(
 fn git_flow_abort_confirmed(
     cx: &mut gpui::TestAppContext,
     pause: FlowPause,
-) -> (Fixture, &mut gpui::VisualTestContext) {
+) -> (Fixture, &mut VisualTestContext) {
     let (fixture, cx) = window(cx, true, |workdir| {
         let mut repo = feature_repo(workdir, facts(true, true), None);
         repo.git_flow = paused(Some(pause));

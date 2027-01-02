@@ -7,7 +7,8 @@ use super::{
 use crate::view::PopoverKind;
 use gitcomet_core::domain::{CommitFileChange, CommitId};
 use gitcomet_state::model::{ComparisonSource, RangeSelection};
-use gpui::{Entity, Modifiers, MouseButton, VisualTestContext, point, px};
+use gitcomet_ui_kit::test_support::VisualTestContext;
+use gpui::{Entity, Modifiers, MouseButton, point, px};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -133,7 +134,7 @@ fn the_line_menu_shortcut_edits_its_own_streamed_file(cx: &mut gpui::TestAppCont
             && diff.diff_target.as_ref().and_then(DiffTarget::file_path)
                 == Some(Path::new("second.rs"))
     });
-    cx.update(|window, app| window.simulate_next_frame(app));
+    cx.update(|window, app| window.run_next_frame_callbacks(app));
     draw_and_drain_test_window(cx);
     let primary = crate::view::test_support::diff_renderer(cx, &view);
     assert!(cx.update(|window, app| {

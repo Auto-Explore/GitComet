@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::mod_helpers::MarkdownSearchSurface;
 use crate::view::panes::diff::helpers::state::DiffWrapVisualRow;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 /// `debug_bounds` takes a `&'static str`; tests that build a selector from a
 /// row index need one that outlives the call.
@@ -37,7 +38,7 @@ struct RenderedPreviewFixture {
 
 impl RenderedPreviewFixture {
     fn open(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         repo_id: gitcomet_state::model::RepoId,
         name: &str,
@@ -56,7 +57,7 @@ impl RenderedPreviewFixture {
     /// The status matters where the preview's gutter does: an added or removed
     /// file draws a change bar, an untracked one does not.
     fn open_with_status(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         repo_id: gitcomet_state::model::RepoId,
         name: &str,
@@ -109,7 +110,7 @@ impl RenderedPreviewFixture {
 
 /// Seed a rendered worktree markdown preview for `source` and draw it.
 fn open_rendered_markdown_preview(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     name: &str,
@@ -218,7 +219,7 @@ fn table_row_ixs(fixture: &RenderedPreviewFixture) -> Vec<usize> {
 /// A click and a drag are different gestures: the press begins the selection,
 /// the move extends it, and only the release ends it.
 fn drag_preview_selection(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     from: gpui::Point<Pixels>,
     to: gpui::Point<Pixels>,
 ) {
@@ -246,7 +247,7 @@ fn drag_preview_selection(
 
 /// Whatever the preview's selection would put on the clipboard.
 fn copied_preview_selection(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<String> {
     cx.update(|window, app| {
@@ -260,7 +261,7 @@ fn copied_preview_selection(
 
 /// Show `old`/`new` as the rendered markdown diff in `mode`.
 fn open_rendered_markdown_diff_in(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     name: &str,
@@ -295,7 +296,7 @@ fn row_ix_with_text(
 
 /// Seed a working-tree markdown diff and show it rendered, inline.
 fn open_rendered_markdown_diff(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     name: &str,
@@ -350,7 +351,7 @@ fn open_rendered_markdown_diff(
 
 /// A point on a link in row `row_ix` of `region`, probed across its hitbox.
 fn point_on_link_in_region(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     row_ix: usize,
     region: DiffTextRegion,
@@ -380,7 +381,7 @@ fn point_on_link_in_region(
 }
 
 fn popover_kind(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<PopoverKind> {
     cx.update(|_window, app| {
@@ -391,10 +392,7 @@ fn popover_kind(
     })
 }
 
-fn close_popover(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<super::super::GitCometView>,
-) {
+fn close_popover(cx: &mut VisualTestContext, view: &gpui::Entity<super::super::GitCometView>) {
     cx.update(|_window, app| {
         let host = view.read(app).popover_host.clone();
         host.update(app, |host, cx| host.close_popover(cx));
@@ -404,7 +402,7 @@ fn close_popover(
 
 // ── Known rendering bugs: regression tests written before the fixes ──────
 
-fn draw_frames(cx: &mut gpui::VisualTestContext, frames: usize) {
+fn draw_frames(cx: &mut VisualTestContext, frames: usize) {
     for _ in 0..frames {
         cx.update(|window, app| {
             let _ = window.draw(app);
@@ -415,7 +413,7 @@ fn draw_frames(cx: &mut gpui::VisualTestContext, frames: usize) {
 
 /// A conflicted `conflict.md` in the merge tool's rendered preview, parsed.
 fn open_conflict_markdown_preview(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     workdir: &std::path::Path,

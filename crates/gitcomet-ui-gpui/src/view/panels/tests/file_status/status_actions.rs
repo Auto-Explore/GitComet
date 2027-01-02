@@ -1,6 +1,7 @@
 //! Status actions: staging, folder actions, and the file context menu.
 
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[gpui::test]
 fn status_file_right_click_opens_menu_without_opening_diff_or_changing_selection(
@@ -8,7 +9,7 @@ fn status_file_right_click_opens_menu_without_opening_diff_or_changing_selection
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         super::super::super::GitCometView::new(store_for_view, events, None, window, cx)
     });
 

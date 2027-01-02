@@ -7,7 +7,6 @@ use crate::view::{SidebarPaneView, components};
 use gitcomet_extension_api::{SidebarRow, SidebarSpan};
 use gpui::prelude::*;
 use gpui::{AnyElement, SharedString, div, px};
-use palette::IntoColor as _;
 
 impl SidebarRowContext {
     /// An extension's detail as a note on a row's line: a "·", then its
@@ -204,7 +203,7 @@ impl NoteRun {
                 (
                     range,
                     gpui::HighlightStyle {
-                        color: Some(color.into_color()),
+                        color: Some(color.into()),
                         ..Default::default()
                     },
                 )

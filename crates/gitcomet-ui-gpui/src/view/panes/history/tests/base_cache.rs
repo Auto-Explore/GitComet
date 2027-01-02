@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 mod paged_growth;
 
@@ -275,7 +276,7 @@ fn indexed_author_runs_do_not_change_at_window_edges(cx: &mut gpui::TestAppConte
         cx.debug_bounds("indexed_history_viewport").is_some()
     });
     let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
-    let interior_at = |cx: &mut gpui::VisualTestContext, top: usize, row: usize| {
+    let interior_at = |cx: &mut VisualTestContext, top: usize, row: usize| {
         cx.update(|window, app| {
             history.update(app, |history, cx| {
                 let mut scroll = history.scroll_interaction.borrow_mut();

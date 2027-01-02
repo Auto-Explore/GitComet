@@ -164,7 +164,7 @@ pub(crate) fn request_settings_only_quit(cx: &mut App) -> bool {
         return false;
     };
     let _ = window.update(cx, |view, window, cx| {
-        window.activate();
+        window.activate_window();
         view.confirm_close(CloseScope::Application, reasons, cx);
     });
     true
@@ -180,6 +180,7 @@ pub(crate) fn request_native_close(window: &mut Window, cx: &mut App) {
 mod tests {
     use super::*;
     use gitcomet_extension_api::*;
+    use gitcomet_ui_kit::test_support::TestWindows as _;
     use std::{cell::Cell, rc::Rc};
 
     #[gpui::test]
@@ -213,7 +214,7 @@ mod tests {
                 cx,
             )
         });
-        let (view, cx) = cx.add_window_view(SettingsWindowView::new);
+        let (view, cx) = cx.open_view(SettingsWindowView::new);
         cx.run_until_parked();
         cx.update(|window, app| view.update(app, |view, cx| view.request_close(window, cx)));
         cx.run_until_parked();
@@ -223,8 +224,8 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(cx.update(|_, app| view.read(app).extension_dialog.is_none()));
-        assert_eq!(cx.cx.update(|app| quit_reasons(app)).len(), 1);
-        assert!(cx.cx.update(request_settings_only_quit));
+        assert_eq!(cx.update_app(|app| quit_reasons(app)).len(), 1);
+        assert!(cx.update_app(request_settings_only_quit));
         cx.run_until_parked();
         crate::view::test_support::redraw(cx);
         cx.update(|_, app| {

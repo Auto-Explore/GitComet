@@ -314,7 +314,7 @@ fn destination_row(
                 directories: true,
                 multiple: false,
                 prompt: Some("Clone into folder".into()),
-                directory,
+                starting_directory: directory,
             });
 
             window

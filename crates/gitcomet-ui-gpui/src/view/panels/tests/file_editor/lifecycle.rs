@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn leaving_a_detached_editor_flushes_only_auto_saved_edits_and_clears_input_focus(
@@ -35,9 +36,9 @@ fn leaving_a_detached_editor_flushes_only_auto_saved_edits_and_clears_input_focu
             .external_diff_window()
             .unwrap()
     });
-    let mut external = gpui::VisualTestContext::from_window(handle, cx);
+    let mut external = VisualTestContext::from_window(handle, cx);
     external.update(|window, app| {
-        window.activate();
+        window.activate_window();
         let _ = window.draw(app);
     });
     external.run_until_parked();
@@ -61,7 +62,7 @@ fn leaving_a_detached_editor_flushes_only_auto_saved_edits_and_clears_input_focu
         "original"
     );
     external.update(|window, app| {
-        window.activate();
+        window.activate_window();
         pane.update(app, |pane, _| pane.auto_save_file_edits = true);
         window.focus(&input, app);
     });
@@ -462,12 +463,17 @@ async fn saving_before_a_move_only_writes_the_moved_repository(cx: &mut gpui::Te
 
 #[gpui::test]
 fn close_requested_during_move_drain_is_retried(cx: &mut gpui::TestAppContext) {
-    check_shutdown_requested_during_move_drain(cx, false);
+    check_shutdown_requested_during_move_drain(cx, false, false);
+}
+
+#[gpui::test]
+fn close_put_off_by_a_busy_store_supersedes_a_move(cx: &mut gpui::TestAppContext) {
+    check_shutdown_requested_during_move_drain(cx, false, true);
 }
 
 #[gpui::test]
 fn quit_requested_during_move_drain_is_retried(cx: &mut gpui::TestAppContext) {
-    check_shutdown_requested_during_move_drain(cx, true);
+    check_shutdown_requested_during_move_drain(cx, true, false);
 }
 
 #[gpui::test]
@@ -679,7 +685,7 @@ async fn unrelated_repo_action_does_not_block_close(cx: &mut gpui::TestAppContex
     advance_file_edit_drain(&view, cx, std::time::Duration::from_millis(200));
 
     assert!(
-        cx.cx.update(|app| app
+        cx.update_app(|app| app
             .windows()
             .iter()
             .all(|window| window.window_id() != window_id)),
@@ -747,7 +753,7 @@ async fn failed_save_aborts_repository_move(cx: &mut gpui::TestAppContext) {
     advance_file_edit_drain(&view, cx, std::time::Duration::from_millis(200));
 
     assert!(
-        cx.cx.update(|app| app
+        cx.update_app(|app| app
             .windows()
             .iter()
             .any(|window| window.window_id() == source_window_id)),
@@ -769,7 +775,7 @@ async fn failed_save_aborts_repository_move(cx: &mut gpui::TestAppContext) {
 /// Edit with auto-save on and request an action. The flushed save stays
 /// queued until the test pumps it with `finish_editor_saves`.
 fn request_action_with_dirty_auto_saved_buffer(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     state: Arc<AppState>,
     make_action: impl FnOnce(gpui::WindowId, &gpui::App) -> UnsavedFileEditsAction,
@@ -820,7 +826,7 @@ fn request_action_with_dirty_auto_saved_buffer(
 
 fn advance_file_edit_drain(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     total: std::time::Duration,
 ) {
     crate::view::test_support::drain_store_worker(view, cx);
@@ -828,19 +834,26 @@ fn advance_file_edit_drain(
     let step = std::time::Duration::from_millis(25);
     let mut elapsed = std::time::Duration::ZERO;
     while elapsed < total {
-        cx.executor().advance_clock(step);
+        cx.advance_clock(step);
         cx.run_until_parked();
+        if cx.has_quit() {
+            return;
+        }
         // A busy store would put the action off at every step.
         let _ = store.barrier_for_test().recv();
         elapsed += step;
     }
 }
 
-fn check_shutdown_requested_during_move_drain(cx: &mut gpui::TestAppContext, quit: bool) {
+fn check_shutdown_requested_during_move_drain(
+    cx: &mut gpui::TestAppContext,
+    quit: bool,
+    busy: bool,
+) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
-    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store.clone(), events);
     cx.update(|_, app| crate::app::install_app_shortcuts_for_test(app, backend));
     let directory = tempfile::tempdir().unwrap();
     let workdir = directory.path().canonicalize().unwrap();
@@ -858,6 +871,12 @@ fn check_shutdown_requested_during_move_drain(cx: &mut gpui::TestAppContext, qui
             target_workspace: None,
         },
     );
+    // A close cannot ask a store that is publishing, so it tries again later:
+    // here after the move has looked for its save.
+    let publishing = busy.then(|| {
+        cx.advance_clock(std::time::Duration::from_millis(10));
+        store.hold_state_for_test()
+    });
     cx.update(|window, app| {
         view.update(app, |view, cx| {
             if quit {
@@ -867,25 +886,38 @@ fn check_shutdown_requested_during_move_drain(cx: &mut gpui::TestAppContext, qui
             }
         })
     });
+    drop(publishing);
+    let at_quit = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let seen = at_quit.clone();
+    let open_view = view.clone();
+    cx.update_app(|app| {
+        app.on_app_quit(move |app| {
+            let repos: Vec<_> = open_view
+                .read(app)
+                .state
+                .repos
+                .iter()
+                .map(|r| r.id)
+                .collect();
+            *seen.borrow_mut() = Some((app.windows().len(), repos));
+            async {}
+        })
+        .detach();
+    });
     finish_editor_saves(&view, cx);
     advance_file_edit_drain(&view, cx, std::time::Duration::from_millis(100));
-    cx.cx.update(|app| {
-        if quit {
-            // The test platform stubs quit; the retry must leave this window in
-            // place rather than moving its repository to a newly opened window.
-            assert_eq!(app.windows().len(), 1);
-            view.update(app, |view, cx| {
-                assert!(view.pending_file_edits_action.is_none());
-                assert!(!view.request_quit_unsaved_file_edits_prompt(cx));
-                assert_eq!(view.state.repos[0].id, repo_id);
-            });
-        } else {
+    assert_eq!(cx.has_quit(), quit);
+    if quit {
+        // The quit must supersede the move, which would open another window.
+        assert_eq!(*at_quit.borrow(), Some((1, vec![repo_id])));
+    } else {
+        cx.update_app(|app| {
             assert!(
                 app.windows().is_empty(),
                 "the close must supersede the move"
             );
-        }
-    });
+        });
+    }
 }
 
 fn check_move_waits_for_existing_saves(
@@ -906,7 +938,7 @@ fn check_move_waits_for_existing_saves(
         crate::app::install_app_shortcuts_for_test(app, backend);
         window.window_handle().window_id()
     });
-    let open = |cx: &mut gpui::VisualTestContext, path: &Path| {
+    let open = |cx: &mut VisualTestContext, path: &Path| {
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 push_test_state(view, editor_state(repo_id, &workdir, path), cx);
@@ -940,7 +972,7 @@ fn check_move_waits_for_existing_saves(
     // Both writes stay queued while held. Pushing test state replaces the
     // store's results too, so every push happens before the writes can land.
     let held = hold_editor_saves(cx.update(|_, app| view.read(app).store.filesystem()));
-    let dispatch = |cx: &mut gpui::VisualTestContext| {
+    let dispatch = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 view.diff_renderer.update(cx, |pane, cx| {
@@ -987,13 +1019,13 @@ fn check_move_waits_for_existing_saves(
         })
     });
     cx.run_until_parked();
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         assert_eq!(app.windows().len(), 1, "queued saves must block the move");
     });
 
     finish_editor_saves(&view, cx);
     advance_file_edit_drain(&view, cx, std::time::Duration::from_millis(50));
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         let source_exists = app
             .windows()
             .iter()
@@ -1050,7 +1082,7 @@ fn check_discard_after_save_timeout(
     advance_file_edit_drain(&view, cx, std::time::Duration::from_secs(6));
 
     assert!(
-        cx.cx.update(|app| app
+        cx.update_app(|app| app
             .windows()
             .iter()
             .any(|window| window.window_id() == window_id)),
@@ -1108,7 +1140,7 @@ fn check_discard_after_save_timeout(
         );
         advance_file_edit_drain(&view, cx, std::time::Duration::from_millis(25));
     }
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         assert!(
             app.windows()
                 .iter()
@@ -1145,7 +1177,11 @@ fn check_discard_after_save_timeout(
 
     finish_editor_saves(&view, cx);
     advance_file_edit_drain(&view, cx, std::time::Duration::from_millis(100));
-    cx.cx.update(|app| match action {
+    if matches!(action, UnsavedFileEditsAction::QuitApp) {
+        assert!(cx.has_quit(), "the quit goes through once the write lands");
+        return;
+    }
+    cx.update_app(|app| match action {
         UnsavedFileEditsAction::CloseWindow(_) => {
             assert!(
                 app.windows()
@@ -1167,14 +1203,7 @@ fn check_discard_after_save_timeout(
             );
             assert_eq!(view.read(app).workspace_id, None);
         }
-        UnsavedFileEditsAction::QuitApp => {
-            // GPUI's test platform stubs quit, so verify the quit guard lets
-            // the retried action through without another drain or prompt.
-            view.update(app, |view, cx| {
-                assert!(view.pending_unsaved_file_edits_flush.is_none());
-                assert!(!view.request_quit_unsaved_file_edits_prompt(cx));
-            });
-        }
+        UnsavedFileEditsAction::QuitApp => unreachable!("checked above"),
         UnsavedFileEditsAction::MoveRepo { .. } => {
             assert!(
                 app.windows()
@@ -1240,7 +1269,7 @@ fn check_quit_anyway_asks_about_a_running_removal_once(
     });
     crate::view::test_support::drain_store_worker(&view, cx);
 
-    let shown = |cx: &mut gpui::VisualTestContext| {
+    let shown = |cx: &mut VisualTestContext| {
         crate::view::test_support::redraw(cx);
         cx.update(|_, app| {
             view.read(app)
@@ -1249,7 +1278,7 @@ fn check_quit_anyway_asks_about_a_running_removal_once(
                 .popover_kind_for_tests()
         })
     };
-    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
         crate::view::test_support::redraw(cx);
         let center = cx
             .debug_bounds(selector)
@@ -1260,7 +1289,7 @@ fn check_quit_anyway_asks_about_a_running_removal_once(
     };
     use crate::view::test_support::quit_is_pending;
 
-    cx.cx.update(crate::app::quit_app_or_warn);
+    cx.update_app(crate::app::quit_app_or_warn);
     cx.run_until_parked();
     assert_eq!(shown(cx), Some(PopoverKind::CloseDeletesConfirm));
     click(cx, "close_deletes_anyway");

@@ -194,9 +194,7 @@ impl Appearance {
 }
 
 pub fn current(cx: &App) -> Appearance {
-    cx.try_read_global::<Appearance>()
-        .copied()
-        .unwrap_or_default()
+    cx.try_global::<Appearance>().copied().unwrap_or_default()
 }
 
 /// Tracks whether the preferences have been applied, apart from whether an
@@ -208,7 +206,7 @@ crate::global_state!(AppearanceInitialized);
 /// Applies the stored preferences once per app; later calls keep what is live.
 pub fn initialize(preferences: AppearancePreferences<'_>, cx: &mut App) {
     if cx
-        .try_read_global::<AppearanceInitialized>()
+        .try_global::<AppearanceInitialized>()
         .is_some_and(|initialized| initialized.0)
     {
         return;

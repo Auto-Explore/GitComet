@@ -43,8 +43,8 @@ impl Media {
             group.set_inputs(
                 "gallery".into(),
                 [
-                    image(ImageFormat::Png, icon.get_ref()),
-                    image(ImageFormat::Svg, &artwork("brand/logo.svg")),
+                    image(ImageFormat::PNG, icon.get_ref()),
+                    image(ImageFormat::SVG, &artwork("brand/logo.svg")),
                     Input::default(),
                 ],
                 false,

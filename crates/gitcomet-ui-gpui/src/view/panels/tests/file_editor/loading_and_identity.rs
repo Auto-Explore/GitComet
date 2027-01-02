@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn navigation_during_filesystem_pauses_hides_the_outgoing_buffer(cx: &mut gpui::TestAppContext) {
@@ -331,7 +332,7 @@ async fn returning_to_a_stashed_buffer_measures_it_against_its_own_file(
     std::fs::write(workdir.join(&first), "fn first() {}\n").expect("write first");
     std::fs::write(workdir.join(&second), "fn second() {}\n").expect("write second");
 
-    let open = |cx: &mut gpui::VisualTestContext, path: &std::path::Path| {
+    let open = |cx: &mut VisualTestContext, path: &std::path::Path| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 push_test_state(this, editor_state(repo_id, &workdir, path), cx);

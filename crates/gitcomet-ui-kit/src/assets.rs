@@ -24,8 +24,7 @@ impl KitAssets {
             .map(Cow::Borrowed)
     }
 
-    /// Lists `dir`. GPUI's registry lists only `""` and does not recurse, so
-    /// the root holds every file.
+    /// Lists `dir`. The root holds every file.
     pub fn list_static(dir: &str) -> Vec<SharedString> {
         match dir.trim_end_matches('/') {
             "" => icon_paths().map(SharedString::from).collect(),

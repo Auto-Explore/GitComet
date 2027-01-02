@@ -184,7 +184,7 @@ fn focused_diff_row_backgrounds_are_semantic_and_not_text_selection() {
             neutral_focus,
         ] {
             assert_eq!(
-                background.alpha, 1.0,
+                background.a, 1.0,
                 "diff row backgrounds passed to the canvas must be opaque"
             );
         }

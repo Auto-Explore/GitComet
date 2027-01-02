@@ -5,6 +5,7 @@ use super::*;
 use crate::view::FileListLayout;
 use crate::view::rows::FileListId;
 use gitcomet_core::domain::{FileStatusKind, LineStats};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 /// A commit whose files are of mixed kinds, under one folder.
 fn commit_with_kinds(
@@ -53,7 +54,7 @@ fn mount(
     repo: gitcomet_state::model::RepoState,
 ) -> (
     gpui::Entity<crate::view::GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
@@ -68,7 +69,7 @@ fn mount(
 
 fn layout_of(
     view: &gpui::Entity<crate::view::GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo_id: gitcomet_state::model::RepoId,
     list: FileListId,
 ) -> FileListLayout {
@@ -80,7 +81,7 @@ fn layout_of(
     })
 }
 
-fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let bounds = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector}"));
@@ -88,7 +89,7 @@ fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
     draw_and_drain_test_window(cx);
 }
 
-fn right_click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector}"))
@@ -241,7 +242,7 @@ fn grouped_status_sections_keep_their_drawn_order_and_reveal_hidden_files(
         )))
         .is_some()
     );
-    let order = |cx: &mut gpui::VisualTestContext| {
+    let order = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let pane = view.read(app).details_pane.read(app);
             let repo = pane.active_repo().expect("a repo");
@@ -331,7 +332,7 @@ fn groups_and_the_edits_sort_mix_in_one_list(cx: &mut gpui::TestAppContext) {
         ],
     );
     let (view, cx) = mount(cx, repo_id, repo);
-    let drawn = |cx: &mut gpui::VisualTestContext| {
+    let drawn = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.read(app)
                 .details_pane
@@ -385,7 +386,7 @@ fn the_search_icon_filters_its_own_list_and_closes_again(cx: &mut gpui::TestAppC
     let (view, cx) = mount(cx, repo_id, repo);
     let staged = FileListId::Status(crate::view::StatusSection::Staged);
     let unstaged = FileListId::Status(crate::view::StatusSection::CombinedUnstaged);
-    let is_open = |cx: &mut gpui::VisualTestContext, list| {
+    let is_open = |cx: &mut VisualTestContext, list| {
         cx.update(|_window, app| {
             view.read(app)
                 .details_pane
@@ -393,7 +394,7 @@ fn the_search_icon_filters_its_own_list_and_closes_again(cx: &mut gpui::TestAppC
                 .review_search_is_open(list)
         })
     };
-    let input_state = |cx: &mut gpui::VisualTestContext| {
+    let input_state = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             let input = view
                 .read(app)
@@ -426,7 +427,7 @@ fn the_search_icon_filters_its_own_list_and_closes_again(cx: &mut gpui::TestAppC
     assert!(bar.top() >= header.bottom(), "{bar:?} below {header:?}");
     assert_eq!(input_state(cx), (true, String::new()));
 
-    let query = |cx: &mut gpui::VisualTestContext| {
+    let query = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let pane = view.read(app).details_pane.read(app);
             pane.file_controller(repo_id, staged)

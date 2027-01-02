@@ -2,6 +2,7 @@ use super::super::*;
 use super::support::*;
 use crate::view::{extension_host, test_support};
 use gitcomet_extension_api::{HostError, Registry, TerminalId, TerminalTab, WindowHost};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 /// Pids past every platform's pid limit: the view's teardown signals each
 /// tab's process group, which must never reach a real process.
@@ -9,11 +10,7 @@ const SHELL_PIDS: [u32; 2] = [999_999_001, 999_999_002];
 
 fn window_with_two_repositories(
     cx: &mut gpui::TestAppContext,
-) -> (
-    Entity<GitCometView>,
-    WindowHost,
-    &mut gpui::VisualTestContext,
-) {
+) -> (Entity<GitCometView>, WindowHost, &mut VisualTestContext) {
     cx.update(|app| {
         let registry = Registry::build(vec![Box::new(
             gitcomet_extension_example::review::ReviewExtension,
@@ -23,8 +20,8 @@ fn window_with_two_repositories(
     });
     let (store, events) = AppStore::new_test(Arc::new(TerminalTestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let mut state = AppState {
         active_repo: Some(RepoId(2)),
         ..AppState::test_default()
@@ -118,7 +115,7 @@ fn terminal_tabs_follow_reordered_repository_tabs(cx: &mut gpui::TestAppContext)
             this.terminal_sessions_changed(cx);
         })
     });
-    let ids = |cx: &mut gpui::VisualTestContext| {
+    let ids = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| host.terminals(app))
             .iter()
             .map(|tab| tab.id)
@@ -244,7 +241,7 @@ fn an_extensions_command_is_typed_once_the_shell_prints(cx: &mut gpui::TestAppCo
         }
         inputs
     };
-    let send = |event: TerminalBackendEvent, cx: &mut gpui::VisualTestContext| {
+    let send = |event: TerminalBackendEvent, cx: &mut VisualTestContext| {
         events.try_send(event).expect("the tab listens");
         cx.run_until_parked();
     };
@@ -287,7 +284,7 @@ fn a_command_needs_the_embedded_terminal_and_one_line(cx: &mut gpui::TestAppCont
             repo.spec.workdir.clone(),
         )
     });
-    let asked = |command: &'static str, cx: &mut gpui::VisualTestContext| {
+    let asked = |command: &'static str, cx: &mut VisualTestContext| {
         let (host, repository, view) = (host.clone(), repository.clone(), view.clone());
         cx.update(move |_window, app| {
             view.update(app, |_, cx| {

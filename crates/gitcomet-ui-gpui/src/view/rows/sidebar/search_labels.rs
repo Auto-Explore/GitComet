@@ -38,7 +38,7 @@ fn label_match_ranges(
 
 fn match_highlight(color: gpui::Rgba) -> gpui::HighlightStyle {
     gpui::HighlightStyle {
-        color: Some(color.into_color()),
+        color: Some(color.into()),
         font_weight: Some(FontWeight::SEMIBOLD),
         ..Default::default()
     }
@@ -107,6 +107,7 @@ pub(super) const REF_NAME_TRUNCATION: components::TextTruncationProfile =
 #[cfg(test)]
 mod tests {
     use super::REF_NAME_TRUNCATION;
+    use gitcomet_ui_kit::test_support::TestWindows as _;
     use gitcomet_ui_kit::text_truncation::shape_truncated_line_cached;
     use gpui::SharedString;
 
@@ -115,7 +116,7 @@ mod tests {
     #[gpui::test]
     fn a_cut_ref_name_keeps_its_ending(cx: &mut gpui::TestAppContext) {
         let name: SharedString = "feat/keyboard-navigation-for-collapsed-sidebar-sections".into();
-        let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+        let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
         cx.update(|window, app| {
             let style = window.text_style();
             let font_size = style.font_size.to_pixels(window.rem_size());
@@ -126,6 +127,7 @@ mod tests {
                         room.to_owned().into(),
                         font_size,
                         &[style.to_run(room.len())],
+                        None,
                     )
                     .width;
                 let line = shape_truncated_line_cached(

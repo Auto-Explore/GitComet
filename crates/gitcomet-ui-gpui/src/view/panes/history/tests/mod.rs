@@ -3,6 +3,7 @@ use gitcomet_core::domain::{CommitId, LogCursor, LogPage, RepoSpec};
 use gitcomet_core::services::{GitBackend, GitRepository, Result};
 use gitcomet_state::model::AppState;
 use gitcomet_state::store::AppStore;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -32,7 +33,7 @@ fn selected_log_rows_use_the_same_solid_fill_as_the_sidebar(cx: &mut gpui::TestA
     repo.worktree_dirty_rev += 1;
 
     let fill = cx.update(|_, app| crate::view::selected_row_bg(AppTheme::current(app)));
-    assert_eq!(fill.alpha, 1.0);
+    assert_eq!(fill.a, 1.0);
     for (selector, commit, worktree) in [
         ("history_worktree_row_2", None, Some(linked)),
         ("history_row_1", Some(CommitId("tip".into())), None),
@@ -200,9 +201,9 @@ impl GitBackend for BlockingBackend {
 }
 
 fn wait_until(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     description: &str,
-    ready: impl Fn(&mut gpui::VisualTestContext) -> bool,
+    ready: impl Fn(&mut VisualTestContext) -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -221,7 +222,7 @@ fn wait_until(
 
 /// The test runtime has no live store poller, so the view only sees what the
 /// reducer did once a test pulls the store's snapshot into it.
-fn sync_view_with_store(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
+fn sync_view_with_store(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) {
     cx.update(|_, app| {
         view.update(app, |this, cx| {
             crate::view::test_support::sync_store_snapshot(this, cx);
@@ -233,7 +234,7 @@ fn sync_view_with_store(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Gi
 /// Waits for `ready` to hold in the store, then syncs the view. Syncing
 /// first could hand the view the snapshot from just before `ready` held.
 fn wait_for_store(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     description: &str,
     ready: impl Fn() -> bool,
@@ -246,7 +247,7 @@ fn wait_for_store(
 }
 
 fn set_history_view_state_for_tests(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     state: Arc<AppState>,
 ) {
@@ -268,7 +269,7 @@ fn set_history_view_state_for_tests(
 }
 
 fn ensure_history_cache_for_tests(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     state: Arc<AppState>,
 ) {

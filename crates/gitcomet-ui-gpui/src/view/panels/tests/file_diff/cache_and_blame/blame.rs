@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 /// Regression: enabling blame used to force Split → Inline (and restore it on
 /// toggle-off). Blame is an annotation column, not a view mode — the split left
@@ -111,7 +112,7 @@ fn split_annotate_reserves_the_annotation_column(cx: &mut gpui::TestAppContext) 
     );
 }
 
-fn click_blame_toggle(cx: &mut gpui::VisualTestContext) {
+fn click_blame_toggle(cx: &mut VisualTestContext) {
     let bounds = cx
         .debug_bounds("diff_annotate")
         .expect("the diff toolbar should render the blame toggle");

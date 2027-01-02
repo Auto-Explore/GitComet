@@ -7,6 +7,7 @@ use crate::view::test_support::{push_test_state, redraw};
 use gitcomet_core::domain::{Branch, CommitId, Remote, RemoteBranch, Upstream};
 use gitcomet_state::model::{Loadable, RepoId, RepoState};
 use gitcomet_state::msg::BranchOp;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn upstream_spec(repo_id: RepoId, branch: &str) -> RemoteBranchPickerSpec {
     RemoteBranchPickerSpec {
@@ -88,7 +89,7 @@ fn open_popover(
     cx: &mut gpui::TestAppContext,
     repo: RepoState,
     kind: PopoverKind,
-) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let repo_id = repo.id;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
@@ -115,7 +116,7 @@ fn open_popover(
     (view, cx)
 }
 
-fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("missing {selector}"))
@@ -331,7 +332,7 @@ fn open_picker_for_a_branch_not_checked_out(
     cx: &mut gpui::TestAppContext,
 ) -> (
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     Arc<super::branch::TrackingRepo>,
 ) {
     let repo_id = RepoId(1);
@@ -637,7 +638,7 @@ fn remote_branch_picker_follows_the_selected_remote_after_a_fetch(cx: &mut gpui:
         repo.clone(),
         PopoverKind::upstream_picker(repo_id, branch.clone()),
     );
-    let selected = |cx: &mut gpui::VisualTestContext| {
+    let selected = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let host = view.read(app).popover_host.read(app);
             let targets =
@@ -683,7 +684,7 @@ fn upstream_selection_cannot_turn_create_into_unlink(cx: &mut gpui::TestAppConte
         PopoverKind::upstream_picker(repo_id, branch),
     );
     simulate_key_press(cx, "up");
-    let selection = |cx: &mut gpui::VisualTestContext| {
+    let selection = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let host = view.read(app).popover_host.read(app);
             host.remote_branch_picker_selected_index
@@ -1112,7 +1113,7 @@ fn pull_picker(repo_id: RepoId) -> PopoverKind {
 
 fn popover_kind(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Option<PopoverKind> {
     cx.update(|_window, app| {
         view.read(app)
@@ -1122,11 +1123,7 @@ fn popover_kind(
     })
 }
 
-fn set_pull_query(
-    view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-    query: &str,
-) {
+fn set_pull_query(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext, query: &str) {
     cx.update(|_window, app| {
         let input = view
             .read(app)
@@ -1146,7 +1143,7 @@ fn open_pull_picker(
     repo: RepoState,
 ) -> (
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     Arc<super::branch::TrackingRepo>,
 ) {
     let repo_id = repo.id;
@@ -1326,7 +1323,7 @@ fn pull_picker_explains_a_remote_branch_that_vanished(cx: &mut gpui::TestAppCont
 
 fn pull_from_entry(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo: RepoState,
 ) -> (Option<SharedString>, ContextMenuAction) {
     let state = app_state_with_repo(repo, RepoId(1));
@@ -1506,7 +1503,7 @@ fn sidebar_pull_into_current_refuses_a_detached_head(cx: &mut gpui::TestAppConte
     let repo_id = RepoId(1);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
-    let pull_entry_disabled = |cx: &mut gpui::VisualTestContext, repo: RepoState| {
+    let pull_entry_disabled = |cx: &mut VisualTestContext, repo: RepoState| {
         let state = app_state_with_repo(repo, repo_id);
         cx.update(|_window, app| {
             view.update(app, |this, cx| {

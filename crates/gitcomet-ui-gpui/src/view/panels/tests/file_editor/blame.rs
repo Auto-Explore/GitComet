@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 async fn blame_is_available_and_rendered_while_editing(cx: &mut gpui::TestAppContext) {
@@ -394,7 +395,7 @@ fn editor_blame_lines() -> Vec<gitcomet_core::services::BlameLine> {
 /// Show `file_rel` in the editor with annotate on and blame already loaded for
 /// it, so the gutter has a populated annotation column.
 fn open_annotated_editor(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     workdir: &Path,
@@ -435,7 +436,7 @@ async fn an_edit_that_adds_no_line_keeps_blame_on_its_lines(cx: &mut gpui::TestA
         .expect("write fixture");
     open_annotated_editor(cx, &view, repo_id, &workdir, &file_rel);
     let diff_renderer = diff_renderer(cx, &view);
-    let type_at_the_start = |cx: &mut gpui::VisualTestContext, text: &str| {
+    let type_at_the_start = |cx: &mut VisualTestContext, text: &str| {
         cx.update(|_window, app| {
             diff_renderer.update(app, |pane, cx| {
                 pane.file_editor_input.update(cx, |input, cx| {
@@ -445,7 +446,7 @@ async fn an_edit_that_adds_no_line_keeps_blame_on_its_lines(cx: &mut gpui::TestA
         });
         cx.run_until_parked();
     };
-    let blame_line_of_the_last_row = |cx: &mut gpui::VisualTestContext| {
+    let blame_line_of_the_last_row = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let pane = diff_renderer.read(app);
             let last_row = pane.file_editor_input.read(app).text().lines().count() - 1;
@@ -476,7 +477,7 @@ async fn an_edit_that_adds_no_line_keeps_blame_on_its_lines(cx: &mut gpui::TestA
 
 /// Left offset of the annotate resize handle within the editor. Panics if the
 /// handle is absent.
-fn editor_annotate_handle_offset(cx: &mut gpui::VisualTestContext) -> Pixels {
+fn editor_annotate_handle_offset(cx: &mut VisualTestContext) -> Pixels {
     let handle = cx
         .debug_bounds("annotate_resize_handle")
         .expect("edit mode must mount the annotate resize handle");

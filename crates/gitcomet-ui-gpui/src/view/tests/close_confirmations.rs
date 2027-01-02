@@ -1,6 +1,7 @@
 use super::*;
 use gitcomet_core::domain::SubmodulePointer;
 use gitcomet_state::model::UnpushedSubmodulesPrompt;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const REPO: RepoId = RepoId(1);
 
@@ -32,17 +33,15 @@ fn one_repo_state(prompt: Option<UnpushedSubmodulesPrompt>) -> Arc<AppState> {
     })
 }
 
-fn open_window(
-    cx: &mut gpui::TestAppContext,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+fn open_window(cx: &mut gpui::TestAppContext) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     push_state(&view, one_repo_state(None), cx);
     (view, cx)
 }
 
-fn push_state(view: &Entity<GitCometView>, state: Arc<AppState>, cx: &mut gpui::VisualTestContext) {
+fn push_state(view: &Entity<GitCometView>, state: Arc<AppState>, cx: &mut VisualTestContext) {
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             test_support::push_test_state(view, state, cx)
@@ -64,7 +63,7 @@ fn terminal_prompt() -> TerminalShutdownPrompt {
 }
 
 /// Each close confirmation, as the popover the host shows for it.
-fn confirmations(cx: &mut gpui::VisualTestContext) -> [PopoverKind; 4] {
+fn confirmations(cx: &mut VisualTestContext) -> [PopoverKind; 4] {
     let window_id = cx.update(|window, _| window.window_handle().window_id());
     [
         PopoverKind::UnsavedFileEditsConfirm(UnsavedFileEditsPrompt {
@@ -94,7 +93,7 @@ fn ask_about_a_running_delete(view: &GitCometView, cx: &mut gpui::Context<GitCom
 }
 
 /// Queues the confirmation where the close path does; the next render opens it.
-fn queue(view: &Entity<GitCometView>, kind: &PopoverKind, cx: &mut gpui::VisualTestContext) {
+fn queue(view: &Entity<GitCometView>, kind: &PopoverKind, cx: &mut VisualTestContext) {
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             match kind.clone() {
@@ -117,11 +116,11 @@ fn queue(view: &Entity<GitCometView>, kind: &PopoverKind, cx: &mut gpui::VisualT
     test_support::redraw(cx);
 }
 
-fn open_kind(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> Option<PopoverKind> {
+fn open_kind(view: &Entity<GitCometView>, cx: &mut VisualTestContext) -> Option<PopoverKind> {
     cx.update(|_, app| test_support::popover_kind(view.read(app), app))
 }
 
-fn close_popover(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn close_popover(view: &Entity<GitCometView>, cx: &mut VisualTestContext) {
     cx.update(|_, app| {
         let host = view.read(app).popover_host.clone();
         host.update(app, |host, cx| host.close_popover(cx));
@@ -130,7 +129,7 @@ fn close_popover(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) 
     test_support::redraw(cx);
 }
 
-fn click_at(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>) {
+fn click_at(cx: &mut VisualTestContext, position: gpui::Point<Pixels>) {
     cx.simulate_mouse_move(position, None, gpui::Modifiers::default());
     cx.simulate_mouse_down(
         position,
@@ -146,7 +145,7 @@ fn click_at(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>) {
     test_support::redraw(cx);
 }
 
-fn bounds(cx: &mut gpui::VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} should render"))
 }
@@ -193,7 +192,7 @@ fn a_close_confirmation_dims_the_window_and_takes_the_clicks_behind_it(
 #[gpui::test]
 fn a_close_confirmation_covers_the_toasts(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_window(cx);
-    let errors = |cx: &mut gpui::VisualTestContext| {
+    let errors = |cx: &mut VisualTestContext| {
         cx.update(|_, app| view.read(app).toast_host.read(app).error_notices().len())
     };
     cx.update(|_, app| {
@@ -377,7 +376,7 @@ fn closing_the_last_repository_tab_leaves_a_close_confirmation_open(cx: &mut gpu
     }
 }
 
-fn toggle_workspace_picker(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn toggle_workspace_picker(view: &Entity<GitCometView>, cx: &mut VisualTestContext) {
     // What the Open Workspace chord runs.
     cx.update(|window, app| view.update(app, |view, cx| view.toggle_workspace_picker(window, cx)));
     cx.run_until_parked();

@@ -1,8 +1,10 @@
-use super::{Group, Preferences, Side, Span, TileKey, Zoom, ZoomStep, animates, cache::TILE_COUNT};
+use super::cache::TILE_COUNT;
+use super::resample::Backing;
+use super::{CompareMode, Group, Preferences, Side, Span, TileKey, Zoom, ZoomStep, animates};
 use gitcomet_ui_kit::theme::AppTheme;
 use gitcomet_ui_kit::tooltip::GitCometTooltipExt as _;
 use gpui::prelude::*;
-use gpui::{AnyElement, Bounds, Entity, Pixels, RenderImage, Window, div, px};
+use gpui::{AnyElement, Bounds, Entity, Pixels, RenderImage, Window, div, point, px};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tiles::{VisibleImage, device_bounds};
@@ -18,7 +20,40 @@ enum Backdrop {
     Grid,
 }
 
+impl Backdrop {
+    fn paint(&self, image: Bounds<Pixels>, theme: AppTheme, window: &mut Window) {
+        match self {
+            Self::Canvas => {}
+            Self::White => window.paint_quad(gpui::fill(image, gpui::white())),
+            Self::Grid => {
+                let square = GRID_SQUARE * window.scale_factor();
+                let pattern = gpui::checkerboard(theme.colors.stroke.default, square);
+                window.paint_quad(gpui::fill(image, theme.colors.surface.raised));
+                window.paint_quad(gpui::fill(image, pattern));
+            }
+        }
+    }
+
+    fn backing(&self, theme: AppTheme, dpr: f32) -> Backing {
+        let colors = theme.colors;
+        match self {
+            Self::Canvas => Backing::solid(colors.surface.canvas),
+            Self::White => Backing::solid(gpui::rgb(0xffffff)),
+            Self::Grid => Backing::grid(
+                colors.surface.raised,
+                colors.stroke.default,
+                GRID_SQUARE * dpr,
+            ),
+        }
+    }
+}
+
 struct Painting {
+    view: Bounds<f64>,
+    /// Drawn to hide what is below. GPUI fades every quad and image on its
+    /// own, so one drawn over another would let both show through: this image
+    /// has its backdrop in its tiles, and the canvas is drawn only around it.
+    covers: bool,
     image: VisibleImage,
     backdrop: Backdrop,
     preview: Option<Arc<RenderImage>>,
@@ -32,7 +67,6 @@ fn content_mask(bounds: Bounds<f64>, dpr: f32) -> gpui::ContentMask<Pixels> {
         bounds: bounds
             .inset(MASK_INSET_DEVICE_PX)
             .map(|p| px(p as f32 / dpr)),
-        ..Default::default()
     }
 }
 
@@ -43,7 +77,6 @@ fn paint_image(window: &mut Window, bounds: Bounds<Pixels>, image: Arc<RenderIma
         bounds,
         bounds,
         gpui::Corners::default(),
-        0.0,
         image,
         frame,
         false,
@@ -52,28 +85,25 @@ fn paint_image(window: &mut Window, bounds: Bounds<Pixels>, image: Arc<RenderIma
 
 impl Painting {
     fn paint(self, theme: AppTheme, window: &mut Window) {
+        let dpr = window.scale_factor();
+        let logical = |p: f64| px(p as f32 / dpr);
+        if self.covers {
+            for empty in around(self.view, self.image.clip) {
+                let canvas = theme.colors.surface.canvas;
+                window.paint_quad(gpui::fill(empty.map(logical), canvas));
+            }
+        }
         if self.image.clip.is_empty() {
             return;
         }
-        let dpr = window.scale_factor();
-        let logical = |p: f64| px(p as f32 / dpr);
         let image = self.image.bounds.map(logical);
         let mask = content_mask(self.image.clip, dpr);
         window.with_content_mask(Some(mask), |window| {
-            match self.backdrop {
-                Backdrop::Canvas => {}
-                Backdrop::White => {
-                    window.paint_quad(gpui::PaintQuad::new(image).background(gpui::white()))
-                }
-                Backdrop::Grid => {
-                    let light = theme.colors.surface.raised;
-                    let pattern =
-                        gpui::checkerboard(theme.colors.stroke.default, GRID_SQUARE * dpr);
-                    window.paint_quad(gpui::PaintQuad::new(image).background(light));
-                    window.paint_quad(gpui::PaintQuad::new(image).background(pattern));
-                }
+            let no_tiles = self.tiles.iter().all(Option::is_none);
+            if no_tiles || !self.covers {
+                self.backdrop.paint(image, theme, window);
             }
-            if self.tiles.iter().all(Option::is_none) {
+            if no_tiles {
                 if let Some(preview) = self.preview {
                     paint_image(window, image, preview, self.frame);
                 }
@@ -84,15 +114,39 @@ impl Painting {
                 let bounds = self.image.tile_bounds(key);
                 if let Some(tile) = tiles.next().flatten() {
                     paint_image(window, bounds.map(logical), tile, 0);
-                } else if let Some(preview) = &self.preview {
-                    let mask = content_mask(bounds.intersect(&self.image.clip), dpr);
-                    window.with_content_mask(Some(mask), |window| {
-                        paint_image(window, image, preview.clone(), self.frame);
-                    });
+                    continue;
                 }
+                let mask = content_mask(bounds.intersect(&self.image.clip), dpr);
+                window.with_content_mask(Some(mask), |window| {
+                    if self.covers {
+                        self.backdrop.paint(image, theme, window);
+                    }
+                    if let Some(preview) = &self.preview {
+                        paint_image(window, image, preview.clone(), self.frame);
+                    }
+                });
             }
         });
     }
+}
+
+/// The parts of `view` that `image` leaves empty, which do not overlap.
+fn around(view: Bounds<f64>, image: Bounds<f64>) -> impl Iterator<Item = Bounds<f64>> {
+    let image = if image.is_empty() {
+        Bounds::new(view.origin, Default::default())
+    } else {
+        image
+    };
+    let part =
+        |left, top, right, bottom| Bounds::from_corners(point(left, top), point(right, bottom));
+    [
+        part(view.left(), view.top(), view.right(), image.top()),
+        part(view.left(), image.bottom(), view.right(), view.bottom()),
+        part(view.left(), image.top(), image.left(), image.bottom()),
+        part(image.right(), image.top(), view.right(), image.bottom()),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
 }
 
 impl Side {
@@ -183,6 +237,7 @@ impl Group {
         index: usize,
         span: Span,
         view: Bounds<f64>,
+        theme: AppTheme,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Option<Painting> {
@@ -218,7 +273,12 @@ impl Group {
         } else {
             self.detail_budget(index, view, span, animate)
         };
-        let keys = image.keys(source, frame, prefs, limit);
+        // Also while it is not faded, so that both ends of the slider and
+        // what lies between them use the same tiles.
+        let covers = self.overlay.mode == CompareMode::Onion
+            && self.active_overlay().is_some_and(|(_, new)| new == index);
+        let backing = covers.then(|| backdrop.backing(theme, window.scale_factor()));
+        let keys = image.keys(source, frame, prefs, backing, limit);
         let detail = &keys[..keys.len().min(limit)];
         let tiles = if detail.is_empty() {
             Vec::new()
@@ -227,6 +287,8 @@ impl Group {
         };
         self.request(index, detail, tiles.iter().all(Option::is_some), cx);
         Some(Painting {
+            view,
+            covers,
             image,
             backdrop,
             preview,
@@ -311,7 +373,7 @@ impl Group {
             move |bounds, window, cx| {
                 let view = device_bounds(bounds, window.scale_factor());
                 let painting = state.update(cx, |this, cx| {
-                    this.prepare_image(index, span, view, window, cx)
+                    this.prepare_image(index, span, view, theme, window, cx)
                 });
                 let hitbox =
                     interactive.then(|| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal));
@@ -372,13 +434,15 @@ impl Group {
                     cx.stop_propagation();
                 }),
             )
-            .on_scroll_wheel(cx.listener(
-                move |this, event: &gpui::ScrollWheelEvent, window, cx| {
+            .on_scroll(
+                cx.listener(move |this, event: &gpui::ScrollEvent, window, cx| {
                     // Zooming is the capture-phase listener's.
                     if gitcomet_ui_kit::zoom_wheel::is_zoom_wheel(&event.modifiers) {
                         return;
                     }
-                    let delta = event.delta.pixel_delta(window.line_height());
+                    let delta = event
+                        .delta
+                        .pixel_delta(window.line_height(), window.viewport_size());
                     let dpr = f64::from(window.scale_factor());
                     let delta = (
                         f64::from(f32::from(delta.x)) * dpr,
@@ -387,8 +451,8 @@ impl Group {
                     if this.pan(index, delta, cx) {
                         cx.stop_propagation();
                     }
-                },
-            ))
+                }),
+            )
             .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
                 let modifiers = &event.keystroke.modifiers;
                 if modifiers.control || modifiers.platform || modifiers.alt {

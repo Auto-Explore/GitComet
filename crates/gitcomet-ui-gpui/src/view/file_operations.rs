@@ -1,4 +1,5 @@
 use super::*;
+use crate::clipboard::FileTransferOperation;
 use gitcomet_core::filesystem::{
     Conflict, ConflictChoice, ConflictResolution, ItemOutcome, Operation, OperationId, Request,
     TransferIntent,
@@ -10,18 +11,18 @@ use std::path::{Path, PathBuf};
 mod tests;
 
 /// The clipboard's copy or move as a filesystem transfer intent.
-pub(in crate::view) fn transfer_intent(operation: gpui::FileTransferOperation) -> TransferIntent {
+pub(in crate::view) fn transfer_intent(operation: FileTransferOperation) -> TransferIntent {
     match operation {
-        gpui::FileTransferOperation::Copy => TransferIntent::Copy,
-        gpui::FileTransferOperation::Move => TransferIntent::Move,
+        FileTransferOperation::Copy => TransferIntent::Copy,
+        FileTransferOperation::Move => TransferIntent::Move,
     }
 }
 
 /// A filesystem transfer intent as the clipboard's copy or move.
-pub(in crate::view) fn transfer_operation(intent: TransferIntent) -> gpui::FileTransferOperation {
+pub(in crate::view) fn transfer_operation(intent: TransferIntent) -> FileTransferOperation {
     match intent {
-        TransferIntent::Copy => gpui::FileTransferOperation::Copy,
-        TransferIntent::Move => gpui::FileTransferOperation::Move,
+        TransferIntent::Copy => FileTransferOperation::Copy,
+        TransferIntent::Move => FileTransferOperation::Move,
     }
 }
 
@@ -170,26 +171,6 @@ pub(in crate::view) fn path_label(path: &Path) -> SharedString {
 }
 
 impl GitCometView {
-    pub(in crate::view) fn submit_filesystem_drop(
-        &mut self,
-        request: Request,
-        transfer: gpui::FileDropTransfer,
-        completion_intent: gitcomet_core::filesystem::TransferIntent,
-        window: &mut Window,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        self.file_operations.pastes.insert(
-            request.logical_id,
-            crate::clipboard::PasteReceipt::from_drop(
-                request.operation.sources().to_vec(),
-                transfer,
-                transfer_operation(completion_intent),
-                service_identity,
-            ),
-        );
-        self.submit_filesystem_operation(request, None, window, cx);
-    }
-
     pub(in crate::view) fn cancel_filesystem_operations(&mut self, cx: &mut gpui::Context<Self>) {
         let operations = &mut self.file_operations;
         for (request, _) in operations.requests.values() {

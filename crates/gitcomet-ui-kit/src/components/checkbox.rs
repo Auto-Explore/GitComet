@@ -101,6 +101,7 @@ pub fn checkbox(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{TestWindows as _, VisualTestContext};
     use crate::test_support::{assert_color_close, painted_control_quads, redraw, solid_color};
 
     struct Boxes {
@@ -138,11 +139,11 @@ mod tests {
         }
     }
 
-    fn box_fill(cx: &mut gpui::VisualTestContext, selector: &'static str) -> Option<gpui::Rgba> {
+    fn box_fill(cx: &mut VisualTestContext, selector: &'static str) -> Option<gpui::Rgba> {
         painted_control_quads(cx, selector)
             .first()
             .and_then(|(fill, _)| solid_color(fill))
-            .filter(|fill| fill.alpha > 0.0)
+            .filter(|fill| fill.a > 0.0)
     }
 
     #[gpui::test]
@@ -150,7 +151,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let theme = AppTheme::gitcomet_dark();
-        let (_view, cx) = cx.add_window_view(|_, _| Boxes { theme });
+        let (_view, cx) = cx.open_view(|_, _| Boxes { theme });
         redraw(cx);
         let accent = theme.colors.accent.solid;
 
@@ -168,7 +169,7 @@ mod tests {
     #[gpui::test]
     fn a_bare_checkbox_is_no_wider_than_its_box_and_padding(cx: &mut gpui::TestAppContext) {
         let theme = AppTheme::gitcomet_dark();
-        let (_view, cx) = cx.add_window_view(|_, _| Boxes { theme });
+        let (_view, cx) = cx.open_view(|_, _| Boxes { theme });
         redraw(cx);
         let bare = cx.debug_bounds("bare").unwrap().size.width;
         let labelled = cx.debug_bounds("clear").unwrap().size.width;

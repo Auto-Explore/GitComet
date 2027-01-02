@@ -42,7 +42,9 @@ fn operation_menu_dismissal_clears_invoker_and_restores_focus_consistently(
                     "all operation menus restore their source"
                 );
                 assert_eq!(view.read(app).active_context_menu_invoker, None);
-                assert!(!crate::view::tooltip::tooltips_suppressed_by_overlay(app));
+                assert!(!crate::view::tooltip::tooltips_suppressed_by_overlay(
+                    window, app
+                ));
             });
         }
     }
@@ -71,12 +73,14 @@ fn replacing_menu_in_one_update_publishes_only_the_current_invoker(cx: &mut gpui
         });
     });
     cx.run_until_parked();
-    cx.update(|_, app| {
+    cx.update(|window, app| {
         assert_eq!(
             view.read(app).active_context_menu_invoker.as_deref(),
             Some("pull")
         );
-        assert!(crate::view::tooltip::tooltips_suppressed_by_overlay(app));
+        assert!(crate::view::tooltip::tooltips_suppressed_by_overlay(
+            window, app
+        ));
     });
     cx.update(|window, app| {
         view.update(app, |view, cx| {
@@ -106,14 +110,18 @@ fn inline_prompt_dismissal_releases_tooltip_suppression(cx: &mut gpui::TestAppCo
     });
     cx.run_until_parked();
     crate::test_support::refresh_and_draw(cx);
-    cx.update(|_, app| assert!(crate::view::tooltip::tooltips_suppressed_by_overlay(app)));
+    cx.update(|window, app| {
+        assert!(crate::view::tooltip::tooltips_suppressed_by_overlay(
+            window, app
+        ))
+    });
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    cx.update(|_, app| {
+    cx.update(|window, app| {
         assert!(!view.read(app).popover_host.read(app).is_open());
         assert_eq!(view.read(app).active_context_menu_invoker, None);
         assert!(
-            !crate::view::tooltip::tooltips_suppressed_by_overlay(app),
+            !crate::view::tooltip::tooltips_suppressed_by_overlay(window, app),
             "closing the prompt must let subsequent tooltips render"
         );
     });

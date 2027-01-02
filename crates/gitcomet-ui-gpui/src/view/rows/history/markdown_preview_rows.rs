@@ -171,14 +171,6 @@ impl gpui::Element for MarkdownPreviewSharedHighlightsText {
     }
 }
 
-impl gpui::IntoElement for MarkdownPreviewSharedHighlightsText {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 /// Map a `row.text` byte range onto the tab-expanded text that is painted.
 ///
 /// Styled preview text expands every tab to its tab stop
@@ -224,7 +216,12 @@ impl MarkdownPreviewImageSource {
     pub(in crate::view) fn to_resource(&self) -> gpui::Resource {
         match self {
             Self::File(path) => gpui::Resource::from(path.clone()),
-            Self::Remote(url) => gpui::Resource::Uri(gpui::SharedUri::from(url.to_string())),
+            Self::Remote(url) => {
+                // GPUI asks for the address as it is written, so what a
+                // document leaves unescaped, such as a space, is escaped here.
+                let url = url::Url::parse(url).map_or_else(|_| url.to_string(), String::from);
+                gpui::Resource::Uri(gpui::SharedUri::from(url))
+            }
         }
     }
 }
@@ -631,7 +628,7 @@ fn markdown_preview_hovered_link_styled_text(
 fn markdown_preview_link_hover_underline(theme: AppTheme) -> gpui::UnderlineStyle {
     gpui::UnderlineStyle {
         thickness: px(1.0),
-        color: Some(theme.colors.accent.foreground.into_color()),
+        color: Some(theme.colors.accent.foreground.into()),
         wavy: false,
     }
 }
@@ -1186,40 +1183,22 @@ pub(in crate::view) fn markdown_preview_image_reason(
     }
 }
 
-/// Pictures a frame drew. `gpui` wakes only the first view that asked for an
-/// image, so the pane waits on the ones it draws itself.
-#[derive(Clone, Default)]
-pub(in crate::view) struct MarkdownDrawnPictures(
-    std::rc::Rc<std::cell::RefCell<Vec<gpui::Resource>>>,
-);
-
-impl MarkdownDrawnPictures {
-    pub(in crate::view) fn take(&self) -> Vec<gpui::Resource> {
-        std::mem::take(&mut self.0.borrow_mut())
-    }
-}
-
 /// What drawing a document's pictures takes besides the document.
 #[derive(Clone, Copy)]
 pub(in crate::view) struct MarkdownPictureContext<'a> {
     pub(in crate::view) image_root: Option<&'a MarkdownImageRoot>,
     pub(in crate::view) picture_sizes: &'a MarkdownPreviewPictureSizes,
     pub(in crate::view) remote_image_access: &'a MarkdownRemoteImageAccess,
-    /// Where drawn pictures are listed, when something waits on them.
-    pub(in crate::view) drawn: Option<&'a MarkdownDrawnPictures>,
 }
 
 impl MarkdownPictureContext<'_> {
-    /// As [`markdown_preview_resolved_picture`], listing the picture as drawn.
+    /// The element for `source`, unless the document may not show it.
     fn resolved_picture(
         &self,
         source: &str,
         id: gpui::ElementId,
     ) -> Option<gpui::Stateful<gpui::Img>> {
         let source = markdown_preview_image_source(self.image_root, source)?;
-        if let Some(drawn) = self.drawn {
-            drawn.0.borrow_mut().push(source.to_resource());
-        }
         Some(markdown_preview_image_element(source, id))
     }
 }
@@ -1353,26 +1332,26 @@ pub(in crate::view) fn markdown_preview_inline_highlight(
             ..gpui::HighlightStyle::default()
         },
         MarkdownInlineStyle::Code => gpui::HighlightStyle {
-            background_color: Some(markdown_preview_code_background(theme).into_color()),
+            background_color: Some(markdown_preview_code_background(theme).into()),
             ..gpui::HighlightStyle::default()
         },
         MarkdownInlineStyle::Strikethrough => gpui::HighlightStyle {
-            color: Some(theme.colors.foreground.secondary.into_color()),
+            color: Some(theme.colors.foreground.secondary.into()),
             strikethrough: Some(gpui::StrikethroughStyle {
                 thickness: px(1.0),
-                color: Some(theme.colors.foreground.secondary.into_color()),
+                color: Some(theme.colors.foreground.secondary.into()),
             }),
             ..gpui::HighlightStyle::default()
         },
         // Underlined only on hover; see `markdown_preview_hovered_link_styled_text`.
         MarkdownInlineStyle::Link => gpui::HighlightStyle {
-            color: Some(theme.colors.accent.foreground.into_color()),
+            color: Some(theme.colors.accent.foreground.into()),
             ..gpui::HighlightStyle::default()
         },
         MarkdownInlineStyle::Underline => gpui::HighlightStyle {
             underline: Some(gpui::UnderlineStyle {
                 thickness: px(1.0),
-                color: Some(theme.colors.foreground.primary.into_color()),
+                color: Some(theme.colors.foreground.primary.into()),
                 wavy: false,
             }),
             ..gpui::HighlightStyle::default()

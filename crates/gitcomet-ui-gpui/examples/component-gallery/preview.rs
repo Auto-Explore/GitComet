@@ -1,10 +1,11 @@
 use gitcomet_ui_kit::{
-    components::*, theme::AppTheme, tooltip_host::TooltipHost, ui_scale::UiScale,
+    components::*, paint_hook::on_paint, theme::AppTheme, tooltip_host::TooltipHost,
+    ui_scale::UiScale,
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, Context, Div, FontWeight, MouseDownEvent, Pixels, ScrollHandle,
-    SharedString, Window, anchored, deferred, div, point, px,
+    AnyElement, Bounds, Context, Div, FontWeight, MouseDownEvent, MouseMoveEvent, Pixels,
+    ScrollHandle, SharedString, Window, anchored, deferred, div, point, px,
 };
 
 pub fn dismiss_on_escape<V: 'static>(
@@ -94,11 +95,13 @@ pub fn with_tooltips(content: Div, host: &gpui::Entity<TooltipHost>) -> Div {
     let tooltip = host.clone();
     content
         .child(deferred(host.clone()).priority(2))
-        .on_mouse_move_all(move |event, phase, _, _, cx| {
-            if phase == gpui::DispatchPhase::Capture {
-                tooltip.update(cx, |host, cx| host.on_mouse_moved(event.position, cx));
-            }
-        })
+        .child(on_paint(move |_, window, _| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    tooltip.update(cx, |host, cx| host.on_mouse_moved(event.position, cx));
+                }
+            });
+        }))
 }
 
 pub fn input(

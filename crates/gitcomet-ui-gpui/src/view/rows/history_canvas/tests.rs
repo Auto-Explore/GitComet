@@ -1,5 +1,6 @@
 use super::*;
 use crate::theme::contrast_ratio;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 use std::rc::Rc;
 
 fn test_row_visual(theme: AppTheme) -> HistoryRowVisual {
@@ -131,7 +132,7 @@ impl Render for InitialsCacheTestView {
 
 #[gpui::test]
 fn history_initials_animation_reuses_shaped_text(cx: &mut gpui::TestAppContext) {
-    let (_, cx) = cx.add_window_view(|_, _| InitialsCacheTestView);
+    let (_, cx) = cx.open_view(|_, _| InitialsCacheTestView);
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -142,7 +143,7 @@ fn inline_history_refs_fit_the_budget_and_only_use_their_actual_width(
     cx: &mut gpui::TestAppContext,
 ) {
     let painted = Rc::new(std::cell::Cell::new(None));
-    let (view, cx) = cx.add_window_view(|_, _| RefChipsTestView {
+    let (view, cx) = cx.open_view(|_, _| RefChipsTestView {
         percent: 100,
         painted: painted.clone(),
     });
@@ -487,8 +488,11 @@ fn chip_labels_give_up_the_ref_path_before_the_name_after_the_last_slash(
                     text.to_owned().into(),
                     font_size,
                     &[style.to_run(text.len())],
+                    None,
                 )
                 .width
+                // A little room, as the width of a text's end is a rounded difference.
+                + px(0.01)
         };
         let label = |text: &str, max_width: Pixels, window: &mut Window| {
             let text: SharedString = text.to_owned().into();
@@ -542,7 +546,7 @@ fn chip_labels_give_up_the_ref_path_before_the_name_after_the_last_slash(
 fn highlighted_arabic_truncates_to_fitting_clusters(cx: &mut gpui::TestAppContext) {
     crate::kit::test_support::use_real_text_backend_with_startup_font(cx);
     cx.update(|app| crate::bundled_fonts::register_after_first_frame(app).unwrap());
-    let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+    let (_, cx) = cx.open_view(|_, _| gpui::Empty);
     cx.update(|window, app| {
         let font = crate::font_preferences::current_ui_font(app);
         let style = gpui::TextStyle {
@@ -571,9 +575,13 @@ fn highlighted_arabic_truncates_to_fitting_clusters(cx: &mut gpui::TestAppContex
         };
         let full = shape(window, px(500.0));
         assert_eq!(full.text, text);
-        assert_eq!(
-            full.visual_lines[0].direction,
-            gpui::ResolvedDirection::RightToLeft
+        let ends = [
+            full.runs.first().unwrap().glyphs.first().unwrap(),
+            full.runs.last().unwrap().glyphs.last().unwrap(),
+        ];
+        assert!(
+            ends[0].index > ends[1].index,
+            "the line runs from right to left"
         );
         for width in [px(22.0), px(34.0), px(46.0), full.width - px(1.0)] {
             let cut = shape(window, width);
@@ -582,7 +590,7 @@ fn highlighted_arabic_truncates_to_fitting_clusters(cx: &mut gpui::TestAppContex
             assert!(text.starts_with(prefix));
             assert!(!text[prefix.len()..].starts_with(['\u{64e}', '\u{64f}', '\u{651}']));
             assert!(
-                cut.paint_fragments
+                cut.runs
                     .iter()
                     .flat_map(|run| run.glyphs.iter())
                     .all(|glyph| glyph.id != gpui::GlyphId(0))
@@ -1038,17 +1046,11 @@ fn summary_stays_body_text_on_rows_that_do_not_carry_the_selected_branch() {
 fn commits_related_to_the_selection_go_to_full_contrast() {
     let dark = AppTheme::gitcomet_dark();
     let on_chain = history_summary_color(dark, false, Some(true));
-    assert_eq!(
-        (on_chain.red, on_chain.green, on_chain.blue),
-        (1.0, 1.0, 1.0)
-    );
+    assert_eq!((on_chain.r, on_chain.g, on_chain.b), (1.0, 1.0, 1.0));
 
     let light = AppTheme::gitcomet_light();
     let on_chain = history_summary_color(light, false, Some(true));
-    assert_eq!(
-        (on_chain.red, on_chain.green, on_chain.blue),
-        (0.0, 0.0, 0.0)
-    );
+    assert_eq!((on_chain.r, on_chain.g, on_chain.b), (0.0, 0.0, 0.0));
 
     for theme in [dark, light] {
         let on_chain = history_summary_color(theme, false, Some(true));
@@ -1120,8 +1122,8 @@ fn selected_branch_tip_summary_is_brighter_than_body_text() {
         let plain = history_summary_color(theme, false, None);
         let tip = history_summary_color(theme, true, None);
         assert_ne!(
-            (plain.red, plain.green, plain.blue, plain.alpha),
-            (tip.red, tip.green, tip.blue, tip.alpha),
+            (plain.r, plain.g, plain.b, plain.a),
+            (tip.r, tip.g, tip.b, tip.a),
             "the revealed branch tip's summary must not reuse the body text color"
         );
         // Dark themes lift toward white, light themes toward black; either
@@ -1257,7 +1259,7 @@ fn chip_foregrounds_fit_every_lane_and_custom_theme_surface() {
                 };
                 for open in [false, true] {
                     let visual = history_chip_visual(theme, row, HistoryChipStyleKind::Tag, open);
-                    assert_eq!(visual.bg.alpha, 1.0);
+                    assert_eq!(visual.bg.a, 1.0);
                     if open {
                         assert!(contrast_ratio(visual.text, visual.bg) >= 4.5);
                     } else {
@@ -1500,7 +1502,7 @@ impl Render for SyncChipsTestView {
 #[gpui::test]
 fn sync_counts_take_their_room_before_the_name_truncates(cx: &mut gpui::TestAppContext) {
     let checked = Rc::new(std::cell::Cell::new(false));
-    let (_view, cx) = cx.add_window_view({
+    let (_view, cx) = cx.open_view({
         let checked = checked.clone();
         |_, _| SyncChipsTestView { checked }
     });

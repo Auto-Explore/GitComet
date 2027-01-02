@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gpui::{Bounds, Pixels};
 
 /// The scrollbar thumb as painted: the 6px-wide bar in the gutter beside the map.
@@ -7,8 +8,7 @@ fn painted_thumb(cx: &mut VisualTestContext) -> Bounds<Pixels> {
     cx.update(|window, app| {
         let _ = window.draw(app);
         let scale = window.scale_factor();
-        let thumbs = window
-            .painted_quads()
+        let thumbs = gitcomet_ui_kit::test_support::painted_quads(window)
             .into_iter()
             .filter(|quad| {
                 let x = quad.bounds.left().0 / scale;

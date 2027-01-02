@@ -191,12 +191,7 @@ impl SettingsWindowView {
         cx.notify();
     }
 
-    fn reveal_group_editor(
-        &mut self,
-        info: &gpui::InteractivityPrepaint,
-        window: &mut Window,
-        _: &mut Context<Self>,
-    ) {
+    fn reveal_group_editor(&mut self, row: gpui::Bounds<gpui::Pixels>, window: &mut Window) {
         let Some(editor) = &mut self.tab_group_editor else {
             return;
         };
@@ -204,9 +199,9 @@ impl SettingsWindowView {
             return;
         }
         let viewport = self.settings_window_scroll.bounds();
-        if info.bounds.top() < viewport.top() || info.bounds.bottom() > viewport.bottom() {
+        if row.top() < viewport.top() || row.bottom() > viewport.bottom() {
             let mut offset = self.settings_window_scroll.offset();
-            offset.y += viewport.center().y - info.bounds.center().y;
+            offset.y += viewport.center().y - row.center().y;
             self.settings_window_scroll.set_offset(offset);
             window.request_animation_frame();
         }
@@ -268,25 +263,35 @@ impl SettingsWindowView {
                 .as_ref()
                 .filter(|editor| editor.key == key)
             {
-                row =
-                    row.on_prepaint(cx.listener(Self::reveal_group_editor))
-                        .child(info.child(editor.input.clone()).child(detail))
-                        .child(
-                            components::Button::new("workspace_tab_group_cancel", "Cancel")
-                                .on_click(theme, cx, |this, _, _, cx| {
-                                    this.tab_group_editor = None;
-                                    cx.notify();
-                                }),
-                        )
-                        .child(
-                            components::Button::new("workspace_tab_group_save", "Save")
-                                .style(components::ButtonStyle::Filled)
-                                .disabled_when(
-                                    editor.input.read(cx).text().trim() == name.unwrap_or_default(),
-                                    "The group name has not changed.",
-                                )
-                                .on_click(theme, cx, |this, _, _, cx| this.save_group_name(cx)),
-                        );
+                let view = cx.weak_entity();
+                row = row
+                    .child(gitcomet_ui_kit::paint_hook::on_prepaint(
+                        move |bounds, window, cx| {
+                            let _ = view.update(cx, |this, _| {
+                                this.reveal_group_editor(bounds, window);
+                            });
+                        },
+                    ))
+                    .child(info.child(editor.input.clone()).child(detail))
+                    .child(
+                        components::Button::new("workspace_tab_group_cancel", "Cancel").on_click(
+                            theme,
+                            cx,
+                            |this, _, _, cx| {
+                                this.tab_group_editor = None;
+                                cx.notify();
+                            },
+                        ),
+                    )
+                    .child(
+                        components::Button::new("workspace_tab_group_save", "Save")
+                            .style(components::ButtonStyle::Filled)
+                            .disabled_when(
+                                editor.input.read(cx).text().trim() == name.unwrap_or_default(),
+                                "The group name has not changed.",
+                            )
+                            .on_click(theme, cx, |this, _, _, cx| this.save_group_name(cx)),
+                    );
             } else {
                 let id = workspace.id;
                 let label = name

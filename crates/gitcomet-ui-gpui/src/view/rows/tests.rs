@@ -124,7 +124,7 @@ fn explorer_rows_tint_ignored_over_hidden_and_never_like_hover() {
         // Hover moves the chrome toward the text colour; a hidden row must
         // move it the other way.
         let chrome = theme.colors.surface.chrome;
-        let lightness = |c: gpui::Rgba| c.red + c.green + c.blue;
+        let lightness = |c: gpui::Rgba| c.r + c.g + c.b;
         let hovered = composite_over(chrome, theme.hover_overlay());
         let washed = composite_over(chrome, hidden);
         assert!(
@@ -158,37 +158,37 @@ fn added_deleted_and_renamed_rows_go_untinted_and_color_icon_background() {
         for added in [FileStatusKind::Untracked, FileStatusKind::Added] {
             let bg = file_row_icon_background(added, &theme).expect("added icon background");
             assert_eq!(
-                (bg.red, bg.green, bg.blue),
+                (bg.r, bg.g, bg.b),
                 (
-                    theme.colors.status.success.foreground.red,
-                    theme.colors.status.success.foreground.green,
-                    theme.colors.status.success.foreground.blue,
+                    theme.colors.status.success.foreground.r,
+                    theme.colors.status.success.foreground.g,
+                    theme.colors.status.success.foreground.b,
                 ),
             );
-            assert!(bg.alpha > 0.0 && bg.alpha < 1.0);
+            assert!(bg.a > 0.0 && bg.a < 1.0);
         }
         let removed_bg = file_row_icon_background(FileStatusKind::Deleted, &theme)
             .expect("removed icon background");
         assert_eq!(
-            (removed_bg.red, removed_bg.green, removed_bg.blue),
+            (removed_bg.r, removed_bg.g, removed_bg.b),
             (
-                theme.colors.status.danger.foreground.red,
-                theme.colors.status.danger.foreground.green,
-                theme.colors.status.danger.foreground.blue,
+                theme.colors.status.danger.foreground.r,
+                theme.colors.status.danger.foreground.g,
+                theme.colors.status.danger.foreground.b,
             ),
         );
-        assert!(removed_bg.alpha > 0.0 && removed_bg.alpha < 1.0);
+        assert!(removed_bg.a > 0.0 && removed_bg.a < 1.0);
         let renamed_bg = file_row_icon_background(FileStatusKind::Renamed, &theme)
             .expect("renamed icon background");
         assert_eq!(
-            (renamed_bg.red, renamed_bg.green, renamed_bg.blue),
+            (renamed_bg.r, renamed_bg.g, renamed_bg.b),
             (
-                theme.colors.accent.foreground.red,
-                theme.colors.accent.foreground.green,
-                theme.colors.accent.foreground.blue,
+                theme.colors.accent.foreground.r,
+                theme.colors.accent.foreground.g,
+                theme.colors.accent.foreground.b,
             ),
         );
-        assert!(renamed_bg.alpha > 0.0 && renamed_bg.alpha < 1.0);
+        assert!(renamed_bg.a > 0.0 && renamed_bg.a < 1.0);
         for none_kind in [FileStatusKind::Modified, FileStatusKind::Conflicted] {
             assert_eq!(file_row_icon_background(none_kind, &theme), None);
         }
@@ -203,7 +203,7 @@ fn every_tint_is_translucent_and_leaves_hover_visible() {
     let kind = FileStatusKind::Conflicted;
     for theme in bundled_themes() {
         let tint = file_kind_row_tint(kind, &theme).expect("tinted kind");
-        assert!(tint.alpha < 1.0, "{kind:?} tint must stay translucent");
+        assert!(tint.a < 1.0, "{kind:?} tint must stay translucent");
 
         let resting = tinted_row_bg(theme.colors.surface.canvas, Some(tint));
         let hovered = tinted_row_bg(theme.colors.interaction.hover_background, Some(tint));
@@ -225,7 +225,12 @@ fn file_row_interactions_support_translucent_canvases() {
     for base_theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
         for alpha in [0.0, 0.5, 1.0] {
             let mut theme = base_theme;
-            theme.colors.surface.canvas = gpui::Rgba::new(0.2, 0.4, 0.6, alpha);
+            theme.colors.surface.canvas = gpui::Rgba {
+                r: 0.2,
+                g: 0.4,
+                b: 0.6,
+                a: alpha,
+            };
             let canvas = composite_over(
                 base_theme.colors.surface.canvas,
                 theme.colors.surface.canvas,
@@ -258,11 +263,11 @@ fn file_row_interactions_support_translucent_canvases() {
                         };
                         let expected =
                             overlay.map_or(surface, |color| composite_over(surface, color));
-                        assert_eq!(actual.alpha, 1.0);
+                        assert_eq!(actual.a, 1.0);
                         for (actual, expected) in [
-                            (actual.red, expected.red),
-                            (actual.green, expected.green),
-                            (actual.blue, expected.blue),
+                            (actual.r, expected.r),
+                            (actual.g, expected.g),
+                            (actual.b, expected.b),
                         ] {
                             assert!(
                                 (actual - expected).abs() < 1e-6,
@@ -285,7 +290,7 @@ fn file_row_badges_preserve_selection_and_tint_through_hover_and_press() {
         let selected =
             FileRowInteraction::new(theme, Some(tint), true, false).badge_disc("row".into());
         let plain = FileRowInteraction::new(theme, None, true, false).badge_disc("row".into());
-        assert_eq!(selected.resting.alpha, 1.0);
+        assert_eq!(selected.resting.a, 1.0);
         assert_ne!(
             selected.resting, plain.resting,
             "change-kind tint survives selection"

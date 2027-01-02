@@ -2,7 +2,7 @@ mod curves;
 
 use super::*;
 use curves::HalfRow;
-use gpui::{App, Bounds, PaintQuad, Pixels, Window, point, px, size};
+use gpui::{App, Bounds, Pixels, Window, point, px, size};
 use smallvec::SmallVec;
 
 /// Keep the last winner for each displayed geometry, visiting the selected
@@ -148,9 +148,6 @@ pub(super) fn paint_history_graph(
     if row.lanes_now.is_empty() {
         return;
     }
-
-    let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
-    let scaled_px = ui_scale::scaler(scale);
 
     let (y_top, y_center, y_bottom) = grid.row_ys(bounds);
 
@@ -334,14 +331,8 @@ pub(super) fn paint_history_graph(
 
     // Within one paint layer gpui draws all quads before any path, so the
     // node (a quad) would sit under the lane lines no matter the call
-    // order. A nested layer gives the node a strictly higher draw order;
-    // its bounds include the author disc and its soft selection glow.
-    let node_layer_half = radius + scaled_px(8.0);
-    let node_layer_bounds = Bounds::new(
-        point(left + node_x - node_layer_half, y_center - node_layer_half),
-        size(node_layer_half * 2.0, node_layer_half * 2.0),
-    );
-    window.paint_layer(node_layer_bounds, |window| {
+    // order. A nested layer gives the node a strictly higher draw order.
+    window.paint_layer(|window| {
         super::history_node::paint_selection_glow(
             theme,
             node_bounds,
@@ -398,17 +389,17 @@ pub(super) fn paint_graph_fade(
         return;
     }
     let fade_w = graph_bounds.size.width.min(fade_width);
-    window.paint_quad(
-        PaintQuad::new(Bounds::new(
+    window.paint_quad(gpui::fill(
+        Bounds::new(
             point(graph_bounds.right() - fade_w, graph_bounds.top()),
             size(fade_w, graph_bounds.size.height),
-        ))
-        .background(gpui::linear_gradient(
+        ),
+        gpui::linear_gradient(
             90.0,
             gpui::linear_color_stop(with_alpha(color, 0.0), 0.0),
             gpui::linear_color_stop(with_alpha(color, opacity), 1.0),
-        )),
-    );
+        ),
+    ));
 }
 
 /// The worktree above can share a commit with another branch. Carry its
@@ -937,9 +928,9 @@ fn snap_to_device(value: Pixels, scale_factor: f32) -> Pixels {
     px((device.abs() - 0.5).ceil().copysign(device) / scale_factor)
 }
 
-/// A straight vertical run of a lane. A quad rather than a tessellated path:
-/// it is the same rectangle a butt-capped stroke yields, without lyon's per-path
-/// buffers, and verticals are most of what a row draws. Quads paint under any
+/// A straight vertical run of a lane. A quad rather than a path: it is the same
+/// rectangle a butt-capped stroke yields, without a path's outline and curve
+/// tiles, and verticals are most of what a row draws. Quads paint under any
 /// path in the layer, so only a curve can now cover a straight run.
 pub(super) fn paint_vertical_segment(
     x: Pixels,
@@ -950,13 +941,13 @@ pub(super) fn paint_vertical_segment(
     window: &mut Window,
 ) {
     gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintSegmentQuad);
-    window.paint_quad(
-        PaintQuad::new(Bounds::new(
+    window.paint_quad(gpui::fill(
+        Bounds::new(
             point(x - stroke_width * 0.5, y_from),
             size(stroke_width, y_to - y_from),
-        ))
-        .background(color),
-    );
+        ),
+        color,
+    ));
 }
 
 pub(super) fn paint_lane_vertical(
@@ -983,10 +974,10 @@ pub(super) fn paint_lane_vertical(
     }
 }
 
-/// Pixel-aligned straight connectors are rectangles. Avoid a path scratch
-/// texture and rasterization/compositing passes for these ordinary lane exits.
-/// Fractional edges, clipped strokes and nearly collinear connectors retain
-/// the original path so their MSAA coverage and endpoints stay unchanged.
+/// Pixel-aligned straight connectors are rectangles, so these ordinary lane
+/// exits skip a path's outline and curve tiles. Fractional edges, clipped
+/// strokes and nearly collinear connectors stay paths, which keep their exact
+/// coverage and endpoints.
 pub(super) fn paint_straight_connector(
     from: gpui::Point<Pixels>,
     to: gpui::Point<Pixels>,
@@ -1018,18 +1009,15 @@ pub(super) fn paint_straight_connector(
     let mask = window.content_mask();
     if let Some(bounds) = bounds.filter(|bounds| {
         // Paths preserve fractional clip coverage; quads snap their masks.
-        // Keep that behavior when a connector reaches a clip or fade edge.
+        // Keep that behavior when a connector reaches a clip edge.
         bounds.intersect(&mask.bounds) == *bounds
-            && mask.fade_out == gpui::Edges::default()
             && [bounds.left(), bounds.right(), bounds.top(), bounds.bottom()]
                 .into_iter()
                 .all(aligned)
     }) {
         gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintSegmentQuad);
         // Its own layer keeps the stroke's painter order, as a path's would.
-        window.paint_layer(bounds, |window| {
-            window.paint_quad(PaintQuad::new(bounds).background(color))
-        });
+        window.paint_layer(|window| window.paint_quad(gpui::fill(bounds, color)));
     } else {
         let mut path = gpui::PathBuilder::stroke(width);
         path.move_to(from);
@@ -1114,13 +1102,12 @@ pub(super) fn paint_uncommitted_node(
     window: &mut Window,
 ) {
     let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
-    let scaled_px = ui_scale::scaler(scale);
     let diameter = grid.icon_diameter(scale);
     let disc = Bounds::new(
         point(center.x - diameter * 0.5, center.y - diameter * 0.5),
         size(diameter, diameter),
     );
-    window.paint_layer(disc.dilate(scaled_px(8.0)), |window| {
+    window.paint_layer(|window| {
         super::history_node::paint_selection_glow(
             theme,
             disc,

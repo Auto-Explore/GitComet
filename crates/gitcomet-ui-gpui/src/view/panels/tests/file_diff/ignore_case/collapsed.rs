@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn collapsed_mixed_hunk_omits_ignored_lines_and_keeps_real_line_numbers(
@@ -68,11 +69,7 @@ fn case_only_query() -> (String, String, String) {
     )
 }
 
-fn click_control(
-    cx: &mut gpui::VisualTestContext,
-    selector: &'static str,
-    button: gpui::MouseButton,
-) {
+fn click_control(cx: &mut VisualTestContext, selector: &'static str, button: gpui::MouseButton) {
     let pos = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector}"))

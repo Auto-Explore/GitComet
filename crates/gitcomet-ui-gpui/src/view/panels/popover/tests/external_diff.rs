@@ -10,6 +10,7 @@ use gitcomet_core::services::CancellationToken;
 use gitcomet_git_gix::{GixBackend, open_test_repo_with_trusted_config};
 use gitcomet_state::model::{Loadable, RepoId};
 use gitcomet_state::store::AppStore;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -21,7 +22,7 @@ fn launch_staged_rename<'a>(
 ) -> (
     tempfile::TempDir,
     gpui::Entity<GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
 ) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -76,7 +77,7 @@ fn status_window<'a>(
     repo_id: RepoId,
     backend: Arc<dyn gitcomet_core::services::GitRepository>,
     status: gitcomet_core::domain::RepoStatus,
-) -> (gpui::Entity<GitCometView>, &'a mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &'a mut VisualTestContext) {
     let mut repo = opening_repo_state(repo_id, root);
     repo.open = Loadable::Ready(());
     repo.repository_mode = Some(RepositoryMode::WorkingTree);
@@ -242,7 +243,7 @@ fn no_git_tool_or_override_warns_and_opens_diff_settings(cx: &mut gpui::TestAppC
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("Settings window")
     });
-    let mut settings = gpui::VisualTestContext::from_window(settings.into(), cx);
+    let mut settings = VisualTestContext::from_window(settings.into(), cx);
     settings.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -260,7 +261,7 @@ fn launch_conflict<'a>(
 ) -> (
     tempfile::TempDir,
     gpui::Entity<GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
 ) {
     use crate::view::test_support::{apply_state_snapshot_for_test, drain_store_worker};
 
@@ -376,7 +377,7 @@ fn external_merge_without_a_tool_opens_diff_settings(cx: &mut gpui::TestAppConte
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("Settings window")
     });
-    let mut settings = gpui::VisualTestContext::from_window(settings.into(), cx);
+    let mut settings = VisualTestContext::from_window(settings.into(), cx);
     settings.update(|window, app| {
         let _ = window.draw(app);
     });

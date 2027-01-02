@@ -78,6 +78,7 @@ impl StartupReadiness {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gitcomet_ui_kit::test_support::TestWindows as _;
     use std::cell::Cell;
 
     #[test]
@@ -129,8 +130,8 @@ mod tests {
         cx.update(|cx| readiness.watch(cx));
         cx.run_until_parked();
         assert!(!notified.get());
-        let _window = cx.add_empty_window();
-        cx.executor().advance_clock(Duration::from_millis(25));
+        let _window = cx.open_empty_window();
+        cx.advance_clock(Duration::from_millis(25));
         cx.run_until_parked();
         assert!(notified.get());
         assert!(readiness.result().is_ok());

@@ -12,7 +12,11 @@ impl TextInput {
         window: &mut Window,
         _: &mut Context<Self>,
     ) {
+        // Only macOS has one.
+        #[cfg(target_os = "macos")]
         window.show_character_palette();
+        #[cfg(not(target_os = "macos"))]
+        let _ = window;
     }
 
     pub(super) fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {

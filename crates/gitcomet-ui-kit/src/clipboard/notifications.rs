@@ -1,5 +1,5 @@
 use crate::components::ToastKind;
-use gpui::{App, Context, Entity, WindowId, context::AppContextEntity};
+use gpui::{App, AppContext as _, Context, Entity, WindowId};
 
 struct Notifications(Entity<Clipboard>);
 crate::global_state!(Notifications);
@@ -18,7 +18,7 @@ pub fn on_clipboard_notification<T: 'static>(
     cx: &mut Context<T>,
     show: impl Fn(&mut T, ToastKind, String, &mut Context<T>) + 'static,
 ) {
-    let clipboard = if let Some(notifications) = cx.try_read_global::<Notifications>() {
+    let clipboard = if let Some(notifications) = cx.try_global::<Notifications>() {
         notifications.0.clone()
     } else {
         let clipboard = cx.new(|_| Clipboard);
@@ -34,7 +34,7 @@ pub fn on_clipboard_notification<T: 'static>(
 }
 
 pub(super) fn report(window: WindowId, copied: bool, success: String, cx: &mut App) {
-    let Some(notifications) = cx.try_read_global::<Notifications>() else {
+    let Some(notifications) = cx.try_global::<Notifications>() else {
         return;
     };
     let clipboard = notifications.0.clone();
@@ -46,23 +46,23 @@ pub(super) fn report(window: WindowId, copied: bool, success: String, cx: &mut A
             "Could not write to the clipboard.".to_owned(),
         )
     };
-    cx.emit(
-        &clipboard,
-        Notice {
+    clipboard.update(cx, |_, cx| {
+        cx.emit(Notice {
             window,
             kind,
             message,
-        },
-    );
+        })
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::{ToastKind, on_clipboard_notification};
     use crate::clipboard::{
-        CopySource, FILE_CLIPBOARD, copy_selected_text, copy_text, files_revision, read_text,
-        write_files, write_text, write_text_with,
+        CopySource, FileTransferOperation, copy_selected_text, copy_text, files_revision,
+        read_files, read_text, write_files, write_text, write_text_with,
     };
+    use crate::test_support::TestWindows as _;
     use gpui::{Context, Render, TestAppContext, Window};
 
     #[derive(Default)]
@@ -90,8 +90,8 @@ mod tests {
     #[gpui::test]
     fn only_the_initiating_window_confirms_each_user_copy(cx: &mut TestAppContext) {
         let mut other = cx.clone();
-        let (first, left) = cx.add_window_view(Receiver::new);
-        let (second, right) = other.add_window_view(Receiver::new);
+        let (first, left) = cx.open_view(Receiver::new);
+        let (second, right) = other.open_view(Receiver::new);
         left.update(|window, app| {
             let id = window.window_handle().window_id();
             for subject in ["Branch name", "Absolute path"] {
@@ -125,9 +125,9 @@ mod tests {
     fn a_delayed_wayland_copy_requires_focus_at_completion(cx: &mut TestAppContext) {
         use crate::clipboard::{ClipboardSnapshot, snapshot};
 
-        let (receiver, cx) = cx.add_window_view(Receiver::new);
+        let (receiver, cx) = cx.open_view(Receiver::new);
         let pending = cx.update(|window, app| {
-            window.activate();
+            window.activate_window();
             ClipboardSnapshot {
                 requires_focus: true,
                 ..snapshot(app)
@@ -159,7 +159,7 @@ mod tests {
 
     #[gpui::test]
     fn copying_a_selected_blank_line_is_distinct_from_no_selection(cx: &mut TestAppContext) {
-        let (receiver, cx) = cx.add_window_view(Receiver::new);
+        let (receiver, cx) = cx.open_view(Receiver::new);
         cx.update(|window, app| {
             let id = window.window_handle().window_id();
             let source = CopySource::DiffContextMenu;
@@ -186,10 +186,10 @@ mod tests {
 
     #[gpui::test]
     fn file_transfers_confirm_the_user_action_once_and_preserve_ownership(cx: &mut TestAppContext) {
-        use crate::clipboard::{complete_file_move, copy_files, read_files};
-        use gpui::FileTransferOperation::{Copy, Move};
+        use crate::clipboard::{complete_file_move, copy_files};
+        use FileTransferOperation::{Copy, Move};
 
-        let (receiver, cx) = cx.add_window_view(Receiver::new);
+        let (receiver, cx) = cx.open_view(Receiver::new);
         cx.update(|window, app| {
             let id = window.window_handle().window_id();
             receiver.update(app, |_, cx| {
@@ -217,22 +217,20 @@ mod tests {
 
     #[gpui::test]
     fn a_rejected_copy_reports_the_error_and_keeps_the_file_clipboard(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(Receiver::new);
+        let (view, cx) = cx.open_view(Receiver::new);
         cx.update(|window, app| {
             view.update(app, |_, cx| {
-                write_files(
-                    cx,
-                    vec!["notes.txt".into()],
-                    gpui::FileTransferOperation::Move,
-                );
+                write_files(cx, vec!["notes.txt".into()], FileTransferOperation::Move);
             });
             let revision = files_revision();
             let success = (window.window_handle().window_id(), "Copied".to_owned());
             assert!(!write_text_with(app, Some(success), |_| false));
             assert_eq!(files_revision(), revision);
-            assert!(FILE_CLIPBOARD.with_borrow(Option::is_some));
+            let has_files =
+                |app: &mut gpui::App| view.update(app, |_, cx| read_files(cx).is_some());
+            assert!(has_files(app));
             write_text(app, String::new(), CopySource::ContextMenu);
-            assert!(FILE_CLIPBOARD.with_borrow(Option::is_none));
+            assert!(!has_files(app));
         });
         cx.update(|_, app| {
             assert_eq!(

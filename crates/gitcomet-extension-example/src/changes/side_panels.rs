@@ -4,7 +4,7 @@ use gitcomet_extension_api::{
     ContributionId, HostedAction, HostedMenuItem, SidePanelHandle, SidePanelOwner,
     SidePanelPlacement, SidePanelRequest, ViewTarget,
 };
-use gitcomet_ui_kit::gpui::{App, Context, Pixels, Point, context::AppContextEntity};
+use gitcomet_ui_kit::gpui::{App, AppContext, Context, Pixels, Point};
 
 #[derive(Clone, Copy)]
 pub(super) enum Feature {

@@ -1,9 +1,10 @@
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[gpui::test]
 fn straight_connectors_and_node_exits_do_not_tessellate(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::history_perf::{self, Work};
-    let cx = cx.add_empty_window();
+    let cx = cx.open_empty_window();
     for scale in [1.0, 1.25, 1.5, 2.0] {
         let _capture = history_perf::capture();
         cx.draw(
@@ -60,29 +61,17 @@ fn straight_connectors_and_node_exits_do_not_tessellate(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn connectors_off_the_pixel_grid_or_at_a_mask_edge_stay_paths(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::history_perf::{self, Work};
-    let cx = cx.add_empty_window();
+    let cx = cx.open_empty_window();
     let canvas = Bounds::new(point(px(0.0), px(0.0)), size(px(60.0), px(40.0)));
-    let unmasked = gpui::ContentMask {
-        bounds: canvas,
-        ..Default::default()
-    };
+    let unmasked = gpui::ContentMask { bounds: canvas };
     let clipped = gpui::ContentMask {
         bounds: Bounds::new(canvas.origin, size(px(20.0), px(40.0))),
-        ..Default::default()
-    };
-    let faded = gpui::ContentMask {
-        bounds: canvas,
-        fade_out: gpui::Edges {
-            right: px(8.0),
-            ..Default::default()
-        },
     };
     // A 2 px stroke at whole pixels has whole-pixel edges.
     for (case, mask, from_x, quads) in [
         ("aligned", unmasked, 10.0, 1),
         ("fractional", unmasked, 10.3, 0),
         ("clipped", clipped, 10.0, 0),
-        ("faded", faded, 10.0, 0),
     ] {
         let _capture = history_perf::capture();
         cx.draw(
@@ -118,7 +107,7 @@ fn connectors_off_the_pixel_grid_or_at_a_mask_edge_stay_paths(cx: &mut gpui::Tes
 #[gpui::test]
 fn nearly_collinear_connectors_keep_their_endpoints(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::history_perf::{self, Work};
-    let cx = cx.add_empty_window();
+    let cx = cx.open_empty_window();
     let _capture = history_perf::capture();
     cx.draw(
         point(px(0.0), px(0.0)),
@@ -150,7 +139,7 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
     cx: &mut gpui::TestAppContext,
 ) {
     use gitcomet_core::history_perf::{self, Work};
-    let cx = cx.add_empty_window();
+    let cx = cx.open_empty_window();
     for (pixels, displayed) in [(32.0, 1), (80.0, 3), (104.0, 4), (240.0, 8), (398.0, 14)] {
         for band in [false, true] {
             for width in [64, 512, 5261] {
@@ -250,8 +239,9 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                     u64::from(band),
                     "pixels={pixels} band={band} width={width}"
                 );
+                // The band's lane above, the ring's dashes and two lane dashes below.
                 let edge_quads = if band {
-                    1 + 8 + 1
+                    1 + 8 + 2
                 } else if displayed == 1 {
                     0
                 } else {
@@ -292,7 +282,7 @@ fn indexed_history_coincident_paths_keep_last_winning_color_in_each_pass() {
 #[gpui::test]
 fn one_path_per_color_for_a_fan_of_merge_connections(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::history_perf::{self, Work};
-    let cx = cx.add_empty_window();
+    let cx = cx.open_empty_window();
     for dotted in [false, true] {
         let _capture = history_perf::capture();
         cx.draw(

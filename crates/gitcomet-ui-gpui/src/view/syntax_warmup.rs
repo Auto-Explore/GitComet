@@ -110,6 +110,7 @@ mod tests {
     use super::*;
     use gitcomet_state::model::{AppState, RepoId, RepoState};
     use gitcomet_state::store::AppStore;
+    use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
     #[gpui::test]
     fn a_repository_parked_before_sampling_can_warm_when_reattached(cx: &mut gpui::TestAppContext) {
@@ -132,10 +133,9 @@ mod tests {
             repos: vec![repo],
             ..AppState::test_default()
         }));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            GitCometView::new(store.clone(), events, None, window, cx)
-        });
-        let request = |cx: &mut gpui::VisualTestContext| {
+        let (view, cx) =
+            cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        let request = |cx: &mut VisualTestContext| {
             view.update(cx, |view, cx| {
                 view.startup_work.initial_frame_complete = true;
                 crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {

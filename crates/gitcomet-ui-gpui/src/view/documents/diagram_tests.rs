@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[gpui::test]
 fn standalone_diagram_uses_code_while_editing_and_tracks_buffer_changes(
@@ -9,14 +10,13 @@ fn standalone_diagram_uses_code_while_editing_and_tracks_buffer_changes(
     std::fs::write(&path, "flowchart LR\nA-->B").unwrap();
     let (store, events) = AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
     let (root, model) = {
-        let (root, root_cx) = cx.add_window_view(|window, cx| {
-            GitCometView::new(store.clone(), events, None, window, cx)
-        });
+        let (root, root_cx) =
+            cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
         let model = root_cx.update(|_, app| root.read(app).ui_model.clone());
         (root, model)
     };
     let (buffer, cx) =
-        cx.add_window_view(|_, cx| StandaloneBuffer::new(path, root.downgrade(), model, None, cx));
+        cx.open_view(|_, cx| StandaloneBuffer::new(path, root.downgrade(), model, None, cx));
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         cx.update(|window, app| {

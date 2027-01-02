@@ -159,21 +159,16 @@ pub fn text_runs_for_highlights(
 
 /// Feed an [`Hsla`] into `state`.
 ///
-/// `gpui`'s colour and text-style types are `palette` re-exports, and `palette`
-/// deliberately does not implement [`Hash`] for them — its floats have no total
-/// order and `-0.0`/`NaN` would hash inconsistently with `PartialEq`. Every
+/// `gpui` hashes a colour, but not every style that holds one. Every
 /// shaped-line cache in this crate keys on a style, so the hashes are written
 /// out by hand here instead: field-for-field over the raw bits, alongside a
 /// discriminant byte for each `Option` so `None` can never collide with a
 /// `Some` whose fields happen to hash to zero.
 ///
 /// These are cache keys, not identity: two colours that are equal must hash
-/// equal, which `to_bits` gives us for every value the UI actually produces.
+/// equal, which the raw bits give us for every value the UI actually produces.
 pub fn hash_hsla<H: Hasher>(color: &Hsla, state: &mut H) {
-    color.hue.into_positive_degrees().to_bits().hash(state);
-    color.saturation.to_bits().hash(state);
-    color.lightness.to_bits().hash(state);
-    color.alpha.to_bits().hash(state);
+    color.hash(state);
 }
 
 fn hash_option<T, H: Hasher>(value: &Option<T>, state: &mut H, hash_some: impl FnOnce(&T, &mut H)) {

@@ -4,12 +4,13 @@ use super::super::syntax_cache_findings::{
 use super::*;
 use gitcomet_core::domain::{Diff, DiffArea, FileDiffText, FileDiffTextSource, FileStatusKind};
 use gitcomet_state::model::{Loadable, RepoId};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::time::Duration;
 
 type View = gpui::Entity<super::super::super::GitCometView>;
 
 fn failed_rows_stay_idle(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &View,
     revision: u64,
     expected_sequence: u64,
@@ -61,7 +62,7 @@ fn failed_file_diff_rebuild_retries_once_per_reselection(cx: &mut gpui::TestAppC
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
         let repo_id = RepoId(75506);
-        let show_revision = |cx: &mut gpui::VisualTestContext, revision| {
+        let show_revision = |cx: &mut VisualTestContext, revision| {
             let mut repo = opening_repo_state(repo_id, workdir);
             set_test_file_status(
                 &mut repo,
@@ -154,7 +155,7 @@ fn failed_file_diff_rebuild_retries_once_per_reselection(cx: &mut gpui::TestAppC
 }
 
 /// (rebuild sequence, a rebuild is pending, the error panel is up, rows exist)
-fn row_build(cx: &mut gpui::VisualTestContext, view: &View) -> (u64, bool, bool, bool) {
+fn row_build(cx: &mut VisualTestContext, view: &View) -> (u64, bool, bool, bool) {
     cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);
         (
@@ -167,7 +168,7 @@ fn row_build(cx: &mut gpui::VisualTestContext, view: &View) -> (u64, bool, bool,
 }
 
 /// Frames with no executor turn between them, so a queued build cannot finish.
-fn frames_without_executor_turns(cx: &mut gpui::VisualTestContext, view: &View, frames: usize) {
+fn frames_without_executor_turns(cx: &mut VisualTestContext, view: &View, frames: usize) {
     for _ in 0..frames {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
@@ -178,7 +179,7 @@ fn frames_without_executor_turns(cx: &mut gpui::VisualTestContext, view: &View, 
     }
 }
 
-fn wait_for_failed_rows(cx: &mut gpui::VisualTestContext, view: &View, revision: u64) -> u64 {
+fn wait_for_failed_rows(cx: &mut VisualTestContext, view: &View, revision: u64) -> u64 {
     wait_for_main_pane_condition(
         cx,
         view,
@@ -263,13 +264,13 @@ fn transient_row_build_failure_recovers_without_reselection(cx: &mut gpui::TestA
         std::fs::remove_dir(&new).unwrap();
         std::fs::rename(&hidden, &new).unwrap();
 
-        cx.executor().advance_clock(Duration::from_millis(249));
+        cx.advance_clock(Duration::from_millis(249));
         for _ in 0..10 {
             idle_frames(cx, &view);
         }
         assert_eq!(row_build(cx, &view), (failed, false, true, false));
 
-        cx.executor().advance_clock(Duration::from_millis(1));
+        cx.advance_clock(Duration::from_millis(1));
         cx.run_until_parked();
         assert_eq!(
             row_build(cx, &view),
@@ -309,14 +310,14 @@ fn failed_row_build_stops_after_three_retries(cx: &mut gpui::TestAppContext) {
             (Duration::from_secs(1), 2),
             (Duration::from_secs(4), 3),
         ] {
-            cx.executor().advance_clock(delay);
+            cx.advance_clock(delay);
             cx.run_until_parked();
             for _ in 0..10 {
                 idle_frames(cx, &view);
             }
             assert_eq!(row_build(cx, &view), (failed + retries, false, true, false));
         }
-        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.advance_clock(Duration::from_secs(60));
         cx.run_until_parked();
         assert_eq!(
             row_build(cx, &view),
@@ -349,7 +350,7 @@ fn row_build_retries_only_for_readable_text_of_the_same_selection(cx: &mut gpui:
             &file_diff_state(repo_id, workdir, "src/binary.rs", 1, &old, &binary, 0, 1),
         );
         let not_text = wait_for_failed_rows(cx, &view, 1);
-        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.advance_clock(Duration::from_secs(60));
         cx.run_until_parked();
         assert_eq!(row_build(cx, &view), (not_text, false, true, false));
 
@@ -376,7 +377,7 @@ fn row_build_retries_only_for_readable_text_of_the_same_selection(cx: &mut gpui:
         wait_settled(cx, &view, 3, "src/other.rs");
         let other = row_build(cx, &view);
         assert_eq!((other.1, other.2, other.3), (false, false, true));
-        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.advance_clock(Duration::from_secs(60));
         cx.run_until_parked();
         assert_eq!(
             row_build(cx, &view),

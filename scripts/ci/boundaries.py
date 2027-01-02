@@ -13,7 +13,7 @@ import subprocess
 import sys
 from fnmatch import fnmatchcase
 
-GPUI = ("gpui-ce", "gpui_ce_platform")
+GPUI = ("gpui", "gpui_platform")
 UI_HOST = ("gitcomet-ui-gpui",)
 APPLICATION = ("gitcomet", "gitcomet-app")
 

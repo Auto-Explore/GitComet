@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::rows::FileListId;
 use gitcomet_state::model::{Loadable, RepoId};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn leaked(selector: String) -> &'static str {
     Box::leak(selector.into_boxed_str())
@@ -29,7 +30,7 @@ fn status_tree_view<'a>(
     paths: &[&str],
 ) -> (
     gpui::Entity<super::super::GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
@@ -56,7 +57,7 @@ fn status_tree_view<'a>(
 }
 
 fn popover_kind(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<PopoverKind> {
     cx.update(|_window, app| {
@@ -68,7 +69,7 @@ fn popover_kind(
 }
 
 fn menu_entries(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     kind: &PopoverKind,
 ) -> Vec<(String, ContextMenuAction)> {
@@ -92,7 +93,7 @@ fn menu_entries(
 }
 
 fn activate(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     action: ContextMenuAction,
 ) {

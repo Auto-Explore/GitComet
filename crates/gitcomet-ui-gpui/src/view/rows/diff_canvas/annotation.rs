@@ -16,14 +16,12 @@ use gpui::Bounds;
 use gpui::CursorStyle;
 use gpui::Hitbox;
 use gpui::HitboxBehavior;
-use gpui::PaintQuad;
 use gpui::Pixels;
 use gpui::TextStyle;
 use gpui::Window;
 use gpui::point;
 use gpui::px;
 use gpui::size;
-use palette::IntoColor;
 use rustc_hash::FxHasher;
 use std::hash::Hash;
 use std::hash::Hasher;
@@ -192,7 +190,7 @@ fn paint_truncated_text(
         return;
     }
     let mut style = style.clone();
-    style.color = color.into_color();
+    style.color = color.into();
     style.font_size = metrics.font_size.into();
     style.line_height = metrics.line_height.into();
     let layout = crate::kit::text_truncation::shape_truncated_line_cached(
@@ -253,7 +251,7 @@ fn paint_blame_annotation(
     );
     if layout.initials.size.width > px(0.0) && !blame.label.initials.is_empty() {
         let mut style = style.clone();
-        style.color = text_color.into_color();
+        style.color = text_color.into();
         let initials = components::fit_author_initials(
             &blame.label.initials,
             metrics.font_size,
@@ -270,7 +268,7 @@ fn paint_blame_annotation(
             cx,
         );
     }
-    window.paint_layer(layout.message, |window| {
+    window.paint_layer(|window| {
         let message_color = if hovered == Some(AnnotArea::Message) {
             theme.colors.accent.foreground
         } else {
@@ -289,13 +287,13 @@ fn paint_blame_annotation(
         );
         if hovered == Some(AnnotArea::Message) {
             let underline_y = y + metrics.line_height + px(0.5);
-            window.paint_quad(
-                PaintQuad::new(Bounds::new(
+            window.paint_quad(gpui::fill(
+                Bounds::new(
                     point(layout.message.left(), underline_y),
                     size(layout.message.size.width, px(1.0)),
-                ))
-                .background(theme.colors.accent.foreground),
-            );
+                ),
+                theme.colors.accent.foreground,
+            ));
         }
     });
 
@@ -377,11 +375,7 @@ fn paint_blame_dot(
     let ox = cell.left() + (cell.size.width - diameter) * 0.5;
     let oy = cell.top() + (cell.size.height - diameter) * 0.5;
     let bounds = Bounds::new(point(ox, oy), size(diameter, diameter));
-    window.paint_quad(
-        PaintQuad::new(bounds)
-            .background(color)
-            .corner_radii(diameter * 0.5),
-    );
+    window.paint_quad(gpui::fill(bounds, color).corner_radii(diameter * 0.5));
 }
 
 /// Hitboxes for annotation sub-column interactive areas.
@@ -458,10 +452,10 @@ impl BlameColumn {
             blame,
             hitboxes,
         } = self;
-        window.paint_quad(
-            PaintQuad::new(super::row_bg_fill_bounds(bounds))
-                .background(theme.colors.surface.panel),
-        );
+        window.paint_quad(gpui::fill(
+            super::row_bg_fill_bounds(bounds),
+            theme.colors.surface.panel,
+        ));
         let Some(blame) = &blame else {
             return;
         };
@@ -470,7 +464,7 @@ impl BlameColumn {
             bounds.origin,
             size(border_w.min(bounds.size.width), bounds.size.height),
         );
-        window.paint_quad(PaintQuad::new(border).background(blame.border));
+        window.paint_quad(gpui::fill(border, blame.border));
         let Some(hb) = hitboxes
             .as_ref()
             .filter(|_| blame.label.paint_row.get() == Some(bounds.top()))

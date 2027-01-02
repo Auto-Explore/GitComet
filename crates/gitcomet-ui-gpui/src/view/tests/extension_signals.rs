@@ -1,5 +1,6 @@
 use super::*;
 use gitcomet_extension_api::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -55,7 +56,7 @@ fn descriptor_revisions_and_slot_notifications_are_independent(cx: &mut gpui::Te
         )
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|w, cx| GitCometView::new(store, events, None, w, cx));
+    let (view, cx) = cx.open_view(|w, cx| GitCometView::new(store, events, None, w, cx));
     let mut repo = RepoState::new_opening(
         RepoId(1),
         RepoSpec {
@@ -114,7 +115,7 @@ fn descriptor_revisions_and_slot_notifications_are_independent(cx: &mut gpui::Te
     });
     // The Send notifier coalesces a worker's burst and wakes only this slot.
     let notifier = host.notifier();
-    cx.background_executor
+    cx.executor()
         .spawn(async move {
             for _ in 0..100 {
                 notifier.notify(Slot::Status);
@@ -126,7 +127,7 @@ fn descriptor_revisions_and_slot_notifications_are_independent(cx: &mut gpui::Te
     assert_eq!(sidebar_notifications.get(), 0);
     assert_eq!(history_notifications.get(), 0);
     // History data is cached per commit and provider revision.
-    let annotate = |cx: &mut gpui::VisualTestContext| {
+    let annotate = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| history.read(cx).history_row(&repo, &commit, cx).annotation)
     };
     assert_eq!(annotate(cx).opacity, 0.5);

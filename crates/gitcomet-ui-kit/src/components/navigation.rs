@@ -143,6 +143,7 @@ impl BarTab {
 #[cfg(test)]
 mod bar_tab_tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
     use gpui::px;
 
     struct Bar {
@@ -187,7 +188,7 @@ mod bar_tab_tests {
     #[gpui::test]
     fn bar_tabs_fill_the_bar_and_underline_the_selected_tab(cx: &mut gpui::TestAppContext) {
         let theme = AppTheme::gitcomet_dark();
-        let (_view, cx) = cx.add_window_view(|_, _| Bar { theme });
+        let (_view, cx) = cx.open_view(|_, _| Bar { theme });
         crate::test_support::redraw(cx);
         let on = cx.debug_bounds("bar_on").expect("drawn");
         assert_eq!(on.size.height, px(40.0), "as tall as the bar");

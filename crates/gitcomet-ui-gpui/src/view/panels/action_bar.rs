@@ -456,9 +456,9 @@ impl ActionBarView {
         forward: bool,
         leads_somewhere: bool,
         cx: &mut gpui::Context<Self>,
-    ) -> gpui::Div {
+    ) -> gpui::Stateful<gpui::Div> {
         if !leads_somewhere {
-            return button.into_element();
+            return button;
         }
         let open = move |this: &mut Self, at, window: &mut Window, cx: &mut gpui::Context<Self>| {
             let root = this.root_view.clone();

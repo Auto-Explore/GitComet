@@ -1,9 +1,10 @@
 use super::*;
+use crate::test_support::VisualTestContext;
 use crate::test_support::refresh_and_draw;
 
-fn editor(cx: &mut gpui::TestAppContext) -> (Entity<TextInput>, &mut gpui::VisualTestContext) {
-    cx.add_window_view(|window, cx| {
-        window.activate();
+fn editor(cx: &mut gpui::TestAppContext) -> (Entity<TextInput>, &mut VisualTestContext) {
+    cx.open_view(|window, cx| {
+        window.activate_window();
         let mut input = TextInput::commit_message(TextInputChrome::None, cx);
         input.set_scrollable(ScrollHandle::new(), 140.0, cx);
         window.focus(&input.focus_handle(), cx);

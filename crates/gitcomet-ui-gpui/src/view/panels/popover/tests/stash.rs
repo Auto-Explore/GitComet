@@ -8,6 +8,7 @@ use super::branch::{click_debug_selector, create_tracking_store, wait_until};
 use super::*;
 use crate::test_support::{git, refresh_and_draw};
 use gitcomet_state::msg::StoreEvent;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::fs;
 
 fn stash_store() -> (
@@ -43,7 +44,7 @@ fn stash_store() -> (
     (dir, store, events, repo_id)
 }
 
-fn wait_for_stash_control(cx: &mut gpui::VisualTestContext, name: &'static str) {
+fn wait_for_stash_control(cx: &mut VisualTestContext, name: &'static str) {
     wait_until(name, || {
         cx.run_until_parked();
         refresh_and_draw(cx);
@@ -51,7 +52,7 @@ fn wait_for_stash_control(cx: &mut gpui::VisualTestContext, name: &'static str) 
     });
 }
 
-fn wait_for_stash_close(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn wait_for_stash_close(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) {
     wait_until("stash dialog to close", || {
         cx.run_until_parked();
         !cx.update(|_, app| view.read(app).popover_host.read(app).is_open())
@@ -60,7 +61,7 @@ fn wait_for_stash_close(view: &gpui::Entity<GitCometView>, cx: &mut gpui::Visual
 
 fn open_named_stash(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     seed: StashSeed,
 ) {
     cx.update(|window, app| {
@@ -98,7 +99,7 @@ fn stash_reads_return_before_worker_release_and_only_show_the_latest_file(
 ) {
     let (_dir, store, events, _) = stash_store();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.update(|window, app| {
         let _ = window.draw(app);
         view.read(app).popover_host.clone().update(app, |host, cx| {
@@ -222,7 +223,7 @@ fn stash_menu_drop_action_opens_drop_confirm_popover(cx: &mut gpui::TestAppConte
     let (store, events, _repo, _workdir) = create_tracking_store("stash-drop-prompt");
     let repo_id = store.snapshot().active_repo.unwrap();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     super::section_menus::replace_stashes(
         &view,
         cx,
@@ -263,8 +264,8 @@ fn stash_menu_drop_action_opens_drop_confirm_popover(cx: &mut gpui::TestAppConte
 fn stash_prompt_escape_cancels(cx: &mut gpui::TestAppContext) {
     let (store, events, repo, _workdir) = create_tracking_store("stash-escape");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -395,7 +396,7 @@ fn stash_prompt_escape_closes_diff_search_before_the_draft(cx: &mut gpui::TestAp
 fn stash_preview_and_detached_diff_keep_their_own_shortcuts(cx: &mut gpui::TestAppContext) {
     let (_dir, store, events, repo_id) = stash_store();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_diff_placement(crate::view::DiffPlacement::ExternalWindow, cx);
@@ -413,8 +414,8 @@ fn stash_preview_and_detached_diff_keep_their_own_shortcuts(cx: &mut gpui::TestA
             .external_diff_window()
             .expect("detached diff")
     });
-    let mut external = gpui::VisualTestContext::from_window(handle, cx);
-    let target = |cx: &mut gpui::VisualTestContext| {
+    let mut external = VisualTestContext::from_window(handle, cx);
+    let target = |cx: &mut VisualTestContext| {
         cx.update(|window, app| view.read(app).diff_shortcut_target(window, app))
     };
     let detached = target(&mut external).unwrap();
@@ -437,8 +438,8 @@ fn stash_preview_and_detached_diff_keep_their_own_shortcuts(cx: &mut gpui::TestA
 fn stash_prompt_renders_shortcut_hints_and_separators(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("stash-shortcuts");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -508,8 +509,8 @@ fn stash_prompt_enter_stashes_and_closes(cx: &mut gpui::TestAppContext) {
         store.snapshot().repos[0].diff_state.diff_target.is_some()
     });
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         app.bind_keys([gpui::KeyBinding::new(
@@ -1242,8 +1243,8 @@ fn stash_prompt_blocks_overlapping_edits_until_both_are_selected(cx: &mut gpui::
 fn stash_prompt_enter_with_empty_input_does_not_close_or_stash(cx: &mut gpui::TestAppContext) {
     let (store, events, repo, _workdir) = create_tracking_store("stash-empty-enter");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         app.bind_keys([gpui::KeyBinding::new(

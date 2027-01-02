@@ -3,6 +3,7 @@
 
 use super::*;
 use gitcomet_core::services::GitBackend;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 fn git(dir: &Path, args: &[&str]) {
     crate::test_support::git(dir, args);
@@ -34,7 +35,7 @@ fn wait_store(store: &AppStore, what: &str, ready: impl Fn(&AppState) -> bool) -
 }
 
 fn show(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     snapshot: Arc<AppState>,
 ) {
@@ -76,7 +77,7 @@ fn show(
 }
 
 fn marker_starts(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> (Vec<usize>, Vec<usize>) {
     cx.update(|_window, app| {
@@ -113,7 +114,7 @@ fn markers_follow_an_in_place_external_edit(
     // too (Windows: late NTFS `.git` timestamps ~250 ms in), and a reload that
     // reads a.rs mid-write lands first and satisfies the wait: markers [0.0].
     store.disable_repo_monitors_for_test();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         super::super::GitCometView::new(store.clone(), events, None, window, cx)
     });
     let repo_id = gitcomet_state::model::RepoId(1);
@@ -218,7 +219,7 @@ fn markers_are_current_after_editing_reloading_and_reopening_the_diff(
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     // Only the reloads the test dispatches; see the helper above.
     store.disable_repo_monitors_for_test();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         super::super::GitCometView::new(store.clone(), events, None, window, cx)
     });
     let repo_id = gitcomet_state::model::RepoId(1);
@@ -238,7 +239,7 @@ fn markers_are_current_after_editing_reloading_and_reopening_the_diff(
         "a.rs".into(),
         gitcomet_core::domain::DiffArea::Unstaged,
     );
-    let open_diff = |cx: &mut gpui::VisualTestContext| {
+    let open_diff = |cx: &mut VisualTestContext| {
         store.dispatch(Msg::SelectDiff {
             repo_id,
             target: target.clone(),

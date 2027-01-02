@@ -1031,10 +1031,10 @@ pub(in crate::view) fn file_row_icon_slot(
                     .rounded_full()
                     .bg(disc.resting)
                     .when_some(disc.hover, |badge, (group, hovered)| {
-                        badge.group_hover_style(group, |badge| badge.bg(hovered))
+                        badge.group_hover(group, |badge| badge.bg(hovered))
                     })
                     .when_some(disc.pressed, |badge, (group, pressed)| {
-                        badge.group_active_style(group, |badge| badge.bg(pressed))
+                        badge.group_active(group, |badge| badge.bg(pressed))
                     })
                     .flex()
                     .items_center()
@@ -1097,7 +1097,7 @@ impl FileRowInteraction {
         open: bool,
     ) -> Self {
         let mut canvas = theme.colors.surface.canvas;
-        if canvas.alpha < 1.0 {
+        if canvas.a < 1.0 {
             // Custom themes may have translucent canvases. The row and its icon
             // mask need a shared opaque backing to flatten interaction fills.
             let appearance = if theme.is_dark {
@@ -1306,7 +1306,7 @@ pub(in crate::view) use self::diff_canvas::blame_gutter_row_canvas;
 #[cfg(test)]
 pub(in crate::view) use self::history::take_markdown_image_stats_for_tests;
 pub(in crate::view) use self::history::{
-    MarkdownDrawnPictures, MarkdownImageRoot, MarkdownPictureContext, MarkdownPreviewHoveredLink,
+    MarkdownImageRoot, MarkdownPictureContext, MarkdownPreviewHoveredLink,
     MarkdownPreviewImageSource, MarkdownPreviewPictureSizes, MarkdownPreviewQuery,
     MarkdownPreviewRevealRequest, MarkdownRemoteImageAccess, markdown_preview_alert_bar_color,
     markdown_preview_alert_label, markdown_preview_document_path, markdown_preview_flow_image,

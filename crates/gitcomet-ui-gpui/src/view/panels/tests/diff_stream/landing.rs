@@ -2,7 +2,8 @@ use super::markers::{changed_files, load_edits, painted_markers};
 use super::*;
 use crate::view::test_support::click_with;
 use gitcomet_core::domain::FileDiffText;
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+use gpui::{Entity, TestAppContext};
 
 fn select(cx: &mut VisualTestContext, view: &Entity<GitCometView>, path: &str) {
     let store = cx.update(|_, app| view.read(app).store.clone());
@@ -26,8 +27,7 @@ fn the_first_draw_loads_the_requested_file_without_reading_the_start_of_the_list
     cx: &mut TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = cx.open_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let paths = (0..100)
         .map(|i| format!("file_{i:03}.txt"))
         .collect::<Vec<_>>();
@@ -348,8 +348,7 @@ fn a_late_edit_in_the_opening_code_fence_is_visible(cx: &mut TestAppContext) {
 fn selecting_a_rendered_document_shows_the_changed_block(cx: &mut TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = cx.open_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let path = "notes.md";
     apply_state(cx, &view, stream_state(&[path.into()], path));
     cx.update(|_, app| {

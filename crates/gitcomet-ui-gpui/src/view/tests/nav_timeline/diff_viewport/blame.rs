@@ -4,6 +4,7 @@ use crate::view::rows::AnnotArea;
 use crate::view::test_support::click_with;
 use gitcomet_core::domain::CommitId;
 use gitcomet_state::model::DiffSelectionMode;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gpui::Modifiers;
 
 fn open_blame(

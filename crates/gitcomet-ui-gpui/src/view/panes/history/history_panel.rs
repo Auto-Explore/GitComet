@@ -191,7 +191,7 @@ impl HistoryView {
             )
             .h_full()
             .track_scroll(&self.history_scroll)
-            .on_scroll_wheel(cx.listener(Self::history_wheel));
+            .on_scroll(cx.listener(Self::history_wheel));
             let list = restrict_scroll_to_vertical_axis(list);
             div()
                 .id("history_main_scroll_container")
@@ -1197,7 +1197,6 @@ impl HistoryView {
             div()
                 .id(id)
                 .debug_selector(move || id.to_string())
-                .group(id)
                 .absolute()
                 .w(handle_w)
                 .top_0()
@@ -1206,12 +1205,10 @@ impl HistoryView {
                 .child(components::resize_grip(
                     theme,
                     ui_scale_percent,
-                    id,
                     components::ResizeGripAxis::Vertical,
                     dragging,
                     Some(theme.colors.stroke.subtle),
                 ))
-                .on_resize_drag(handle)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, e: &MouseDownEvent, _w, cx| {
@@ -1240,19 +1237,16 @@ impl HistoryView {
                         cx.notify();
                     }),
                 )
-                .on_drag_move(cx.listener(
-                    move |this, e: &gpui::DragMoveEvent<HistoryColResizeHandle>, _w, cx| {
+                .on_resize_move(
+                    dragging,
+                    cx.listener(move |this, e: &MouseMoveEvent, _w, cx| {
                         let Some(mut state) = this.history_col_resize else {
                             return;
                         };
-                        if state.handle != *e.drag(cx) {
-                            return;
-                        }
-
                         let available_width = this.history_content_width;
                         let next = super::history_column_drag_clamped_width_for_state(
                             &mut state,
-                            e.event.position.x,
+                            e.position.x,
                             available_width,
                             this.ui_scale_percent,
                         );
@@ -1266,8 +1260,8 @@ impl HistoryView {
                         if changed {
                             cx.notify();
                         }
-                    },
-                ))
+                    }),
+                )
                 .on_mouse_up(
                     MouseButton::Left,
                     cx.listener(|this, _e, _w, cx| {

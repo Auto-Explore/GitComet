@@ -37,7 +37,7 @@ gitcomet_ui_kit::global_state!(MenuTarget);
 
 pub fn apply_menu_zoom(zoom: Zoom, window: &Window, cx: &mut App) {
     if let Some(target) = cx
-        .try_read_global::<MenuTarget>()
+        .try_global::<MenuTarget>()
         .and_then(|target| target.0.get(&window.window_handle().window_id()))
         .cloned()
         && let Some(group) = target.group.upgrade()

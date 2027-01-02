@@ -1,7 +1,7 @@
 use super::editing::{EditOrigin, EditSelection};
 use super::{TextInput, TextInputChrome, TextInputOptions};
 use crate::focus_order::{Direction, FocusNext, FocusPrevious, TabEntry};
-use gpui::{App, Bounds, Context, PaintQuad, Pixels, TextAlign, Window, point, px, size};
+use gpui::{App, Bounds, Context, Pixels, TextAlign, Window, point, px, size};
 use std::ops::Range;
 
 impl TextInput {
@@ -43,13 +43,13 @@ impl TextInput {
         let gap = self.summary_gap(window);
         let description = bounds.top() + self.description_top(line_height, gap);
         let divider = description - (gap + px(1.0)) / 2.0;
-        window.paint_quad(
-            PaintQuad::new(Bounds::new(
+        window.paint_quad(gpui::fill(
+            Bounds::new(
                 point(bounds.left(), divider),
                 size(bounds.size.width, px(1.0)),
-            ))
-            .background(self.style.menu_theme.colors.stroke.subtle),
-        );
+            ),
+            self.style.menu_theme.colors.stroke.subtle,
+        ));
         let mut placeholder = |text: &'static str, y: Pixels| {
             let style = window.text_style();
             let mut run = style.to_run(text.len());
@@ -58,6 +58,7 @@ impl TextInput {
                 text.into(),
                 style.font_size.to_pixels(window.rem_size()),
                 &[run],
+                None,
             );
             let _ = line.paint(
                 point(bounds.left(), y),

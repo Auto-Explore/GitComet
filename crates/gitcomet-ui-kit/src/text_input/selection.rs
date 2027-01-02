@@ -4,7 +4,7 @@ use super::wrap::*;
 use super::*;
 use crate::text_selection::{SelectionUnit, UnitAnchor, is_word_char};
 use gitcomet_text::rope::Rope;
-use gpui::sum_tree::Bias;
+use gpui_sum_tree::Bias;
 use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 
 impl TextInput {

@@ -19,11 +19,7 @@ enum LaunchFailure {
 }
 
 impl UiLaunchError {
-    pub(crate) fn from_event_loop(error: gpui::EventLoopError) -> Self {
-        let reason = match error {
-            gpui::EventLoopError::X11 => StartupExitReason::X11EventLoopError,
-            gpui::EventLoopError::Wayland => StartupExitReason::WaylandEventLoopError,
-        };
+    pub(crate) fn from_event_loop(reason: StartupExitReason) -> Self {
         Self {
             context: "GPUI event loop",
             message: reason.description().into(),

@@ -2,6 +2,7 @@ use super::super::picker_nav::PickerNavRows;
 use super::branch::{create_tracking_store, wait_until};
 use super::*;
 use gitcomet_core::domain::{Branch, CommitId};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn repo_picker_escape_closes(cx: &mut gpui::TestAppContext) {
@@ -47,8 +48,8 @@ fn repo_picker_escape_closes(cx: &mut gpui::TestAppContext) {
 fn branch_picker_escape_closes(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("branch-picker-escape");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -102,8 +103,8 @@ fn branch_picker_escape_closes_while_branches_unavailable(cx: &mut gpui::TestApp
         },
     ));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -193,8 +194,8 @@ fn repo_picker_lists_recently_closed_repositories_subprocess(cx: &mut gpui::Test
     let (store, events, _repo, workdir) = create_tracking_store("repo-picker-recently-closed");
     let open_workdir = gitcomet_core::path_utils::canonicalize_or_original(workdir);
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -327,7 +328,7 @@ fn repo_picker_sort_menu_reorders_rows_subprocess(cx: &mut gpui::TestAppContext)
     });
 
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
-    let row_names = |cx: &mut gpui::VisualTestContext| {
+    let row_names = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             repo_picker::entries(popover_host.read(app), "")
                 .into_iter()
@@ -344,7 +345,7 @@ fn repo_picker_sort_menu_reorders_rows_subprocess(cx: &mut gpui::TestAppContext)
                 .collect::<Vec<_>>()
         })
     };
-    let set_sort = |cx: &mut gpui::VisualTestContext, sort: repo_picker::RepoPickerSort| {
+    let set_sort = |cx: &mut VisualTestContext, sort: repo_picker::RepoPickerSort| {
         cx.update(|_window, app| {
             crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
                 popover_host.update(app, |host, cx| {
@@ -434,8 +435,8 @@ fn repo_picker_search_selects_first_result_and_enter_activates_it(cx: &mut gpui:
         .workdir
         .clone();
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
     open_repo_picker(&view, cx);
@@ -544,7 +545,7 @@ fn repo_picker_search_omits_workspaces_and_enter_targets_a_repository(
     workspace.custom_name = Some("workspace-only-needle".into());
     let workspace_id = workspace.id;
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -831,7 +832,7 @@ fn repo_picker_finds_every_recent_repository_at_the_cap(cx: &mut gpui::TestAppCo
 
     // Text measured to draw the picker browsing the newest `count` recents,
     // starting from a cold layout cache.
-    let browse_frame_measurements = |count: usize, cx: &mut gpui::VisualTestContext| {
+    let browse_frame_measurements = |count: usize, cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             popover_host.update(app, |host, cx| {
                 host.cached_workspaces.clear();
@@ -972,8 +973,8 @@ fn repo_picker_pins_outlive_the_recents_list_subprocess(cx: &mut gpui::TestAppCo
     let (store, events, _repo, workdir) = create_tracking_store("repo-picker-pins");
     let open_workdir = gitcomet_core::path_utils::canonicalize_or_original(workdir);
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -1056,13 +1057,13 @@ fn repo_picker_collapsing_a_section_hides_its_rows_but_keeps_its_header(
     let (store, events, _repo, workdir) = create_tracking_store("repo-picker-collapse");
     let open_workdir = gitcomet_core::path_utils::canonicalize_or_original(workdir);
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
 
-    let layout_for = |cx: &mut gpui::VisualTestContext, query: &str| {
+    let layout_for = |cx: &mut VisualTestContext, query: &str| {
         cx.update(|_window, app| repo_picker::filtered_layout(popover_host.read(app), query).1)
     };
 
@@ -1164,8 +1165,8 @@ fn repo_picker_collapsing_a_section_hides_its_rows_but_keeps_its_header(
 fn repo_picker_pinned_section_sorts_newest_pin_first(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("repo-picker-pin-order");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -1180,7 +1181,7 @@ fn repo_picker_pinned_section_sorts_newest_pin_first(cx: &mut gpui::TestAppConte
         });
     });
 
-    let pinned_names = |cx: &mut gpui::VisualTestContext| {
+    let pinned_names = |cx: &mut VisualTestContext| {
         sectioned_row_names(&popover_host, cx)
             .into_iter()
             .filter(|(section, _)| section == "Pinned")
@@ -1208,8 +1209,8 @@ fn repo_picker_pinned_section_sorts_newest_pin_first(cx: &mut gpui::TestAppConte
 fn repo_picker_row_menu_takes_over_navigation_and_escape(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("repo-picker-row-menu");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -1297,8 +1298,8 @@ fn repo_picker_row_menu_floats_above_the_picker_and_dismisses_on_its_own(
 ) {
     let (store, events, _repo, _workdir) = create_tracking_store("repo-picker-row-menu-layer");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -1386,7 +1387,7 @@ fn workspace_row_menu_activates_other_workspaces_and_links_to_settings(
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
-    let menu = |cx: &mut gpui::VisualTestContext, id| {
+    let menu = |cx: &mut VisualTestContext, id| {
         cx.update(|_window, app| {
             row_menu_labels(
                 popover_host.read(app),
@@ -1414,7 +1415,7 @@ fn workspace_row_menu_activates_other_workspaces_and_links_to_settings(
     );
 
     // Actions run through the row menu, so open it on Work's row first.
-    let activate = |cx: &mut gpui::VisualTestContext, action: ContextMenuAction| {
+    let activate = |cx: &mut VisualTestContext, action: ContextMenuAction| {
         cx.update(|window, app| {
             popover_host.update(app, |host, cx| {
                 let target = picker_row_menu::PickerRowMenuTarget::Repo(
@@ -1513,7 +1514,7 @@ fn workspace_row_shows_colour_dot_and_its_menu_icons_share_a_column(cx: &mut gpu
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
-    let draw = |cx: &mut gpui::VisualTestContext| {
+    let draw = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             let _ = window.draw(app);
         });
@@ -1573,8 +1574,8 @@ fn workspace_row_shows_colour_dot_and_its_menu_icons_share_a_column(cx: &mut gpu
 fn repo_picker_row_menu_closes_when_the_filter_changes(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("repo-picker-menu-filter");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -1655,8 +1656,8 @@ fn repo_picker_row_menu_closes_when_the_filter_changes(cx: &mut gpui::TestAppCon
 fn repo_picker_row_menu_escape_reanchors_to_its_row(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("repo-picker-menu-reanchor");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -1725,8 +1726,8 @@ fn repo_picker_row_menu_escape_reanchors_to_its_row(cx: &mut gpui::TestAppContex
 fn repo_picker_forget_refuses_a_pinned_repository(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("repo-picker-forget-pinned");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -1763,8 +1764,8 @@ fn repo_picker_close_row_action_promotes_the_recents_cache(cx: &mut gpui::TestAp
     let (store, events, _repo, workdir) = create_tracking_store("repo-picker-close-row");
     let workdir = gitcomet_core::path_utils::canonicalize_or_original(workdir);
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -1814,8 +1815,8 @@ fn repo_picker_close_row_action_promotes_the_recents_cache(cx: &mut gpui::TestAp
 fn repo_picker_row_action_says_so_when_the_repository_is_gone(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("repo-picker-row-gone");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -1893,8 +1894,8 @@ fn repo_picker_row_action_says_so_when_the_repository_is_gone(cx: &mut gpui::Tes
 fn repo_picker_row_menu_stays_inside_a_short_window(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("repo-picker-menu-height");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -1987,8 +1988,8 @@ fn repo_picker_row_menu_stays_inside_a_short_window(cx: &mut gpui::TestAppContex
 fn repo_picker_row_menu_scrim_feeds_the_tooltip_host(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("repo-picker-menu-tooltip");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -2043,8 +2044,8 @@ fn repo_picker_row_menu_scrim_feeds_the_tooltip_host(cx: &mut gpui::TestAppConte
 fn a_long_repo_list_renders_only_the_rows_in_view(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("repo-picker-windowed");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -2087,8 +2088,8 @@ fn a_long_repo_list_renders_only_the_rows_in_view(cx: &mut gpui::TestAppContext)
 fn repo_row_geometry_matches_the_height_rows_paint_at(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("repo-picker-geometry");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -2148,8 +2149,8 @@ fn repo_row_geometry_matches_the_height_rows_paint_at(cx: &mut gpui::TestAppCont
 fn arrowing_to_the_last_row_scrolls_it_into_a_windowed_repo_list(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("repo-picker-window-nav");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -2212,8 +2213,8 @@ type RowsInputBump = (
 fn repo_picker_rows_are_reused_until_their_data_changes(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("repo-picker-rows-cache");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -2225,7 +2226,7 @@ fn repo_picker_rows_are_reused_until_their_data_changes(cx: &mut gpui::TestAppCo
         });
     });
 
-    let rows = |cx: &mut gpui::VisualTestContext| {
+    let rows = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| repo_picker::cached(popover_host.read(app), ""))
     };
 
@@ -2474,8 +2475,8 @@ fn repo_picker_reorders_names_without_changing_the_selected_checkout(
     });
 }
 
-fn open_repo_picker(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
-    cx.update(|window, _| window.activate());
+fn open_repo_picker(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) {
+    cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -2506,7 +2507,7 @@ fn open_repo_name(workdir: &std::path::Path) -> String {
 /// Every picker row as `(section label, repository name)`, in render order.
 fn sectioned_row_names(
     popover_host: &gpui::Entity<PopoverHost>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Vec<(String, String)> {
     cx.update(|_window, app| {
         let host = popover_host.read(app);
@@ -2578,8 +2579,8 @@ fn disabled_menu_rows_explain_why_on_hover_and_clear_on_leave(cx: &mut gpui::Tes
 fn popover_feeds_pointer_positions_to_the_tooltip_host(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("popover-tooltip-anchor");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -2679,8 +2680,8 @@ fn rebase_onto_picker_excludes_current_branch_and_opens_confirm(cx: &mut gpui::T
             })
     });
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -2739,7 +2740,7 @@ fn workspace_chooser_lists_only_workspaces_and_ignores_a_folded_section(
     cx.update(|_window, app| crate::workspaces::initialize_for_test(app, vec![client, other]));
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
 
-    let open = |cx: &mut gpui::VisualTestContext, scope: RepoPickerScope| {
+    let open = |cx: &mut VisualTestContext, scope: RepoPickerScope| {
         cx.update(|window, app| {
             popover_host.update(app, |host, cx| {
                 host.open_popover_at(
@@ -2757,7 +2758,7 @@ fn workspace_chooser_lists_only_workspaces_and_ignores_a_folded_section(
             let _ = window.draw(app);
         });
     };
-    let payloads = |cx: &mut gpui::VisualTestContext, query: &str| {
+    let payloads = |cx: &mut VisualTestContext, query: &str| {
         cx.update(|_window, app| repo_picker::filtered_layout(popover_host.read(app), query).0)
     };
 

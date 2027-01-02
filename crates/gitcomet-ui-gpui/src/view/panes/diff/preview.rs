@@ -378,9 +378,9 @@ fn rasterize_conflict_preview_svg_payload(
 ) -> Option<ConflictPreviewImagePayload> {
     let svg_bytes = svg_bytes?;
     if let Some(png) = crate::view::diff_utils::rasterize_svg_preview_png(&svg_bytes) {
-        return Some((gpui::ImageFormat::Png, png));
+        return Some((gpui::ImageFormat::PNG, png));
     }
-    Some((gpui::ImageFormat::Svg, svg_bytes))
+    Some((gpui::ImageFormat::SVG, svg_bytes))
 }
 
 fn loadable_conflict_preview_svg_image(
@@ -897,7 +897,7 @@ impl DiffRenderer {
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.conflict_image_preview_cancel = Some(Arc::clone(&cancel));
 
-        if format != gpui::ImageFormat::Svg {
+        if format != gpui::ImageFormat::SVG {
             let task = cx.spawn(
                 async move |view: WeakEntity<DiffRenderer>, cx: &mut gpui::AsyncApp| {
                     if let Some(previous_task) = previous_task {
@@ -909,12 +909,12 @@ impl DiffRenderer {
                             &cancel,
                             |bytes| {
                                 let image = super::diff_cache::render_raster_conflict_preview(
-                                    format, bytes,
+                                    &format, bytes,
                                 )?;
                                 Some((
                                     image,
                                     crate::view::image_preview::Source::new(
-                                        format,
+                                        format.clone(),
                                         bytes,
                                         128 * 1024 * 1024,
                                     ),
@@ -978,7 +978,7 @@ impl DiffRenderer {
                             Some((
                                 payload,
                                 crate::view::image_preview::Source::new(
-                                    format,
+                                    format.clone(),
                                     bytes,
                                     128 * 1024 * 1024,
                                 ),
@@ -1252,48 +1252,6 @@ impl DiffRenderer {
     ) -> usize {
         self.markdown_preview_row_at(row_ix, region)
             .map_or(0, |row| row.text.len())
-    }
-
-    /// Arrange for the pane to repaint when a picture it drew finishes
-    /// decoding.
-    ///
-    /// `gpui` decodes an image once and hands the result to everyone, but it
-    /// only wakes the *first* view that asked for it. A pane that starts
-    /// showing a picture another one is already decoding is therefore never
-    /// told the decode finished, and holds an empty slot until something
-    /// unrelated happens to repaint it. Animated pictures are where this bites:
-    /// `gpui` decodes every frame before it yields anything, so a long GIF
-    /// takes seconds — time enough to open the same document in a second tab.
-    ///
-    /// `drawn` is what the frame drew, already resolved and permitted, so a
-    /// long document's off-screen pictures cost nothing here.
-    pub(in crate::view) fn watch_pending_markdown_preview_images(
-        &mut self,
-        drawn: Vec<gpui::Resource>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        use futures::FutureExt as _;
-
-        for resource in drawn {
-            if self.worktree_markdown.image_waits.contains(&resource) {
-                continue;
-            }
-            let (task, _) = cx.fetch_asset::<gpui::ImgResourceLoader>(&resource);
-            if task.clone().now_or_never().is_some() {
-                continue;
-            }
-            self.worktree_markdown.image_waits.insert(resource.clone());
-            cx.spawn(async move |view, cx| {
-                // Whether the picture decoded or failed, the pane has to hear
-                // about it: a failure is what draws the stand-in.
-                let _ = task.await;
-                let _ = view.update(cx, |this, cx| {
-                    this.worktree_markdown.image_waits.remove(&resource);
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
     }
 
     /// Whether a rendered row adds no line of its own to copied text: the

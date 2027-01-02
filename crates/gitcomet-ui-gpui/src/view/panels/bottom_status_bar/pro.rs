@@ -207,6 +207,7 @@ fn offer(theme: AppTheme, scale: UiScale) -> Div {
 mod tests {
     use super::{AppTheme, ProTooltip, ProductIdentity, TooltipCard};
     use gitcomet_core::identity::ProductLinks;
+    use gitcomet_ui_kit::test_support::TestWindows as _;
     use gitcomet_ui_kit::test_support::{hover_tooltip, use_real_text_backend};
     use gitcomet_ui_kit::tooltip::GitCometTooltipExt;
     use gpui::prelude::*;
@@ -233,7 +234,7 @@ mod tests {
     #[gpui::test]
     fn holiday_offer_ends_at_midnight_utc_after_january_10(cx: &mut TestAppContext) {
         use_real_text_backend(cx);
-        let (_, cx) = cx.add_window_view(|_, _| LastOfferSecond);
+        let (_, cx) = cx.open_view(|_, _| LastOfferSecond);
         cx.simulate_resize(size(px(820.0), px(560.0)));
         let last_second = hover_tooltip(cx, "offer").unwrap();
         assert!(last_second.contains("30% off\nLimited-time promo code: HOLIDAYS_26"));

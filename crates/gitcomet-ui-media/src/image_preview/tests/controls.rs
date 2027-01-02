@@ -1,5 +1,6 @@
 use super::super::controls::viewport;
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gitcomet_ui_kit::test_support::redraw;
 use gitcomet_ui_kit::theme::AppTheme;
 use gpui::Entity;
@@ -61,7 +62,7 @@ fn comparison(
 ) -> (
     Entity<ComparisonControls>,
     Entity<Group>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let sources = [source(640, 480), source(320, 800), source(100, 100)];
     let group = cx.new(|cx| {
@@ -77,7 +78,7 @@ fn comparison(
         );
         group
     });
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         cx.observe(&group, |_, _, cx| cx.notify()).detach();
         ComparisonControls {
             group: group.clone(),
@@ -89,7 +90,7 @@ fn comparison(
     (view, group, cx)
 }
 
-fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let bounds = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("missing {selector}"));

@@ -15,6 +15,9 @@ use windows_sys::Win32::System::Threading::{
     ExitProcess, GetCurrentProcess, GetCurrentThreadId, GetThreadTimes, OpenThread,
     THREAD_QUERY_LIMITED_INFORMATION, TerminateProcess,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnableMenuItem, GWL_STYLE, GetSystemMenu, GetWindowLongPtrW, HMENU, IsIconic, IsZoomed,
     MENU_ITEM_FLAGS, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, PostMessageW, SC_CLOSE, SC_MAXIMIZE,
@@ -146,6 +149,34 @@ impl Drop for ThreadCpuClock {
 fn filetime_duration(time: FILETIME) -> Duration {
     let ticks = (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
     Duration::from_nanos(ticks.saturating_mul(100))
+}
+
+/// The modifier keys that are down right now, whichever application has the
+/// keyboard.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct HeldKeys {
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub windows: bool,
+}
+
+impl HeldKeys {
+    pub fn read() -> Self {
+        let is_down = |key: VIRTUAL_KEY| {
+            // SAFETY: this only reads a key's state, whatever the key code. Where
+            // Windows does not tell, it returns 0, which reads as not held.
+            let state = unsafe { GetAsyncKeyState(i32::from(key)) };
+            // The sign bit is the state now; the lowest tells of a past press.
+            state < 0
+        };
+        Self {
+            control: is_down(VK_CONTROL),
+            alt: is_down(VK_MENU),
+            shift: is_down(VK_SHIFT),
+            windows: is_down(VK_LWIN) || is_down(VK_RWIN),
+        }
+    }
 }
 
 /// Restore a Win32 window from the maximized state.

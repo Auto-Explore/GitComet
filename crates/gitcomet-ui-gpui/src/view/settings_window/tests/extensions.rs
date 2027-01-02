@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[gpui::test]
 fn settings_snapshot_uses_the_shared_renderer_without_a_repository_window(
@@ -14,7 +15,7 @@ fn settings_snapshot_uses_the_shared_renderer_without_a_repository_window(
             app,
         );
     });
-    let (settings, settings_cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, settings_cx) = cx.open_view(SettingsWindowView::new);
     settings_cx.run_until_parked();
     let pane = settings_cx.update(|_, app| {
         let host = settings.read(app).extension_window.as_ref().unwrap().host();
@@ -39,7 +40,7 @@ fn settings_snapshot_uses_the_shared_renderer_without_a_repository_window(
         }
     }
     let snapshot = pane.view();
-    let (_, cx) = cx.add_window_view(move |_, _| SnapshotWindow(snapshot));
+    let (_, cx) = cx.open_view(move |_, _| SnapshotWindow(snapshot));
     for _ in 0..3 {
         crate::view::test_support::redraw(cx);
         cx.run_until_parked();
@@ -78,7 +79,7 @@ fn settings_pages_are_listed_and_built_only_when_selected(cx: &mut gpui::TestApp
         .expect("valid registration");
         crate::view::extension_host::install(registry, app);
     });
-    let (_settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (_settings, cx) = cx.open_view(SettingsWindowView::new);
     crate::view::test_support::redraw(cx);
     let nav = "settings_window_nav_extension_com.example.review/review-settings";
     assert!(cx.debug_bounds(nav).is_some(), "the page is listed");
@@ -113,7 +114,7 @@ fn settings_pages_open_dialogs_and_toasts_through_their_host(cx: &mut gpui::Test
         .expect("valid registration");
         crate::view::extension_host::install(registry, app);
     });
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     crate::view::test_support::redraw(cx);
     let nav = "settings_window_nav_extension_com.example.review/review-settings";
     let center = cx.debug_bounds(nav).unwrap().center();
@@ -181,8 +182,8 @@ fn settings_hosted_dialog_keeps_tab_inside(cx: &mut gpui::TestAppContext) {
         crate::view::extension_host::install(registry, app);
         crate::app::bind_text_input_keys_for_test(app);
     });
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
-    cx.update(|window, _| window.activate());
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
+    cx.update(|window, _| window.activate_window());
     crate::view::test_support::redraw(cx);
     let nav = "settings_window_nav_extension_com.example.review/review-settings";
     let center = cx.debug_bounds(nav).unwrap().center();
@@ -216,7 +217,7 @@ fn settings_hosted_dialog_keeps_tab_inside(cx: &mut gpui::TestAppContext) {
     assert_eq!(visited[5], visited[1], "Shift-Tab wraps");
 
     cx.deactivate_window();
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     crate::view::test_support::redraw(cx);
     cx.update(|window, app| assert!(window.focused(app).is_none(), "deactivation clears focus"));
@@ -309,7 +310,7 @@ fn settings_extensions_have_a_host_revisioned_gates_and_window_lifetime(
             app,
         )
     });
-    let (_, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (_, cx) = cx.open_view(SettingsWindowView::new);
     cx.run_until_parked();
     let host = host.borrow().clone().expect("settings window host");
     for _ in 0..3 {
@@ -327,5 +328,5 @@ fn settings_extensions_have_a_host_revisioned_gates_and_window_lifetime(
     cx.update(|window, _| window.remove_window());
     cx.run_until_parked();
     assert_eq!(drops.get(), 1);
-    cx.cx.update(|app| assert!(!host.is_open(app)));
+    cx.update_app(|app| assert!(!host.is_open(app)));
 }

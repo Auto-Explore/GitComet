@@ -7,11 +7,13 @@ impl crate::view::sidebar_presentation::SyncColumn {
     pub(super) fn width_for(self, available: Pixels, scale: u32) -> Option<Pixels> {
         let px = ui_scale::scaler(scale);
         let mut width: f32 = if self.has_icon { 11.0 } else { 0.0 };
+        // An arrow, its gap, and the part of a pixel its count is rounded up by.
+        let arrow = 14.5;
         if self.single_digits > 0 {
-            width = width.max(14.0 + 7.5 * self.single_digits as f32);
+            width = width.max(arrow + 7.5 * self.single_digits as f32);
         }
         if self.paired_digits > 0 {
-            width = width.max(2.0 * 14.0 + 9.0 + 7.5 * self.paired_digits as f32);
+            width = width.max(2.0 * arrow + 9.0 + 7.5 * self.paired_digits as f32);
         }
         (width > 0.0 && available >= px(340.0 + width)).then(|| px(width))
     }

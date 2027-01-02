@@ -6,9 +6,7 @@ use gitcomet_core::git_flow::config::{BaseBranch, FlowConfig, MergeStrategy, Top
 use gitcomet_core::git_flow::settings::SettingsError;
 use gitcomet_state::store::repository_settings::GitFlowSettings;
 use gitcomet_ui_kit::focus_order;
-use gpui::{
-    App, Entity, FocusHandle, Focusable as _, Subscription, Window, context::AppContextEntity,
-};
+use gpui::{App, AppContext, Entity, FocusHandle, Focusable as _, Subscription, Window};
 use std::sync::Arc;
 
 /// The order of the "Finish by" list.

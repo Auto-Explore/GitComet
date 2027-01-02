@@ -8,7 +8,6 @@ use crate::view::sidebar_sticky::SidebarRowSurface;
 use crate::view::worktree_checkouts::WorktreeHead;
 use gitcomet_core::domain::LogScope;
 use gitcomet_core::domain::SubmoduleStatus;
-use palette::IntoColor;
 use std::num::NonZeroU32;
 
 mod badges;

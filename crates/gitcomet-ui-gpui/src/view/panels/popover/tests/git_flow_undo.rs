@@ -13,6 +13,7 @@ use gitcomet_core::git_flow::record::BranchPosition;
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::git_flow::undo::FinishUndo;
 use gitcomet_state::model::{CommandLogEntry, CommandLogKind, Loadable, RepoState};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 /// A repository on `develop` whose last finish merged `feature/login` into
 /// `develop`, moving it from `b` to `d`, and deleted the branch; `develop`
@@ -121,7 +122,7 @@ fn the_confirmation_runs_undo(cx: &mut gpui::TestAppContext) {
     click(cx, "git_flow_undo_go");
 
     assert!(!is_open(&view, cx));
-    let undo_logged = |cx: &mut gpui::VisualTestContext| {
+    let undo_logged = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.read(app).store.snapshot().repos[0]
                 .feedback

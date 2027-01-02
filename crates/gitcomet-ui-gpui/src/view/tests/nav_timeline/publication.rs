@@ -2,6 +2,7 @@ use super::*;
 use gitcomet_core::services::CancellationToken;
 use gitcomet_state::model::{NavRequestId, NavigationTarget};
 use gitcomet_state::msg::{InternalMsg, NavigationMsg};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn superseded_back_never_publishes_to_the_root_tabs_or_extensions(cx: &mut gpui::TestAppContext) {
@@ -32,16 +33,16 @@ fn superseded_back_never_publishes_to_the_root_tabs_or_extensions(cx: &mut gpui:
         });
         (poller, subscription)
     });
-    let publish = |cx: &mut gpui::VisualTestContext| {
+    let publish = |cx: &mut VisualTestContext| {
         send.try_send(StoreEvent::StateChanged).unwrap();
         cx.run_until_parked();
     };
-    let navigate = |direction, cx: &mut gpui::VisualTestContext| {
+    let navigate = |direction, cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             view.update(app, |root, cx| root.step_timeline(direction, window, cx))
         });
     };
-    let visible = |cx: &mut gpui::VisualTestContext| {
+    let visible = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let root = view.read(app);
             (
@@ -68,7 +69,7 @@ fn superseded_back_never_publishes_to_the_root_tabs_or_extensions(cx: &mut gpui:
 
     // Deliver the captured Back on the next frame while its Cancel is still queued.
     navigate(ViewNavDir::Forward, cx);
-    cx.update(|window, app| window.simulate_next_frame(app));
+    cx.update(|window, app| window.run_next_frame_callbacks(app));
     cx.run_until_parked();
     assert_eq!(visible(cx), (origin, origin));
     assert_eq!(*observed.borrow(), [origin]);
@@ -77,7 +78,7 @@ fn superseded_back_never_publishes_to_the_root_tabs_or_extensions(cx: &mut gpui:
     let _paused = store.pause_worker_for_test();
     assert_eq!(store.snapshot().active_repo, origin);
     publish(cx);
-    cx.executor().advance_clock(Duration::from_millis(1));
+    cx.advance_clock(Duration::from_millis(1));
     cx.run_until_parked();
     assert_eq!(visible(cx), (origin, origin));
     assert_eq!(*observed.borrow(), [origin, origin]);
@@ -118,7 +119,7 @@ fn originless_cancels_reject_all_old_captures_and_allow_worker_updates(
     }));
     reduced(&store);
     let background = store.snapshot();
-    let publish = |snapshot, cx: &mut gpui::VisualTestContext| {
+    let publish = |snapshot, cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             view.update(app, |root, cx| {
                 test_support::push_test_state(root, snapshot, cx)

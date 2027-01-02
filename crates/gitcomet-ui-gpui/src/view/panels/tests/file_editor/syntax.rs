@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[gpui::test]
 fn razor_view_editor_preserves_embedded_styles_after_live_edits(cx: &mut gpui::TestAppContext) {
@@ -98,7 +99,7 @@ fn assert_razor_editor_styles_survive_edits(cx: &mut gpui::TestAppContext, filen
                     let actual = rendered.iter().find(|(range, _)| range.contains(&offset));
                     assert_eq!(
                         actual.and_then(|(_, style)| style.color),
-                        Some(color.into_color()),
+                        Some(color.into()),
                         "{filename}: {token:?} lost its language style after edit={edited}"
                     );
                 }
@@ -110,7 +111,7 @@ fn assert_razor_editor_styles_survive_edits(cx: &mut gpui::TestAppContext, filen
                     .and_then(|(_, style)| style.color);
                 assert_eq!(
                     color,
-                    edited.then(|| pane.theme.syntax.number.into_color()),
+                    edited.then(|| pane.theme.syntax.number.into()),
                     "the edit must change markup text into a C# expression"
                 );
             });
@@ -122,11 +123,11 @@ fn assert_razor_editor_styles_survive_edits(cx: &mut gpui::TestAppContext, filen
 fn pair_overlay_paints_both_delimiters_over_the_syntax_runs() {
     let text = "fn f() {}";
     let keyword = gpui::HighlightStyle {
-        color: Some(gpui::rgb(0x112233).into_color()),
+        color: Some(gpui::rgb(0x112233).into()),
         ..Default::default()
     };
     let bracket = gpui::HighlightStyle {
-        background_color: Some(gpui::rgba(0xffffff26).into_color()),
+        background_color: Some(gpui::rgba(0xffffff26).into()),
         ..Default::default()
     };
     let open = text.find('{').expect("open brace");
@@ -166,19 +167,19 @@ fn pair_overlay_paints_both_delimiters_over_the_syntax_runs() {
 #[test]
 fn whole_tag_pair_overlay_preserves_disjoint_syntax_runs() {
     let punctuation = gpui::HighlightStyle {
-        color: Some(gpui::rgb(0x112233).into_color()),
+        color: Some(gpui::rgb(0x112233).into()),
         ..Default::default()
     };
     let tag_name = gpui::HighlightStyle {
-        color: Some(gpui::rgb(0x445566).into_color()),
+        color: Some(gpui::rgb(0x445566).into()),
         ..Default::default()
     };
     let attribute = gpui::HighlightStyle {
-        color: Some(gpui::rgb(0x778899).into_color()),
+        color: Some(gpui::rgb(0x778899).into()),
         ..Default::default()
     };
     let pair_style = gpui::HighlightStyle {
-        background_color: Some(gpui::rgba(0xffffff26).into_color()),
+        background_color: Some(gpui::rgba(0xffffff26).into()),
         ..Default::default()
     };
     let runs = vec![
@@ -803,7 +804,8 @@ fn syntax_builds_coalesce_edits_and_file_switch_discards_obsolete_completion(
     });
     drop(pane);
     drop(view);
-    cx.cx.update(|_| {});
+    // The window keeps the listeners of its last frame until the next one.
+    crate::view::test_support::redraw(cx);
     cx.run_until_parked();
     assert!(weak.upgrade().is_none());
     let _ = release.try_send(());

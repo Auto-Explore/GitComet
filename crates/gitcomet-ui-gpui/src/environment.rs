@@ -11,7 +11,7 @@ gitcomet_ui_kit::observed_global_state!(Environment);
 
 /// The last published snapshot. Panics before [`initialize`].
 pub(crate) fn published(cx: &App) -> &EnvironmentSnapshot {
-    &cx.try_read_global::<Environment>()
+    &cx.try_global::<Environment>()
         .expect("Environment global")
         .0
 }
@@ -126,18 +126,13 @@ fn capture(window: &Window) -> GraphicsDetails {
     let handle = HasWindowHandle::window_handle(window)
         .ok()
         .map(|handle| handle.as_raw());
-    let backend = graphics_backend(window);
-    graphics_details(handle, window.gpu_specs(), backend)
+    graphics_details(handle, window.gpu_specs())
 }
 
-fn graphics_details(
-    handle: Option<RawWindowHandle>,
-    specs: Option<GpuSpecs>,
-    backend: Option<String>,
-) -> GraphicsDetails {
+fn graphics_details(handle: Option<RawWindowHandle>, specs: Option<GpuSpecs>) -> GraphicsDetails {
     let mut details = GraphicsDetails {
         window_system: window_system(handle).map(str::to_owned),
-        backend,
+        backend: graphics_backend(handle).map(str::to_owned),
         ..Default::default()
     };
     if let Some(specs) = specs {
@@ -157,16 +152,14 @@ fn nonempty(value: String) -> Option<String> {
     (!value.trim().is_empty()).then_some(value)
 }
 
-#[cfg(target_os = "windows")]
-fn graphics_backend(window: &Window) -> Option<String> {
-    Some(
-        if gpui_wgpu::WgpuContextHandle::from_window(window).is_some() {
-            "DirectX 12"
-        } else {
-            "DirectX 11"
-        }
-        .into(),
-    )
+/// GPUI draws with one API per platform, except on Linux, where it picks
+/// Vulkan or OpenGL and does not say which.
+fn graphics_backend(handle: Option<RawWindowHandle>) -> Option<&'static str> {
+    match handle? {
+        RawWindowHandle::Win32(_) => Some("DirectX 11"),
+        RawWindowHandle::AppKit(_) => Some("Metal"),
+        _ => None,
+    }
 }
 
 /// Do not infer this from WAYLAND_DISPLAY/XDG_SESSION_TYPE: X11 windows can
@@ -177,26 +170,6 @@ fn window_system(handle: Option<RawWindowHandle>) -> Option<&'static str> {
         RawWindowHandle::Wayland(_) => Some("Wayland"),
         RawWindowHandle::Win32(_) => Some("Win32"),
         RawWindowHandle::AppKit(_) => Some("AppKit"),
-        _ => None,
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn graphics_backend(window: &Window) -> Option<String> {
-    use gpui_wgpu::{WgpuBackend, WgpuContextHandle, wgpu};
-    let context = WgpuContextHandle::from_window(window)?;
-    Some(match context.backend() {
-        WgpuBackend::Gl | WgpuBackend::Native(wgpu::Backend::Gl) => "OpenGL".into(),
-        WgpuBackend::Native(wgpu::Backend::Vulkan) => "Vulkan".into(),
-        other => format!("{other:?}"),
-    })
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-fn graphics_backend(window: &Window) -> Option<String> {
-    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
-        RawWindowHandle::Win32(_) => Some("DirectX 11".into()),
-        RawWindowHandle::AppKit(_) => Some("Metal".into()),
         _ => None,
     }
 }

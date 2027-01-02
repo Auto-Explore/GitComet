@@ -4,10 +4,11 @@ use super::ownership::commit_stream_state;
 use super::*;
 use crate::view::panes::diff::diff_search::DiffSearchOptions;
 use gitcomet_core::domain::FileDiffText;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 /// Opens the pane's search over the stream with `query`.
 pub(super) fn search_stream(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     query: &'static str,
     options: DiffSearchOptions,
@@ -30,7 +31,7 @@ pub(super) fn search_stream(
 /// How many files the search has a count for, whether it has read them all,
 /// and how many reads that took in all.
 fn search_reads(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) -> (Option<(usize, bool)>, usize) {
     cx.update(|_, app| {
@@ -40,7 +41,7 @@ fn search_reads(
 }
 
 pub(super) fn wait_for_search(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     files: usize,
 ) -> usize {
@@ -288,7 +289,7 @@ fn a_temporary_engine_reaches_existing_and_new_files_and_recounts(cx: &mut gpui:
         DiffEngine::Difftastic => DiffEngine::LineByLine,
         DiffEngine::LineByLine => DiffEngine::Difftastic,
     };
-    let check = |cx: &mut gpui::VisualTestContext, engine| {
+    let check = |cx: &mut VisualTestContext, engine| {
         cx.update(|_, app| {
             let sections = renderers_of(&view, app);
             assert!(!sections.is_empty());
@@ -363,7 +364,7 @@ fn the_stream_search_bar_keeps_its_width_while_results_arrive(cx: &mut gpui::Tes
             ))));
         });
     }
-    let edges = |cx: &mut gpui::VisualTestContext| {
+    let edges = |cx: &mut VisualTestContext| {
         draw_and_drain_test_window(cx);
         let icon = cx
             .debug_bounds("diff_search_icon")
@@ -403,7 +404,7 @@ fn session_replies_do_not_rebuild_the_file_list(cx: &mut gpui::TestAppContext) {
     let paths: Vec<String> = (0..16).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
-    let rebuilds = |cx: &mut gpui::VisualTestContext| {
+    let rebuilds = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
             stream.list_rebuilds()

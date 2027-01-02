@@ -1,8 +1,9 @@
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[gpui::test]
 fn uniform_list_scrollbar_allows_dragging_thumb_to_scroll(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_window, _cx| PanelLayoutTestView::new());
+    let (view, cx) = cx.open_view(|_window, _cx| PanelLayoutTestView::new());
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -43,7 +44,7 @@ fn uniform_list_scrollbar_allows_dragging_thumb_to_scroll(cx: &mut gpui::TestApp
 
 #[gpui::test]
 fn picker_prompt_scrollbar_thumb_visible_when_overflowing(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(PickerPromptScrollbarTestView::new);
+    let (view, cx) = cx.open_view(PickerPromptScrollbarTestView::new);
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -64,7 +65,7 @@ fn picker_prompt_scrollbar_thumb_visible_when_overflowing(cx: &mut gpui::TestApp
 
 #[gpui::test]
 fn picker_prompt_scrollbar_drag_scrolls_list(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(PickerPromptScrollbarTestView::new);
+    let (view, cx) = cx.open_view(PickerPromptScrollbarTestView::new);
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -105,7 +106,7 @@ fn picker_prompt_scrollbar_drag_scrolls_list(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn scrollbar_thumb_visible_when_overflowing(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_window, _cx| ScrollbarTestView::new(50));
+    let (view, cx) = cx.open_view(|_window, _cx| ScrollbarTestView::new(50));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -120,7 +121,7 @@ fn scrollbar_thumb_visible_when_overflowing(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn scrollbar_thumb_hidden_when_not_overflowing(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_window, _cx| ScrollbarTestView::new(2));
+    let (view, cx) = cx.open_view(|_window, _cx| ScrollbarTestView::new(2));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -135,7 +136,7 @@ fn scrollbar_thumb_hidden_when_not_overflowing(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn scrollbar_allows_dragging_thumb_to_scroll(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_window, _cx| ScrollbarTestView::new(50));
+    let (view, cx) = cx.open_view(|_window, _cx| ScrollbarTestView::new(50));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -181,7 +182,7 @@ fn scrollbar_allows_dragging_thumb_to_scroll(cx: &mut gpui::TestAppContext) {
 /// used to refresh the window instead, which re-rendered every cached pane.
 #[gpui::test]
 fn scrollbar_drag_notifies_its_view_once_per_pointer_event(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_window, _cx| ScrollbarTestView::new(200));
+    let (view, cx) = cx.open_view(|_window, _cx| ScrollbarTestView::new(200));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -228,7 +229,7 @@ fn scrollbar_drag_notifies_its_view_once_per_pointer_event(cx: &mut gpui::TestAp
 
 #[gpui::test]
 fn scrollbar_gutter_margin_clicks_still_scroll(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_window, _cx| ScrollbarTestView::new(50));
+    let (view, cx) = cx.open_view(|_window, _cx| ScrollbarTestView::new(50));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -255,7 +256,7 @@ fn scrollbar_gutter_margin_clicks_still_scroll(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn scrollbar_track_uses_own_bounds_when_larger_than_surface(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_window, _cx| ScrollbarMismatchedBoundsView::new(100));
+    let (view, cx) = cx.open_view(|_window, _cx| ScrollbarMismatchedBoundsView::new(100));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });

@@ -5,10 +5,11 @@ use super::extension_view_panels::{click, id, open_view, shows};
 use super::*;
 use crate::view::panels::ContextMenuAction;
 use gitcomet_extension_api::PanelArea;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const PATH: &str = "src/main.rs";
 
-fn open_history(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn open_history(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         view.update(app, |view, cx| {
             view.open_file_history(RepoId(1), PATH.into(), window, cx)
@@ -18,7 +19,7 @@ fn open_history(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestCont
     test_support::redraw(cx);
 }
 
-fn history_selected(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> bool {
+fn history_selected(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) -> bool {
     cx.update(|_window, app| {
         let pane = view.read(app).sidebar_pane.clone();
         pane.read(app).file_history_selected
@@ -27,7 +28,7 @@ fn history_selected(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTest
 
 fn push_state(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     f: impl FnOnce(&mut AppState),
 ) {
     cx.update(|_window, app| {
@@ -232,7 +233,7 @@ fn menu_commit(ix: usize) -> gitcomet_core::domain::Commit {
 
 fn open_three_commits(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     submodule: bool,
 ) {
     open_history(view, cx);
@@ -264,7 +265,7 @@ fn open_three_commits(
 /// Opens the tab over a loaded three-commit history and right-clicks row 1.
 fn right_click_row_1(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     submodule: bool,
 ) {
     open_three_commits(view, cx, submodule);
@@ -305,14 +306,14 @@ fn picking_a_commit_from_a_contributed_view_shows_history(cx: &mut gpui::TestApp
     cx.update(|window, _| assert!(focus.is_focused(window), "Up and Down still move here"));
 }
 
-fn menu_kind(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> PopoverKind {
+fn menu_kind(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) -> PopoverKind {
     cx.update(|_w, app| test_support::popover_kind(view.read(app), app))
         .expect("a popover is open")
 }
 
 fn menu_actions(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Vec<ContextMenuAction> {
     let kind = menu_kind(view, cx);
     let host = cx.update(|_w, app| view.read(app).popover_host.clone());
@@ -356,7 +357,7 @@ fn the_menu_hides_apply_change_for_a_submodule(cx: &mut gpui::TestAppContext) {
 
 fn activate(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     pick: impl Fn(&ContextMenuAction) -> bool,
 ) {
     let action = menu_actions(view, cx).into_iter().find(pick).unwrap();

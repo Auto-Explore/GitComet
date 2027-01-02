@@ -184,9 +184,7 @@ impl DiffRenderer {
         let scale = crate::ui_scale::UiScale::current(cx);
         let name_start = text.rfind(['/', '\\']).map_or(0, |ix| ix + 1);
         let folder = gpui::HighlightStyle {
-            color: Some(palette::IntoColor::into_color(
-                theme.colors.foreground.secondary,
-            )),
+            color: Some(Into::into(theme.colors.foreground.secondary)),
             font_weight: Some(FontWeight::NORMAL),
             ..gpui::HighlightStyle::default()
         };

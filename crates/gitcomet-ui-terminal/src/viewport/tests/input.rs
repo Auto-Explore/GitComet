@@ -1,19 +1,21 @@
 use super::*;
 use alacritty_terminal::{event_loop::Msg, vte::ansi::Processor};
-use gpui::{Keystroke, Modifiers, ScrollDelta, ScrollWheelEvent, TouchPhase};
+use gitcomet_ui_kit::test_support::VisualTestContext;
+use gpui::{Keystroke, Modifiers, ScrollDelta, ScrollEvent, TouchPhase};
 
-fn wheel(lines: f32) -> ScrollWheelEvent {
-    ScrollWheelEvent {
+fn wheel(lines: f32) -> ScrollEvent {
+    ScrollEvent {
         position: test_cell_pos(0, 0),
         delta: ScrollDelta::Lines(point(0.0, lines)),
         modifiers: Modifiers::default(),
         touch_phase: TouchPhase::Moved,
+        ..Default::default()
     }
 }
 
 fn with_recording_pty(
     view: &Entity<TerminalViewportView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     input: impl FnOnce(&mut TerminalViewportView, &mut Window, &mut gpui::Context<TerminalViewportView>),
 ) -> smol::channel::Receiver<Msg> {
     let (pty, messages) = PtySender::recording();
@@ -142,7 +144,10 @@ fn keyboard_copy_without_a_selection_copies_only_the_visible_rows(cx: &mut gpui:
         assert!(!this.has_selection());
         assert!(this.handle_key_down(&shortcut, window, cx));
     });
-    let copied = cx.update(|_, app| app.read_from_clipboard().and_then(|item| item.text()));
+    let copied = cx.update(|_, app| {
+        app.read_clipboard(gpui::ClipboardKind::Standard)
+            .and_then(|item| item.text())
+    });
     assert_eq!(
         copied.as_deref(),
         Some("line021\nline022\nline023\nline024\nline025\nline026")

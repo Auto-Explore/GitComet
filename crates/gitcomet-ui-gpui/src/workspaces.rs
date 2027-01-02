@@ -129,7 +129,7 @@ where
     C: BorrowMut<App>,
 {
     let app = cx.borrow_mut();
-    if app.try_read_global::<WorkspaceManager>().is_none() {
+    if app.try_global::<WorkspaceManager>().is_none() {
         return edit(&mut WorkspaceManager::default()).0;
     }
     let (result, write) =
@@ -820,7 +820,7 @@ pub(crate) fn repository_count_label(count: usize) -> String {
 /// must not tell subscribers: the title bar reads the manager per frame, so a
 /// read that did plus a subscriber is a repaint loop.
 fn manager(cx: &App) -> Option<&WorkspaceManager> {
-    cx.try_read_global::<WorkspaceManager>()
+    cx.try_global::<WorkspaceManager>()
         .filter(|manager| manager.enabled)
 }
 

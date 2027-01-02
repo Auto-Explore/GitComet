@@ -11,7 +11,8 @@ use crate::id::{ContributionId, ExtensionId};
 use crate::navigation::HistoryVisitHandler;
 use crate::{BarItemLocation, BuiltinBarItem, Extension, HistoryAnnotator};
 use gitcomet_core::auth::provided::GitCredentialProvider;
-use gitcomet_ui_kit::gpui::{KeyBindingContextPredicate, Keystroke, SharedString};
+use gitcomet_ui_kit::gpui::{KeyBindingContextPredicate, SharedString};
+use gitcomet_ui_kit::modifiers::parse_keystroke;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -700,7 +701,7 @@ impl Registry {
                 );
             }
             for keystroke in binding.keystrokes.split_whitespace() {
-                if Keystroke::parse(keystroke).is_err() {
+                if parse_keystroke(keystroke).is_err() {
                     error(
                         binding.command.extension(),
                         format!("key binding {:?} does not parse", binding.keystrokes),

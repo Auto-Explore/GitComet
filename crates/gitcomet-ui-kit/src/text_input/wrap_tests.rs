@@ -2,6 +2,7 @@ use super::state::*;
 use super::wrap::*;
 use super::*;
 use crate::test_support::refresh_and_draw as draw_frame;
+use crate::test_support::{TestWindows as _, VisualTestContext};
 
 struct WrappedInputView {
     input: Entity<TextInput>,
@@ -26,7 +27,7 @@ fn deferred_editor_face_reshapes_visible_input_and_rewraps_at_its_actual_width(
     }
 
     crate::test_support::use_real_text_backend_with_startup_font(cx);
-    let (view, cx) = cx.add_window_view(|_, app| {
+    let (view, cx) = cx.open_view(|_, app| {
         Editors([false, true].map(|soft_wrap| {
             app.new(|cx| {
                 let mut input = TextInput::new(
@@ -44,7 +45,7 @@ fn deferred_editor_face_reshapes_visible_input_and_rewraps_at_its_actual_width(
             })
         }))
     });
-    let dimensions = |cx: &mut gpui::VisualTestContext| {
+    let dimensions = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let [plain, wrapped] = &view.read(app).0;
             let Some(TextInputLayout::Plain(lines)) = &plain.read(app).layout.last else {
@@ -80,7 +81,7 @@ fn typing_fifty_edits_in_a_four_mib_document_keeps_snapshots_lazy(cx: &mut gpui:
     let text = row.repeat(65_536);
     assert_eq!(text.len(), 4 * 1024 * 1024);
     for wrapped in [false, true] {
-        let (view, cx) = cx.add_window_view(WrappedInputView::new);
+        let (view, cx) = cx.open_view(WrappedInputView::new);
         cx.update(|_, app| {
             view.read(app)
                 .input
@@ -126,7 +127,7 @@ fn typing_fifty_edits_in_a_four_mib_document_keeps_snapshots_lazy(cx: &mut gpui:
 
 impl WrappedInputView {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        window.activate();
+        window.activate_window();
         let scroll = ScrollHandle::new();
         let input = cx.new(|cx| {
             let mut input = TextInput::new(
@@ -166,7 +167,7 @@ impl Render for WrappedInputView {
 
 fn seed_wrapped_input(
     view: &Entity<WrappedInputView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     text: &str,
 ) -> Entity<TextInput> {
     let input = cx.update(|window, app| {
@@ -187,7 +188,7 @@ fn seed_wrapped_input(
 fn draw_and_assert_end_caret(
     input: &Entity<TextInput>,
     expected_text: &str,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> usize {
     for _ in 0..3 {
         draw_frame(cx);
@@ -210,8 +211,7 @@ fn draw_and_assert_end_caret(
                 .unwrap();
             assert_eq!(ime.top(), expected_top, "IME caret for {:?}", input.text());
             let scale = window.scale_factor();
-            let caret = window
-                .painted_quads()
+            let caret = crate::test_support::painted_quads(window)
                 .into_iter()
                 .find(|quad| {
                     quad.background == input.style.cursor.into()
@@ -240,7 +240,7 @@ fn draw_and_assert_end_caret(
 #[gpui::test]
 fn wrapped_caret_follows_typing_deletion_history_and_resize(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let input = seed_wrapped_input(&view, cx, "");
     cx.update(|_window, app| {
         input.update(app, |input, cx| {
@@ -299,7 +299,7 @@ fn wrapped_caret_follows_typing_deletion_history_and_resize(cx: &mut gpui::TestA
 #[gpui::test]
 fn reversed_ime_ranges_keep_multiline_text_and_row_caches_in_step(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let original = "first é😀\nsecond\nthird\nfourth";
     for content_width in [false, true] {
         for composing in [false, true] {
@@ -351,7 +351,7 @@ fn reversed_ime_ranges_keep_multiline_text_and_row_caches_in_step(cx: &mut gpui:
 #[gpui::test]
 fn shrinking_wrap_estimates_fill_the_viewport_in_the_same_frame(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let input = seed_wrapped_input(&view, cx, &"short line\n".repeat(300));
     cx.run_until_parked();
     cx.update(|_window, app| {
@@ -403,7 +403,7 @@ fn offscreen_wrapped_edits_keep_measured_height_until_current_text_is_shaped(
     cx: &mut gpui::TestAppContext,
 ) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let paragraph = format!("{}\n", "aaaaaaa bbbbbbb ccccccc ".repeat(12));
     let input = seed_wrapped_input(&view, cx, &paragraph.repeat(60));
     let measured = cx.update(|_window, app| input.read(app).wrap.row_counts[0]);
@@ -455,7 +455,7 @@ fn offscreen_wrapped_edits_keep_measured_height_until_current_text_is_shaped(
 #[gpui::test]
 fn wrapped_reveals_survive_multiple_destination_layout_corrections(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let paragraph = format!("{}\n", "aaaaaaa bbbbbbb ccccccc ".repeat(12));
     for eof in [true, false] {
         let input = seed_wrapped_input(&view, cx, &paragraph.repeat(300));
@@ -510,7 +510,7 @@ fn wrapped_reveals_survive_multiple_destination_layout_corrections(cx: &mut gpui
 #[gpui::test]
 fn waiting_for_wrap_layout_does_not_exhaust_destination_reveals(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let paragraph = format!("{}\n", "aaaaaaa bbbbbbb ccccccc ".repeat(12));
     let input = seed_wrapped_input(&view, cx, &paragraph.repeat(300));
     cx.run_until_parked();
@@ -552,7 +552,7 @@ fn waiting_for_wrap_layout_does_not_exhaust_destination_reveals(cx: &mut gpui::T
 #[gpui::test]
 fn wrapped_highlight_updates_preserve_measured_height(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let text = "a paragraph with several words ".repeat(80);
     let input = seed_wrapped_input(&view, cx, &text);
     cx.update(|_window, app| {
@@ -588,7 +588,7 @@ fn wrapped_highlight_updates_preserve_measured_height(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn wrapped_typing_and_highlight_rebinding_keep_every_frame_stable(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let paragraph = "words with room for editing ".repeat(12);
     let text = (0..60)
         .map(|_| paragraph.as_str())
@@ -671,7 +671,7 @@ fn wrapped_document_end_reveals_the_caret_after_destination_rows_are_measured(
     cx: &mut gpui::TestAppContext,
 ) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let paragraph = format!("{}\n", "aaaaaaa bbbbbbb ccccccc ".repeat(12));
     let input = seed_wrapped_input(&view, cx, &paragraph.repeat(300));
     cx.run_until_parked();
@@ -713,7 +713,7 @@ fn wrapped_document_end_reveals_the_caret_after_destination_rows_are_measured(
 #[gpui::test]
 fn wrapped_message_width_is_stable_when_vertical_overflow_starts(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let input = seed_wrapped_input(&view, cx, "short");
     let width = cx.update(|_window, app| {
         assert_eq!(view.read(app).scroll.max_offset().y, px(0.0));
@@ -736,7 +736,7 @@ fn wrapped_message_width_is_stable_when_vertical_overflow_starts(cx: &mut gpui::
 #[gpui::test]
 fn wrapped_font_and_viewport_changes_reflow_then_settle(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let input = seed_wrapped_input(&view, cx, &"several words ".repeat(80));
     let mut previous_rows = cx.update(|_window, app| input.read(app).wrap.row_counts[0]);
     assert!(previous_rows > 1);
@@ -774,7 +774,7 @@ fn wrap_estimates_do_not_replace_current_rows_on_small_or_large_documents(
     cx: &mut gpui::TestAppContext,
 ) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let input = seed_wrapped_input(&view, cx, "seed");
     for count in [20, TEXT_INPUT_WRAP_SYNC_LINE_THRESHOLD + 20] {
         cx.update(|_window, app| {
@@ -836,7 +836,7 @@ fn wrap_estimates_do_not_replace_current_rows_on_small_or_large_documents(
 #[gpui::test]
 fn wrapped_edits_rebase_rows_and_pending_dirty_ranges(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let input = seed_wrapped_input(&view, cx, "alpha\nbeta\ngamma\ndelta");
     cx.update(|window, app| {
         input.update(app, |input, cx| {
@@ -865,7 +865,7 @@ fn wrapped_background_results_cannot_overwrite_edits_or_changed_line_indices(
     cx: &mut gpui::TestAppContext,
 ) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let input = seed_wrapped_input(&view, cx, "alpha\nbeta\ngamma");
     cx.update(|_window, app| {
         input.update(app, |input, cx| {
@@ -900,20 +900,16 @@ fn wrapped_background_results_cannot_overwrite_edits_or_changed_line_indices(
 #[cfg(target_os = "linux")]
 #[test]
 fn wrapped_real_font_typing_is_stable_at_normal_and_enlarged_scale() {
-    let platform = gpui_platform::current_platform(true);
     for percent in [100, 150] {
-        let mut cx = gpui::HeadlessAppContext::new(platform.text_system());
-        let window = cx
-            .open_window(size(px(640.0), px(480.0)), |window, app| {
-                crate::ui_scale::set_default(app, percent);
-                crate::ui_scale::apply_to_window(window, percent);
-                app.new(|cx| {
-                    let mut view = WrappedInputView::new(window, cx);
-                    view.width = px(280.0 * percent as f32 / 100.0);
-                    view
-                })
-            })
-            .unwrap();
+        let mut cx = gpui::TestAppContext::single();
+        crate::test_support::use_real_text_backend_with_system_fonts(&mut cx);
+        let window = cx.open_window(size(px(640.0), px(480.0)), |window, cx| {
+            crate::ui_scale::set_default(cx, percent);
+            crate::ui_scale::apply_to_window(window, percent);
+            let mut view = WrappedInputView::new(window, cx);
+            view.width = px(280.0 * percent as f32 / 100.0);
+            view
+        });
         let (input, scroll) = cx
             .update_window(window.into(), |root, window, app| {
                 let root = root.downcast::<WrappedInputView>().unwrap();
@@ -930,7 +926,7 @@ fn wrapped_real_font_typing_is_stable_at_normal_and_enlarged_scale() {
                 (input, scroll)
             })
             .unwrap();
-        let draw = |cx: &mut gpui::HeadlessAppContext| {
+        let draw = |cx: &mut gpui::TestAppContext| {
             cx.update_window(window.into(), |_, window, app| {
                 window.refresh();
                 let _ = window.draw(app);
@@ -994,7 +990,7 @@ fn wrapped_real_font_typing_is_stable_at_normal_and_enlarged_scale() {
 
 fn painted_rows_and_height(
     input: &Entity<TextInput>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> (usize, Pixels) {
     cx.update(|_window, app| {
         let input = input.read(app);
@@ -1014,7 +1010,7 @@ fn painted_rows_and_height(
 
 fn assert_height_fits_painted_rows(
     input: &Entity<TextInput>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     context: &str,
 ) -> usize {
     let (rows, height) = painted_rows_and_height(input, cx);
@@ -1027,10 +1023,10 @@ fn assert_height_fits_painted_rows(
 }
 
 /// Unlike `draw_frame`, draws only frames the window requested.
-fn draw_requested_frames(cx: &mut gpui::VisualTestContext) {
+fn draw_requested_frames(cx: &mut VisualTestContext) {
     for _ in 0..16 {
         cx.run_until_parked();
-        if cx.update(|window, app| window.simulate_next_frame(app)) == 0 {
+        if cx.update(|window, app| window.run_next_frame_callbacks(app)) == 0 {
             return;
         }
     }
@@ -1040,7 +1036,7 @@ fn draw_requested_frames(cx: &mut gpui::VisualTestContext) {
 #[gpui::test]
 fn wrapped_height_follows_typing_in_the_frame_that_paints_it(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let input = seed_wrapped_input(&view, cx, "");
     let message =
         "Fix the commit box so it grows with its text while typing fast or pasting a long message";
@@ -1070,7 +1066,7 @@ fn wrapped_height_follows_typing_in_the_frame_that_paints_it(cx: &mut gpui::Test
 #[gpui::test]
 fn wrapped_height_follows_a_paste_in_the_frame_that_paints_it(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let input = seed_wrapped_input(&view, cx, "");
     let pasted = "Subject line\n\nA body paragraph long enough to wrap onto a second row";
     cx.update(|window, app| {
@@ -1096,7 +1092,7 @@ fn wrapped_height_measured_during_paint_is_applied_by_a_requested_frame(
     cx: &mut gpui::TestAppContext,
 ) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let input = seed_wrapped_input(&view, cx, "alpha beta gamma delta epsilon zeta eta theta");
     let wide_rows = assert_height_fits_painted_rows(&input, cx, "seeded");
     cx.update(|_window, app| {
@@ -1113,7 +1109,7 @@ fn wrapped_height_measured_during_paint_is_applied_by_a_requested_frame(
 #[gpui::test]
 fn wrapped_paste_reveals_the_caret_without_another_event(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let input = seed_wrapped_input(&view, cx, "");
     let pasted = "a pasted line of a long commit message\n".repeat(20);
     cx.update(|window, app| {
@@ -1174,11 +1170,11 @@ fn mount_cached_gutter(
     Entity<CachedGutterHost>,
     Entity<GutterView>,
     Entity<TextInput>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     crate::test_support::use_real_text_backend(cx);
-    let (host, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (host, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         let input = cx.new(|cx| {
             TextInput::new(
                 TextInputOptions {
@@ -1240,7 +1236,7 @@ fn a_wrap_correction_can_move_line_numbers_without_changing_height(cx: &mut gpui
         })
     });
     cx.run_until_parked();
-    let requested = cx.update(|window, app| window.simulate_next_frame(app));
+    let requested = cx.update(|window, app| window.run_next_frame_callbacks(app));
     assert!(
         requested > 0,
         "a corrected line number must request a frame"
@@ -1300,7 +1296,7 @@ fn typing_within_a_row_reuses_measured_line_starts_and_pixel_offsets(
 #[gpui::test]
 fn wrap_rows_measured_after_ancestor_render_rerender_ancestors(cx: &mut gpui::TestAppContext) {
     let (host, gutter, input, cx) = mount_cached_gutter(cx);
-    let rendered_and_measured = |cx: &mut gpui::VisualTestContext| {
+    let rendered_and_measured = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             (
                 gutter.read(app).rendered_rows.clone(),
@@ -1333,7 +1329,7 @@ fn wrap_rows_measured_after_ancestor_render_rerender_ancestors(cx: &mut gpui::Te
 #[gpui::test]
 fn wrap_edit_that_keeps_every_row_count_requests_no_extra_frame(cx: &mut gpui::TestAppContext) {
     let (_host, _gutter, input, cx) = mount_cached_gutter(cx);
-    let row_counts = |cx: &mut gpui::VisualTestContext| {
+    let row_counts = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| input.read(app).wrap_row_counts().to_vec())
     };
     let mut kept_rows = 0;
@@ -1341,7 +1337,7 @@ fn wrap_edit_that_keeps_every_row_count_requests_no_extra_frame(cx: &mut gpui::T
     for character in " epsilon zeta eta theta iota kappa lambda mu nu xi".chars() {
         let before = row_counts(cx);
         cx.simulate_input(&character.to_string());
-        let requested = cx.update(|window, app| window.simulate_next_frame(app));
+        let requested = cx.update(|window, app| window.run_next_frame_callbacks(app));
         if row_counts(cx) == before {
             kept_rows += 1;
             assert_eq!(requested, 0, "typing {character:?} kept the rows");
@@ -1361,7 +1357,7 @@ fn wrap_edit_that_keeps_every_row_count_requests_no_extra_frame(cx: &mut gpui::T
 #[gpui::test]
 fn wrapped_frames_after_edits_do_not_build_a_line_index(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     // Rows that wrap, in a document large enough for the background estimate.
     let text = ("word ".repeat(30) + "\n").repeat(TEXT_INPUT_WRAP_SYNC_LINE_THRESHOLD * 2);
     let input = seed_wrapped_input(&view, cx, &text);
@@ -1467,7 +1463,7 @@ fn a_wrapped_line_owns_its_gutter_rows_and_numbers_only_the_first() {
 #[gpui::test]
 fn a_wrap_projection_tracks_layout_width_edits_and_missing_counts(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let input = seed_wrapped_input(&view, cx, &("word ".repeat(24) + "\nend"));
     cx.run_until_parked();
     draw_frame(cx);
@@ -1505,7 +1501,7 @@ fn a_wrap_projection_tracks_layout_width_edits_and_missing_counts(cx: &mut gpui:
 
 #[gpui::test]
 fn scrolling_a_large_wrapped_document_retains_only_the_shaped_lines(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let (view, cx) = cx.open_view(WrappedInputView::new);
     let input = seed_wrapped_input(&view, cx, &"x\n".repeat(100_000));
     cx.run_until_parked();
     draw_frame(cx);

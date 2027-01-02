@@ -12,5 +12,8 @@ pub(in crate::view) fn single_line_text_width(
         font,
         ..Default::default()
     };
-    window.text_system().shape_line(text, size, &[run]).width
+    window
+        .text_system()
+        .shape_line(text, size, &[run], None)
+        .width
 }

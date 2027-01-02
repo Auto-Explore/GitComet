@@ -239,7 +239,7 @@ impl DiffRenderer {
             }
             ClearDiffSelectionAction::ExitFocusedMergetool => {
                 self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_CANCELED);
-                cx.quit();
+                crate::app::quit(cx);
             }
         }
     }

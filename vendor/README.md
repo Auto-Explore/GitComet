@@ -20,7 +20,7 @@ opening and closing qualified names; this does not add Razor syntax to HTML.
 [SSheldon/rust-block](https://github.com/SSheldon/rust-block). That is still
 the latest release, and upstream's `master` retains the uninhabited `Class`
 declaration that Rust reports as a future compatibility warning on macOS.
-The root `[patch.crates-io]` keeps the existing GPUI and Metal dependencies.
+The root `[patch.crates-io]` keeps the existing Metal dependency.
 
 The technical fix replaces the private empty `Class` enum with an inhabited
 `#[repr(C)]` opaque struct, as in `objc` 0.2.7, and changes the stack-block
@@ -50,24 +50,13 @@ C interop tests, two documentation examples, and a regression that invokes a
 capturing block before and after copying it, retains the heap block, and checks
 that the captured value drops exactly once.
 
-## GPUI text storage
+## GPUI
 
-The root workspace manifest pins GPUI to a Havunen/gpui-ce revision, and
+GPUI is not vendored or patched. The root workspace manifest pins every GPUI
+crate to one revision of the official
+[zed-industries/gpui](https://github.com/zed-industries/gpui), and
 `crates/gitcomet-ui-kit/gpui-revision` repeats it for the kit's public
-`GPUI_REVISION` (a kit test fails when they differ). Since
-`d0e01e8854` it stores shaped-line decorations in the shared layout instead of
-reserving 32 decoration runs in every shaped line. That superseded the compact
-text-storage patch previously vendored in `gpui/`, so that crate and the Cargo
-patch are no longer needed. Platform, renderer and test text-backend crates use
-the same upstream revision.
-
-## GPUI WGPU renderer
-
-GPUI revision `18e1b2f65899ccbc36304fbb8f9ee703ea86adc4` includes lazy creation
-of the four smoothing pipelines and bounded parallel creation of ordinary DX12
-pipelines. This supersedes the renderer previously vendored in `gpui-wgpu/`.
-The renderer and other GPUI crates now use the same pinned upstream revision,
-without a renderer patch. Windows continues to use DX12.
+`GPUI_REVISION` (a kit test fails when they differ).
 
 ## Difftastic
 

@@ -32,14 +32,6 @@ struct TabBarEnd {
     tab_count: usize,
 }
 
-impl IntoElement for TabBarEnd {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TabBarEnd {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();

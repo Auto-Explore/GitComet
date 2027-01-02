@@ -6,6 +6,7 @@ use alacritty_terminal::event_loop::Msg as PtyMsg;
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::Point as GridPoint;
 use alacritty_terminal::vte::ansi::{Handler, Processor};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 struct TerminalMenuFixture {
     root: Entity<GitCometView>,
@@ -43,11 +44,11 @@ fn recording_instance(
     (instance, term, messages)
 }
 
-fn stop_spinner_animations(cx: &mut gpui::VisualTestContext) {
+fn stop_spinner_animations(cx: &mut VisualTestContext) {
     cx.update(|_, app| app.set_reduce_motion(true));
 }
 
-fn fixture(cx: &mut gpui::TestAppContext) -> (TerminalMenuFixture, &mut gpui::VisualTestContext) {
+fn fixture(cx: &mut gpui::TestAppContext) -> (TerminalMenuFixture, &mut VisualTestContext) {
     let (root, repo_id, cx) = test_root_view_with_active_repo(cx);
     let (viewport, term, messages) = cx.update(|window, app| {
         root.update(app, |root, cx| {
@@ -86,7 +87,10 @@ fn fixture(cx: &mut gpui::TestAppContext) -> (TerminalMenuFixture, &mut gpui::Vi
         term.scroll_display(Scroll::Delta(3));
     }
     cx.update(|window, app| {
-        app.write_to_clipboard(gpui::ClipboardItem::new_string("paste\npayload".into()));
+        app.write_clipboard(
+            gpui::ClipboardKind::Standard,
+            gpui::ClipboardItem::new_string("paste\npayload".into()),
+        );
         viewport.update(app, |viewport, cx| {
             viewport.select_all(window, cx);
             viewport.select_all_active = false;
@@ -117,11 +121,11 @@ impl TerminalMenuFixture {
         input
     }
 
-    fn menu_open(&self, cx: &mut gpui::VisualTestContext) -> bool {
+    fn menu_open(&self, cx: &mut VisualTestContext) -> bool {
         cx.update(|_, app| self.root.read(app).popover_host.read(app).is_open())
     }
 
-    fn open_menu(&self, padding: bool, cx: &mut gpui::VisualTestContext) {
+    fn open_menu(&self, padding: bool, cx: &mut VisualTestContext) {
         let surface = cx
             .debug_bounds("terminal_context_surface")
             .expect("terminal surface");
@@ -143,7 +147,7 @@ impl TerminalMenuFixture {
         selector: &'static str,
         index: usize,
         keyboard: bool,
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
     ) {
         if keyboard {
             // Moving outside prevents pointer hover from choosing a different row.
@@ -161,7 +165,7 @@ impl TerminalMenuFixture {
         }
     }
 
-    fn assert_focus_and_type(&self, cx: &mut gpui::VisualTestContext) {
+    fn assert_focus_and_type(&self, cx: &mut VisualTestContext) {
         assert!(!self.menu_open(cx));
         cx.update(|window, app| assert!(self.viewport.read(app).focus_handle.is_focused(window)));
         cx.simulate_keystrokes("x");
@@ -178,7 +182,7 @@ impl TerminalMenuFixture {
         );
     }
 
-    fn assert_cleared(&self, cx: &mut gpui::VisualTestContext) {
+    fn assert_cleared(&self, cx: &mut VisualTestContext) {
         let term = self.term.lock();
         assert_eq!(term.grid().history_size(), 0);
         assert_eq!(term.grid().display_offset(), 0);
@@ -292,7 +296,7 @@ fn terminal_app_shortcuts_work_from_terminal_without_sending_shell_input(
 #[gpui::test]
 fn window_blur_stops_terminal_input_and_live_caret(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = fixture(cx);
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     stop_spinner_animations(cx);
     cx.run_until_parked();
     fixture.term.lock().scroll_display(Scroll::Bottom);
@@ -341,12 +345,12 @@ fn window_blur_stops_terminal_input_and_live_caret(cx: &mut gpui::TestAppContext
                         .is_none()
                 );
             });
-            window.activate();
+            window.activate_window();
         });
         cx.run_until_parked();
         refresh_and_draw(cx);
         cx.simulate_keystrokes("x");
-        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.advance_clock(Duration::from_secs(2));
         cx.run_until_parked();
         assert!(
             fixture.take_input().is_empty(),
@@ -386,7 +390,7 @@ fn window_blur_stops_terminal_input_and_live_caret(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn idle_terminal_caret_stops_blinking_until_the_next_keystroke(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = fixture(cx);
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     stop_spinner_animations(cx);
     cx.run_until_parked();
     crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
@@ -395,7 +399,7 @@ fn idle_terminal_caret_stops_blinking_until_the_next_keystroke(cx: &mut gpui::Te
         cx.update(|_, app| assert!(fixture.viewport.read(app).cursor_blink_task_scheduled));
 
         // Each blink redraws the window, so an idle caret rests, shown.
-        cx.executor().advance_clock(Duration::from_millis(
+        cx.advance_clock(Duration::from_millis(
             TERMINAL_CARET_BLINK_TIMEOUT_MS + TERMINAL_CARET_BLINK_INTERVAL_MS,
         ));
         cx.run_until_parked();
@@ -422,14 +426,14 @@ fn idle_terminal_caret_stops_blinking_until_the_next_keystroke(cx: &mut gpui::Te
 #[gpui::test]
 fn main_window_focus_shortcut_works_after_blur(cx: &mut gpui::TestAppContext) {
     let (root, _, cx) = test_root_view_with_active_repo(cx);
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     refresh_and_draw(cx);
     cx.deactivate_window();
     cx.update(|window, app| {
         assert!(window.focused(app).is_none());
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TerminalTestBackend));
-        window.activate();
+        window.activate_window();
     });
     cx.run_until_parked();
     refresh_and_draw(cx);
@@ -481,7 +485,7 @@ fn terminal_menu_actions_restore_focus_and_share_clipboard_commands(cx: &mut gpu
                             )]
                         );
                         assert_eq!(
-                            app.read_from_clipboard()
+                            app.read_clipboard(gpui::ClipboardKind::Standard)
                                 .and_then(|item| item.text())
                                 .as_deref(),
                             Some(selected.as_str())
@@ -637,7 +641,7 @@ fn terminal_menu_mismatched_pointer_targets_do_not_activate(cx: &mut gpui::TestA
         assert!(fixture.menu_open(cx));
         cx.update(|_, app| {
             assert_eq!(
-                app.read_from_clipboard()
+                app.read_clipboard(gpui::ClipboardKind::Standard)
                     .and_then(|item| item.text())
                     .as_deref(),
                 Some("paste\npayload")
@@ -724,7 +728,7 @@ fn terminal_menu_keeps_its_origin_when_the_active_session_changes(cx: &mut gpui:
             match index {
                 0 => cx.update(|_, app| {
                     assert_eq!(
-                        app.read_from_clipboard()
+                        app.read_clipboard(gpui::ClipboardKind::Standard)
                             .and_then(|item| item.text())
                             .as_deref(),
                         Some(expected_copy.as_str())
@@ -825,7 +829,7 @@ fn terminal_session_disappearance_dismisses_menu_and_rejects_late_actions(
                 "a removed session must not reclaim focus"
             );
             assert_eq!(
-                app.read_from_clipboard()
+                app.read_clipboard(gpui::ClipboardKind::Standard)
                     .and_then(|item| item.text())
                     .as_deref(),
                 Some("paste\npayload")
@@ -858,7 +862,7 @@ fn terminal_copy_shortcut_without_a_selection_confirms_the_visible_screen(
     });
     cx.update(|_, app| {
         let text = app
-            .read_from_clipboard()
+            .read_clipboard(gpui::ClipboardKind::Standard)
             .and_then(|item| item.text())
             .unwrap();
         assert!(text.contains("line"));
@@ -903,7 +907,7 @@ fn terminal_clipboard_shortcuts_keep_full_buffer_copy_and_bracketed_paste(
             )]
         );
         let text = app
-            .read_from_clipboard()
+            .read_clipboard(gpui::ClipboardKind::Standard)
             .and_then(|item| item.text())
             .unwrap();
         assert_eq!(

@@ -67,18 +67,19 @@ impl Decoded {
 }
 
 /// The `image` codec for a raster format; `None` for SVG.
-pub fn raster_format(format: gpui::ImageFormat) -> Option<image::ImageFormat> {
-    match format {
-        gpui::ImageFormat::Png => Some(image::ImageFormat::Png),
-        gpui::ImageFormat::Jpeg => Some(image::ImageFormat::Jpeg),
-        gpui::ImageFormat::Gif => Some(image::ImageFormat::Gif),
-        gpui::ImageFormat::Webp => Some(image::ImageFormat::WebP),
-        gpui::ImageFormat::Bmp => Some(image::ImageFormat::Bmp),
-        gpui::ImageFormat::Tiff => Some(image::ImageFormat::Tiff),
-        gpui::ImageFormat::Ico => Some(image::ImageFormat::Ico),
-        gpui::ImageFormat::Pnm => Some(image::ImageFormat::Pnm),
-        gpui::ImageFormat::Svg => None,
-    }
+pub fn raster_format(format: &gpui::ImageFormat) -> Option<image::ImageFormat> {
+    [
+        (gpui::ImageFormat::PNG, image::ImageFormat::Png),
+        (gpui::ImageFormat::JPEG, image::ImageFormat::Jpeg),
+        (gpui::ImageFormat::GIF, image::ImageFormat::Gif),
+        (gpui::ImageFormat::WEBP, image::ImageFormat::WebP),
+        (gpui::ImageFormat::BMP, image::ImageFormat::Bmp),
+        (gpui::ImageFormat::TIFF, image::ImageFormat::Tiff),
+        (gpui::ImageFormat::ICO, image::ImageFormat::Ico),
+        (gpui::ImageFormat::PNM, image::ImageFormat::Pnm),
+    ]
+    .into_iter()
+    .find_map(|(raster, codec)| (raster == *format).then_some(codec))
 }
 
 /// Bound a decode by its input and RGBA output allocations.
@@ -116,7 +117,7 @@ impl Source {
         if bytes.len() as u64 > limit {
             return None;
         }
-        let (dimensions, filtered_svg, content) = match raster_format(format) {
+        let (dimensions, filtered_svg, content) = match raster_format(&format) {
             None => {
                 let tree = super::svg::parse(bytes).ok()?;
                 let dimensions = (
@@ -150,7 +151,7 @@ impl Source {
             }
         };
         Some(Arc::new(Self {
-            id: IDS.hash_one((bytes, std::mem::discriminant(&format))),
+            id: IDS.hash_one((bytes, &format)),
             dimensions,
             vector: matches!(content, Content::Vector(..)),
             filtered_svg,

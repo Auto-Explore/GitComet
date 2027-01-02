@@ -693,6 +693,7 @@ pub fn settings_nav_item(
 #[cfg(test)]
 mod option_row_tests {
     use super::*;
+    use crate::test_support::{TestWindows as _, VisualTestContext};
 
     struct Options {
         theme: AppTheme,
@@ -735,7 +736,7 @@ mod option_row_tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let theme = AppTheme::gitcomet_dark();
-        let (view, cx) = cx.add_window_view(|_, _| Options {
+        let (view, cx) = cx.open_view(|_, _| Options {
             theme,
             locked: true,
         });
@@ -758,13 +759,13 @@ mod option_row_tests {
     #[gpui::test]
     fn the_selected_option_row_alone_is_filled(cx: &mut gpui::TestAppContext) {
         let theme = AppTheme::gitcomet_dark();
-        let (_view, cx) = cx.add_window_view(|_, _| Options {
+        let (_view, cx) = cx.open_view(|_, _| Options {
             theme,
             locked: false,
         });
         crate::test_support::redraw(cx);
         let selected = with_alpha(theme.colors.accent.foreground, 0.16);
-        let fill_of = |cx: &mut gpui::VisualTestContext, selector| {
+        let fill_of = |cx: &mut VisualTestContext, selector| {
             crate::test_support::painted_control_quads(cx, selector)
                 .into_iter()
                 .map(|(fill, _)| fill)
@@ -782,8 +783,8 @@ mod option_row_tests {
 #[cfg(test)]
 mod toggle_row_tests {
     use super::*;
+    use crate::test_support::{TestWindows as _, VisualTestContext};
     use crate::test_support::{assert_color_close, painted_control_quads, redraw, solid_color};
-    use palette::IntoColor;
 
     struct Toggles {
         theme: AppTheme,
@@ -823,7 +824,7 @@ mod toggle_row_tests {
     #[gpui::test]
     fn a_disabled_toggle_row_paints_its_switch_dimmed(cx: &mut gpui::TestAppContext) {
         let theme = AppTheme::gitcomet_dark();
-        let (_view, cx) = cx.add_window_view(|_, _| Toggles { theme });
+        let (_view, cx) = cx.open_view(|_, _| Toggles { theme });
         redraw(cx);
         for id in ["disabled_on", "disabled_off"] {
             assert_eq!(
@@ -831,7 +832,7 @@ mod toggle_row_tests {
                 Some("This setting is managed by the environment.")
             );
         }
-        let fill = |cx: &mut gpui::VisualTestContext, selector| {
+        let fill = |cx: &mut VisualTestContext, selector| {
             painted_control_quads(cx, selector)
                 .first()
                 .and_then(|(fill, _)| solid_color(fill))
@@ -864,7 +865,7 @@ mod toggle_row_tests {
             theme,
             scale,
         );
-        let text = |row: &mut Stateful<Div>| row.style().text.color.map(|c| c.into_color());
+        let text = |row: &mut Stateful<Div>| row.style().text.color.map(|c| c.into());
 
         assert_eq!(disabled.style().opacity, None);
         assert_color_close(text(&mut live), Some(theme.colors.foreground.primary));

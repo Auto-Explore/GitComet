@@ -6,6 +6,7 @@ use gitcomet_core::domain::HistoryMode;
 use gitcomet_core::history_index::HistoryIndex;
 use gitcomet_core::services::{CancellationToken, HistorySnapshot};
 use gitcomet_git_gix::GixBackend;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn commit(fixture: &Fixture, message: &str) -> CommitId {
     let root = fixture.dir.path();
@@ -19,12 +20,7 @@ fn head(fixture: &Fixture) -> CommitId {
 }
 
 /// Lists the repository's newest `rows` commits as history and selects `selected`.
-fn select(
-    fixture: &Fixture,
-    cx: &mut gpui::VisualTestContext,
-    rows: usize,
-    selected: &[&CommitId],
-) {
+fn select(fixture: &Fixture, cx: &mut VisualTestContext, rows: usize, selected: &[&CommitId]) {
     let page = GixBackend
         .open(fixture.dir.path())
         .unwrap()
@@ -44,7 +40,7 @@ fn select(
 }
 
 /// Replaces the listed history with an index of the whole, linear history.
-fn index_history(fixture: &Fixture, cx: &mut gpui::VisualTestContext) {
+fn index_history(fixture: &Fixture, cx: &mut VisualTestContext) {
     let ids = String::from_utf8(git(fixture.dir.path(), &["rev-list", "HEAD"])).unwrap();
     let ids: Vec<&str> = ids.lines().collect();
     let last = ids.len() as u32 - 1;
@@ -71,11 +67,7 @@ fn index_history(fixture: &Fixture, cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn menu(
-    fixture: &Fixture,
-    cx: &mut gpui::VisualTestContext,
-    clicked: &CommitId,
-) -> ContextMenuModel {
+fn menu(fixture: &Fixture, cx: &mut VisualTestContext, clicked: &CommitId) -> ContextMenuModel {
     let kind = PopoverKind::CommitMenu {
         repo_id: REPO,
         commit_id: clicked.clone(),
@@ -87,17 +79,12 @@ fn menu(
     })
 }
 
-fn copy(fixture: &Fixture, cx: &mut gpui::VisualTestContext, clicked: &CommitId, label: &str) {
+fn copy(fixture: &Fixture, cx: &mut VisualTestContext, clicked: &CommitId, label: &str) {
     start_copy(fixture, cx, clicked, label);
     cx.run_until_parked();
 }
 
-fn start_copy(
-    fixture: &Fixture,
-    cx: &mut gpui::VisualTestContext,
-    clicked: &CommitId,
-    label: &str,
-) {
+fn start_copy(fixture: &Fixture, cx: &mut VisualTestContext, clicked: &CommitId, label: &str) {
     let model = menu(fixture, cx, clicked);
     let labels = model.entry_labels();
     let entries: Vec<_> = labels
@@ -114,7 +101,7 @@ fn start_copy(
     });
 }
 
-fn clipboard(cx: &mut gpui::VisualTestContext) -> Option<String> {
+fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
     cx.read_from_clipboard().and_then(|item| item.text())
 }
 
@@ -261,7 +248,7 @@ fn several_commits_are_cherry_picked_only_when_history_lists_them_all(
 ) {
     let (fixture, cx) = Fixture::new(cx);
     let [oldest, middle, newest] = fixture.ids.clone();
-    let offered = |cx: &mut gpui::VisualTestContext| -> Vec<String> {
+    let offered = |cx: &mut VisualTestContext| -> Vec<String> {
         menu(&fixture, cx, &middle)
             .entry_labels()
             .into_iter()

@@ -4,7 +4,7 @@ use crate::{
 };
 use gitcomet_core::domain::{DiffArea, DiffTarget};
 use gitcomet_state::msg::Msg;
-use gpui::{App, Empty, WindowId, context::AppContextEntity};
+use gpui::{App, AppContext, Empty, WindowId};
 
 #[gpui::test]
 fn a_panel_owns_its_view_until_it_or_the_window_closes(cx: &mut gpui::TestAppContext) {

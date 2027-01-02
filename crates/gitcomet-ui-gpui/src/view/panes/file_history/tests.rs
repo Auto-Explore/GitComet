@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::test_support::NoopBackend;
 use gitcomet_core::domain::{Commit, DiffArea, LogPage};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 const PATH: &str = "src/main.rs";
 const COMMITS: usize = 20;
@@ -49,7 +50,7 @@ struct Fixture {
     model: Entity<AppUiModel>,
 }
 
-fn setup(cx: &mut gpui::TestAppContext) -> (Fixture, &mut gpui::VisualTestContext) {
+fn setup(cx: &mut gpui::TestAppContext) -> (Fixture, &mut VisualTestContext) {
     cx.update(crate::app::bind_text_input_keys_for_test);
     let (store, events) = AppStore::new_test(Arc::new(NoopBackend));
     let store = Arc::new(store);
@@ -67,7 +68,7 @@ fn setup(cx: &mut gpui::TestAppContext) -> (Fixture, &mut gpui::VisualTestContex
         ..AppState::test_default()
     });
     let mut built = None;
-    let (host, cx) = cx.add_window_view(|window, cx| {
+    let (host, cx) = cx.open_view(|window, cx| {
         let model = cx.new(|cx| {
             AppUiModel::new_with_preferences(
                 state,
@@ -105,7 +106,7 @@ impl FileHistoryPaneView {
 }
 
 impl Fixture {
-    fn repo(&self, cx: &mut gpui::VisualTestContext, f: impl FnOnce(&mut RepoState)) {
+    fn repo(&self, cx: &mut VisualTestContext, f: impl FnOnce(&mut RepoState)) {
         self.model.update(cx, |model, cx| {
             let mut state = (*model.state).clone();
             f(&mut state.repos[0]);
@@ -114,7 +115,7 @@ impl Fixture {
         });
     }
 
-    fn ready(&self, cx: &mut gpui::VisualTestContext, path: &str) {
+    fn ready(&self, cx: &mut VisualTestContext, path: &str) {
         let path = std::path::PathBuf::from(path);
         let opening = self.pane.read_with(cx, |pane, _| pane.opening_for_test());
         self.repo(cx, |repo| {
@@ -129,39 +130,39 @@ impl Fixture {
         });
     }
 
-    fn shown(&self, cx: &mut gpui::VisualTestContext, target: DiffTarget, content_preview: bool) {
+    fn shown(&self, cx: &mut VisualTestContext, target: DiffTarget, content_preview: bool) {
         self.repo(cx, |repo| {
             repo.diff_state.diff_target = Some(target);
             repo.diff_state.content_preview = content_preview;
         });
     }
 
-    fn open(&self, cx: &mut gpui::VisualTestContext) {
+    fn open(&self, cx: &mut VisualTestContext) {
         self.pane.update_in(cx, |pane, window, cx| {
             pane.open(RepoId(1), PATH.into(), window, cx)
         });
     }
 
-    fn sent(&self, cx: &mut gpui::VisualTestContext) -> Vec<String> {
+    fn sent(&self, cx: &mut VisualTestContext) -> Vec<String> {
         self.pane.read_with(cx, |pane, _| pane.sent.clone())
     }
 
-    fn selected(&self, cx: &mut gpui::VisualTestContext) -> Option<CommitId> {
+    fn selected(&self, cx: &mut VisualTestContext) -> Option<CommitId> {
         self.pane.read_with(cx, |pane, _| pane.selected.clone())
     }
 
-    fn nav(&self, cx: &mut gpui::VisualTestContext, keys: PickerNavKeys) {
+    fn nav(&self, cx: &mut VisualTestContext, keys: PickerNavKeys) {
         self.pane
             .update(cx, |pane, cx| pane.on_filter_changed(keys, cx));
     }
 
-    fn type_filter(&self, cx: &mut gpui::VisualTestContext, text: &str) {
+    fn type_filter(&self, cx: &mut VisualTestContext, text: &str) {
         let input = self.pane.read_with(cx, |pane, _| pane.search_input.clone());
         input.update(cx, |input, cx| input.set_text(text, cx));
     }
 }
 
-fn draw(cx: &mut gpui::VisualTestContext) {
+fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -354,7 +355,7 @@ fn count(sent: &[String], msg: &str) -> usize {
 }
 
 /// Opens the tab on a working-tree diff, so no start selection happens.
-fn opened(f: &Fixture, cx: &mut gpui::VisualTestContext) {
+fn opened(f: &Fixture, cx: &mut VisualTestContext) {
     f.shown(cx, wt(), false);
     f.open(cx);
     f.ready(cx, PATH);
@@ -488,7 +489,7 @@ const LONG: usize = 200;
 /// is still on its way.
 fn ready_page(
     f: &Fixture,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     count: usize,
     next_cursor: Option<gitcomet_core::domain::LogCursor>,
 ) {
@@ -505,7 +506,7 @@ fn ready_page(
     });
 }
 
-fn filtered(f: &Fixture, cx: &mut gpui::VisualTestContext, query: &str) -> usize {
+fn filtered(f: &Fixture, cx: &mut VisualTestContext, query: &str) -> usize {
     f.type_filter(cx, query);
     f.pane.read_with(cx, |pane, _| pane.rows().filtered_len())
 }

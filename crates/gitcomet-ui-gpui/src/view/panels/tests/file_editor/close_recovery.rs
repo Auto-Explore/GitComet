@@ -2,6 +2,7 @@ use super::*;
 use crate::view::documents::buffers::DocumentBuffer;
 use gitcomet_state::model::RepoId;
 use gitcomet_state::msg::Msg;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 struct OpeningBackend;
 
@@ -18,7 +19,7 @@ impl GitBackend for OpeningBackend {
 
 fn await_close_fixture(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     description: &str,
     ready: impl Fn(&GitCometView, &gpui::App) -> bool,
 ) {
@@ -74,7 +75,7 @@ fn await_close_fixture(
 
 fn edit_repository_file(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo_id: RepoId,
 ) -> DocumentBuffer {
     cx.update(|_, app| {
@@ -139,7 +140,7 @@ fn close_repository_and_save_retained_buffer(cx: &mut gpui::TestAppContext, case
         .collect();
     let (store, events) = AppStore::new_test(Arc::new(OpeningBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     store.dispatch(Msg::RestoreSession {
         open_repos: paths.clone(),
         active_repo: Some(paths[0].clone()),

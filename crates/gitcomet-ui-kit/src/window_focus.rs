@@ -15,13 +15,16 @@ pub fn keyboard_focus_shown() -> bool {
     LAST_PRESS_WAS_KEY.with(Cell::get)
 }
 
-/// Starts [`keyboard_focus_shown`] at every key press.
-/// [`crate::focus_order::install`] installs this.
+/// Starts [`keyboard_focus_shown`] at every key press, and makes the window
+/// that got it the current one. [`crate::focus_order::install`] installs this.
 pub(crate) fn observe_key_presses(cx: &mut App) -> Subscription {
     // An interceptor, as observers miss the keys a control consumes. Nothing
     // to redraw: GPUI shows the ring itself until the pointer moves, and
     // redraws the window when it does.
-    cx.intercept_keystrokes(|_, _, _| LAST_PRESS_WAS_KEY.with(|key| key.set(true)))
+    cx.intercept_keystrokes(|_, window, cx| {
+        crate::current_window::enter(window, cx);
+        LAST_PRESS_WAS_KEY.with(|key| key.set(true));
+    })
 }
 
 /// Ends [`keyboard_focus_shown`]. Every control reports the presses in its

@@ -1267,7 +1267,7 @@ impl HomeView {
                 .when(!selected, |button| {
                     button
                         .invisible()
-                        .group_hover_style(group, |style| style.visible())
+                        .group_hover(group, |style| style.visible())
                 })
                 .gitcomet_tooltip(theme, "More actions".into())
                 .on_activate(

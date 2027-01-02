@@ -1,4 +1,5 @@
 use super::*;
+use gpui::WrapAffinity;
 
 #[derive(Clone, Debug)]
 struct TabExpansion {
@@ -11,7 +12,7 @@ struct TabExpansion {
 /// all editor offsets continue to address the original source bytes.
 #[derive(Clone, Debug, Default)]
 pub(super) struct EditorLine {
-    shaped: Option<Arc<gpui::ShapedText>>,
+    shaped: Option<Arc<gpui::WrappedLine>>,
     tabs: Option<Arc<[TabExpansion]>>,
     source_len: usize,
     #[cfg(test)]
@@ -84,9 +85,13 @@ impl EditorLine {
         let shaped = window
             .text_system()
             .shape_text(display, font_size, runs, wrap_width, None)
-            .expect("editor runs cover the shaped source line");
-        line.width = shaped.width();
-        line.shaped = Some(Arc::new(shaped));
+            .expect("editor runs cover the shaped source line")
+            .into_iter()
+            .next();
+        line.width = shaped
+            .as_ref()
+            .map_or(Pixels::ZERO, |shaped| shaped.content_width());
+        line.shaped = shaped.map(Arc::new);
         line
     }
 
@@ -127,16 +132,18 @@ impl EditorLine {
     }
 
     pub(super) fn line_count(&self) -> usize {
-        self.shaped.as_ref().map_or(1, |line| line.line_count())
+        self.shaped.as_ref().map_or(1, |line| line.row_count())
     }
 
     pub(super) fn row_end_indices(&self) -> Vec<usize> {
         self.shaped.as_ref().map_or_else(
             || vec![0],
             |line| {
-                line.visual_lines()
+                line.wrap_boundaries()
                     .iter()
-                    .map(|row| self.source_offset(row.text_range.end, false))
+                    .map(|at| line.runs()[at.run_ix].glyphs[at.glyph_ix].index)
+                    .chain([line.len()])
+                    .map(|end| self.source_offset(end, false))
                     .collect()
             },
         )
@@ -150,7 +157,7 @@ impl EditorLine {
     pub(super) fn index_for_x(&self, x: Pixels) -> Option<usize> {
         self.shaped
             .as_ref()?
-            .byte_index_for_pixel_point(point(x, px(0.5)), px(1.0))
+            .index_for_position(point(x, px(0.5)), px(1.0))
             .ok()
             .map(|index| self.source_offset(index, false))
     }
@@ -168,9 +175,10 @@ impl EditorLine {
         if index > self.source_len {
             return None;
         }
-        self.shaped
-            .as_ref()?
-            .visual_position_for_byte_index(self.display_offset(index), line_height)
+        // A caret at a soft wrap belongs to the row that follows it.
+        let line = self.shaped.as_ref()?;
+        line.placed(line_height, TextAlign::Left, line.width())
+            .position_for_index(self.display_offset(index), WrapAffinity::Downstream)
     }
 
     pub(super) fn closest_index_for_position(
@@ -181,7 +189,7 @@ impl EditorLine {
         let Some(line) = &self.shaped else {
             return Err(0);
         };
-        line.closest_byte_index_for_pixel_point(position, line_height)
+        line.closest_index_for_position(position, line_height)
             .map(|index| self.source_offset(index, true))
             .map_err(|index| self.source_offset(index, true))
     }
@@ -192,11 +200,13 @@ impl EditorLine {
         line_height: Pixels,
     ) -> Vec<Bounds<Pixels>> {
         self.shaped.as_ref().map_or_else(Vec::new, |line| {
-            line.selection_bounds(
+            crate::text_layout::selection_bounds(
+                line,
                 self.display_offset(range.start)..self.display_offset(range.end),
                 line_height,
+                TextAlign::Left,
+                line.width(),
             )
-            .into_vec()
         })
     }
 
@@ -234,6 +244,7 @@ impl EditorLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
 
     fn shape(
         source: &str,
@@ -262,7 +273,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         crate::test_support::use_real_text_backend(cx);
-        let cx = cx.add_empty_window();
+        let cx = cx.open_empty_window();
         cx.update(|window, _| {
             for (source, columns, display) in [
                 ("a\tbc\td", 4, "a   bc  d"),
@@ -285,7 +296,7 @@ mod tests {
                     assert_eq!(line.source_offset(display, false), offset);
                     assert_eq!(
                         line.position_for_index(offset, px(18.0)),
-                        native.visual_position_for_byte_index(display, px(18.0))
+                        native.position_for_index(display, px(18.0))
                     );
                 }
                 for display in 0..=display.len() {
@@ -301,28 +312,75 @@ mod tests {
     #[gpui::test]
     fn tab_highlights_and_selection_use_the_expanded_backend_layout(cx: &mut gpui::TestAppContext) {
         crate::test_support::use_real_text_backend(cx);
-        let cx = cx.add_empty_window();
+        let cx = cx.open_empty_window();
+        let mut highlight_width = px(0.0);
+        cx.draw(Point::default(), gpui::size(px(200.0), px(18.0)), {
+            let highlight_width = &mut highlight_width;
+            |window, _| {
+                let source = "a\t日本x";
+                let font = gpui::font("Monospace");
+                let run = |len| {
+                    super::super::highlight::text_run_for_style(&font, gpui::black(), len, None)
+                };
+                let highlighted = TextRun {
+                    background_color: Some(gpui::red()),
+                    ..run(2)
+                };
+                let line = EditorLine::shape(
+                    source.into(),
+                    px(12.0),
+                    &[highlighted, run(source.len() - 2)],
+                    None,
+                    4,
+                    window,
+                );
+                let native = line.shaped.as_ref().unwrap();
+                assert_eq!(native.text.as_ref(), "a   日本x");
+                assert_eq!(
+                    line.selection_bounds(1..2, px(18.0)),
+                    crate::text_layout::selection_bounds(
+                        native,
+                        1..4,
+                        px(18.0),
+                        TextAlign::Left,
+                        native.width(),
+                    )
+                );
+                let left = line.x_for_index(1);
+                let right = line.x_for_index(2);
+                assert_eq!(line.closest_index_for_x(left + (right - left) * 0.2), 1);
+                assert_eq!(line.closest_index_for_x(left + (right - left) * 0.8), 2);
+                *highlight_width = right;
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, app| {
+                        line.paint_background(
+                            bounds.origin,
+                            px(18.0),
+                            TextAlign::Left,
+                            None,
+                            window,
+                            app,
+                        )
+                        .unwrap();
+                    },
+                )
+            }
+        });
         cx.update(|window, _| {
-            let source = "a\t日本x";
-            let font = gpui::font("Monospace");
-            let first = super::super::highlight::text_run_for_style(&font, gpui::red(), 2, None);
-            let rest = super::super::highlight::text_run_for_style(&font, gpui::black(), source.len() - 2, None);
-            let line = EditorLine::shape(source.into(), px(12.0), &[first, rest], None, 4, window);
-            let native = line.shaped.as_ref().unwrap();
-            assert_eq!(native.text.as_ref(), "a   日本x");
-            assert!(native.paint_fragments.iter().any(|fragment| fragment.source_run == 0 && fragment.style.color == gpui::red()));
-            assert_eq!(line.selection_bounds(1..2, px(18.0)), native.selection_bounds(1..4, px(18.0)).into_vec());
-            let left = line.x_for_index(1);
-            let right = line.x_for_index(2);
-            assert_eq!(line.closest_index_for_x(left + (right - left) * 0.2), 1);
-            assert_eq!(line.closest_index_for_x(left + (right - left) * 0.8), 2);
+            let highlight = crate::test_support::painted_quads(window)
+                .into_iter()
+                .find(|quad| quad.background == gpui::red().into())
+                .expect("the highlight of the first two characters");
+            let width = highlight_width.scale(window.scale_factor());
+            assert!((highlight.bounds.size.width.0 - width.0).abs() <= 1.0);
         });
     }
 
     #[gpui::test]
     fn wrapped_tabs_share_paint_selection_and_hit_test_geometry(cx: &mut gpui::TestAppContext) {
         crate::test_support::use_real_text_backend(cx);
-        let cx = cx.add_empty_window();
+        let cx = cx.open_empty_window();
         cx.update(|window, _| {
             let source = "\t\t\tabc def 日本 e\u{301}";
             let line = shape(source, 4, Some(px(50.0)), window);
@@ -346,7 +404,7 @@ mod tests {
     #[gpui::test]
     fn unexpanded_lines_reuse_native_cluster_geometry(cx: &mut gpui::TestAppContext) {
         crate::test_support::use_real_text_backend(cx);
-        let cx = cx.add_empty_window();
+        let cx = cx.open_empty_window();
         cx.update(|window, _| {
             for source in ["", "abc", "e\u{301} 日本", "abc אבג def"] {
                 let line = shape(source, 4, None, window);
@@ -356,7 +414,7 @@ mod tests {
                     assert_eq!(
                         line.closest_index_for_x(px(x)),
                         native
-                            .closest_byte_index_for_pixel_point(point(px(x), px(0.5)), px(1.0))
+                            .closest_index_for_position(point(px(x), px(0.5)), px(1.0))
                             .unwrap_or_else(|index| index)
                     );
                 }

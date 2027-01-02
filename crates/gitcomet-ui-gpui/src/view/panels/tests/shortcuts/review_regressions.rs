@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn escape_from_sidebar_does_not_enter_review_files(cx: &mut gpui::TestAppContext) {
@@ -132,7 +133,7 @@ fn landing_pending_jump_does_not_also_advance_a_change(cx: &mut gpui::TestAppCon
 }
 
 fn preview_fixture(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     markdown: bool,
 ) -> tempfile::TempDir {

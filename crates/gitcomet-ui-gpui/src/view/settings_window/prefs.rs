@@ -120,7 +120,7 @@ impl SettingsWindowView {
             directories: allow_directories,
             multiple: false,
             prompt: Some(prompt.into()),
-            directory,
+            starting_directory: directory,
         });
         let view = cx.weak_entity();
 

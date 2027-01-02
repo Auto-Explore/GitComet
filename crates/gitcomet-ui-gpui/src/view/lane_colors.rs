@@ -606,7 +606,7 @@ impl LaneChipColors {
     pub(in crate::view) fn new(theme: AppTheme, lane: Rgba) -> Self {
         Self {
             bg: chip_surface(theme),
-            border: super::color::with_alpha(lane, lane.alpha * CHIP_BORDER_ALPHA),
+            border: super::color::with_alpha(lane, lane.a * CHIP_BORDER_ALPHA),
             strong_border: lane,
             icon: lane,
         }

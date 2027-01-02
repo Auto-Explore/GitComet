@@ -1234,7 +1234,7 @@ impl HistoryView {
                     .h_full()
                     .mr(super::history_scrollbar_gutter())
                     .overflow_hidden()
-                    .on_scroll_wheel(cx.listener(Self::history_wheel))
+                    .on_scroll(cx.listener(Self::history_wheel))
                     .child(measure)
                     .children(rows),
             )
@@ -1751,15 +1751,15 @@ mod cache_regressions {
 mod cancellation_tests {
     use super::super::tests::{install_index, refresh};
     use super::*;
+    use gitcomet_ui_kit::test_support::VisualTestContext;
 
-    fn finish_background_before_publication(cx: &gpui::VisualTestContext) {
-        while cx.dispatcher.scheduler().pending_task_counts().1 == 0 {
-            assert!(
-                cx.dispatcher.tick(false),
-                "history computation must be queued"
-            );
+    fn finish_background_before_publication(cx: &VisualTestContext) {
+        let app = cx.app_context();
+        let driver = app.driver();
+        while driver.pending_task_counts().1 == 0 {
+            assert!(driver.tick(), "history computation must be queued");
         }
-        while cx.dispatcher.tick(true) {}
+        while driver.tick_background_only() {}
     }
 
     #[gpui::test]
@@ -1806,7 +1806,7 @@ mod cancellation_tests {
     fn indexed_history(
         cx: &mut gpui::TestAppContext,
         count: usize,
-    ) -> (gpui::Entity<HistoryView>, &mut gpui::VisualTestContext) {
+    ) -> (gpui::Entity<HistoryView>, &mut VisualTestContext) {
         let (index, commits) = refresh::indexed_fixture(count);
         let (view, cx, mut state, store) = refresh::mount(
             cx,
@@ -1833,7 +1833,7 @@ mod cancellation_tests {
 
     fn scroll_request(
         history: &gpui::Entity<HistoryView>,
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         first: usize,
     ) -> Option<CancellationToken> {
         cx.update(|_, app| {
@@ -1861,7 +1861,7 @@ mod cancellation_tests {
     ) {
         const B: usize = HISTORY_BLOCK_SIZE;
         let (history, cx) = indexed_history(cx, 5 * B);
-        let current = |cx: &mut gpui::VisualTestContext| {
+        let current = |cx: &mut VisualTestContext| {
             cx.update(|_, app| history.read(app).indexed.window.clone().unwrap())
         };
         // At either end a two-block display and the adjacent single block

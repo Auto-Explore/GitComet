@@ -1,6 +1,7 @@
 //! Selection reconciliation and home-screen selection.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[test]
 fn reconcile_status_multi_selection_prunes_missing_paths_and_anchors() {
@@ -96,7 +97,7 @@ fn home_search_finds_aliases_and_paths_and_keeps_keyboard_selection(cx: &mut gpu
         vec![path.clone(), existing.clone()],
     );
     let home = cx.update(|_, app| view.read(app).home.clone());
-    let search = |cx: &mut gpui::VisualTestContext, query: &str| {
+    let search = |cx: &mut VisualTestContext, query: &str| {
         cx.update(|_, app| {
             home.read(app)
                 .search_input
@@ -132,10 +133,7 @@ fn home_search_finds_aliases_and_paths_and_keeps_keyboard_selection(cx: &mut gpu
     cx.update(|_, app| assert_eq!(home.read(app).rows.repositories, [path]));
 }
 
-fn home_selected(
-    view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-) -> Option<usize> {
+fn home_selected(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) -> Option<usize> {
     cx.update(|_window, app| view.read(app).home.read(app).selected)
 }
 
@@ -431,7 +429,7 @@ fn removing_a_row_above_the_selection_leaves_the_list_where_it_was(cx: &mut gpui
     let recents = (0..50)
         .map(|ix| PathBuf::from(format!("/work/repo-{ix:02}")))
         .collect::<Vec<_>>();
-    let row = |cx: &mut gpui::VisualTestContext, ix: usize| {
+    let row = |cx: &mut VisualTestContext, ix: usize| {
         cx.run_until_parked();
         test_support::redraw(cx);
         cx.debug_bounds(
@@ -450,7 +448,7 @@ fn removing_a_row_above_the_selection_leaves_the_list_where_it_was(cx: &mut gpui
     assert_eq!(home_selected(&view, cx), Some(49));
     assert_eq!(row(cx, 0), None, "the list followed the selection down");
     let list = cx.debug_bounds("home_recent_list").expect("list frame");
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: list.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(100_000.0))),
         ..Default::default()
@@ -485,8 +483,8 @@ fn home_cross_deletes_a_saved_workspace_but_not_an_open_one(cx: &mut gpui::TestA
     open.restore_on_launch = true;
     let open_id = open.id;
     let (_view, cx) = home_view_with(cx, vec![open, saved], Vec::new());
-    let other = cx.cx.add_window(|_, _| gpui::Empty);
-    cx.cx.update(|app| {
+    let other = cx.app_context().add_window(|_, _| gpui::Empty);
+    cx.update_app(|app| {
         crate::workspaces::sync_window(
             app,
             other.window_id(),

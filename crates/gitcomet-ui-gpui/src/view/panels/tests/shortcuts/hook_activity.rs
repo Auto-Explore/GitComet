@@ -1,10 +1,11 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 /// Card and Activity buttons dispatch to the store worker, which reduces on its
 /// own thread. Syncing before it publishes pushes the stale snapshot back (the
 /// slow macOS x64 runner lost that race).
 fn sync_store_when(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     description: &str,
     reduced: impl Fn(&AppState) -> bool,
@@ -136,7 +137,7 @@ fn lfs_transfer_without_hooks_opens_activity_and_shows_progress(cx: &mut gpui::T
 }
 
 fn activity_text(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     key: &str,
 ) -> Entity<components::TextInput> {
@@ -148,7 +149,7 @@ fn activity_text(
     })
 }
 
-fn drag_activity_text(cx: &mut gpui::VisualTestContext, key: &'static str) {
+fn drag_activity_text(cx: &mut VisualTestContext, key: &'static str) {
     let bounds = cx.debug_bounds(key).expect("selectable text bounds");
     assert!(
         bounds.size.width > px(2.0) && bounds.size.height > px(0.0),
@@ -925,7 +926,7 @@ fn hook_activity_auto_opens_centered_and_minimizes_to_compact_progress(
         "the output log should render terminal-style chrome"
     );
 
-    let hooks_are_near_bottom = |cx: &mut gpui::VisualTestContext| {
+    let hooks_are_near_bottom = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.read(app)
                 .popover_host
@@ -968,7 +969,7 @@ fn hook_activity_auto_opens_centered_and_minimizes_to_compact_progress(
         Some("Close and automatically reopen when new hook activity starts".into())
     );
 
-    let output_is_near_bottom = |cx: &mut gpui::VisualTestContext| {
+    let output_is_near_bottom = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.read(app)
                 .popover_host
@@ -2075,7 +2076,7 @@ fn progress_follows_feedback_while_other_state_changes_beside_it(cx: &mut gpui::
             &CommitId(format!("{id}{id}{id}{id}").into()),
         )
     };
-    let lane_len = |cx: &mut gpui::VisualTestContext| {
+    let lane_len = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.read(app)
                 .toast_host

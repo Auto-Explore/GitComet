@@ -32,8 +32,7 @@ use gitcomet_extension_api::{
 use gitcomet_ui_kit::components::{Button, TextInput, TextInputOptions};
 use gitcomet_ui_kit::gpui::prelude::*;
 use gitcomet_ui_kit::gpui::{
-    AnyElement, App, Context, Entity, SharedString, Subscription, WeakEntity, Window, div, px,
-    rgb_to_hsla,
+    AnyElement, App, Context, Entity, Hsla, SharedString, Subscription, WeakEntity, Window, div, px,
 };
 use gitcomet_ui_kit::theme::AppTheme;
 use std::collections::{BTreeMap, BTreeSet};
@@ -429,7 +428,7 @@ impl ChangesView {
 
     /// `path`'s flags as annotations.
     fn annotations_of(&self, path: &Path, cx: &App) -> DiffAnnotations {
-        let color = rgb_to_hsla(self.context.window.theme(cx).colors.accent.solid);
+        let color = Hsla::from(self.context.window.theme(cx).colors.accent.solid);
         let notes = self.notes.get(path).map(Vec::as_slice).unwrap_or_default();
         self.flags_of(Some(path)).iter().fold(
             DiffAnnotations::new(),
@@ -453,7 +452,7 @@ impl ChangesView {
         let Some(current) = &self.current else {
             return;
         };
-        let color = rgb_to_hsla(self.context.window.theme(cx).colors.accent.solid);
+        let color = Hsla::from(self.context.window.theme(cx).colors.accent.solid);
         let legend = if self.flags().is_empty() {
             Vec::new()
         } else {
@@ -467,7 +466,7 @@ impl ChangesView {
         let Ok(list) = &self.list else {
             return;
         };
-        let color = rgb_to_hsla(self.context.window.theme(cx).colors.accent.solid);
+        let color = Hsla::from(self.context.window.theme(cx).colors.accent.solid);
         let mark =
             RowMark::new(color).with_glyph(RowGlyph::Icon(crate::review::FLAG_ICON_PATH.into()));
         let rows: BTreeMap<PathBuf, RowMark> = self

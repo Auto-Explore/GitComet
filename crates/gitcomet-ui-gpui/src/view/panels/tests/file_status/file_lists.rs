@@ -1,6 +1,7 @@
 //! File lists: tree layout, ordering, filtering, and navigation order.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn commit_details_added_file_copy_path_works_after_left_clicking_menu_entry(
@@ -1315,7 +1316,7 @@ fn status_rows_pick_up_line_stats_that_arrive_without_a_status_change(
     let paths = ["src/a.rs", "src/b.rs"];
     let mut repo = repo_with_unstaged_paths(repo_id, &paths);
 
-    let folder_additions = |cx: &mut gpui::VisualTestContext| -> Option<u64> {
+    let folder_additions = |cx: &mut VisualTestContext| -> Option<u64> {
         cx.update(|_window, app| {
             let pane = view.read(app).details_pane.read(app);
             let repo = pane.active_repo().expect("active repo");
@@ -1375,7 +1376,7 @@ fn the_untracked_section_shows_line_stats_that_arrive_without_a_status_change(
 
     let repo_id = gitcomet_state::model::RepoId(651);
     let mut repo = repo_with_untracked_paths(repo_id, &["new/a.rs", "new/b.rs"]);
-    let folder_additions = |cx: &mut gpui::VisualTestContext| -> Option<u64> {
+    let folder_additions = |cx: &mut VisualTestContext| -> Option<u64> {
         cx.update(|_window, app| {
             let pane = view.read(app).details_pane.read(app);
             let repo = pane.active_repo().expect("active repo");
@@ -1469,7 +1470,7 @@ fn status_line_stats_resort_only_sections_sorted_by_edit_size(cx: &mut gpui::Tes
     let paths = ["src/a.rs", "src/b.rs", "src/c.rs"];
     // One repository lifetime: a fresh RepoState would key every cache anew.
     let base = repo_with_unstaged_paths(repo_id, &paths);
-    let push_stats = |cx: &mut gpui::VisualTestContext, rev: u64| {
+    let push_stats = |cx: &mut VisualTestContext, rev: u64| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 let mut repo = base.clone();
@@ -1496,7 +1497,7 @@ fn status_line_stats_resort_only_sections_sorted_by_edit_size(cx: &mut gpui::Tes
         });
         draw_and_drain_test_window(cx);
     };
-    let order = |cx: &mut gpui::VisualTestContext| {
+    let order = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let pane = view.read(app).details_pane.read(app);
             let repo = pane.active_repo().expect("active repo");
@@ -1573,7 +1574,7 @@ fn status_shift_click_in_tree_layout_spans_the_displayed_rows(cx: &mut gpui::Tes
     });
     draw_and_drain_test_window(cx);
 
-    let row = |cx: &mut gpui::VisualTestContext, ix: usize| {
+    let row = |cx: &mut VisualTestContext, ix: usize| {
         cx.debug_bounds(leaked(format!("status_row_{}_unstaged_{ix}", repo_id.0)))
             .unwrap_or_else(|| panic!("expected status row {ix}"))
     };
@@ -1772,7 +1773,7 @@ fn commit_file_scroll_resolves_a_file_position_to_its_row(cx: &mut gpui::TestApp
     });
     draw_and_drain_test_window(cx);
 
-    let row_for = |cx: &mut gpui::VisualTestContext, position: usize| {
+    let row_for = |cx: &mut VisualTestContext, position: usize| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 this.details_pane
@@ -1899,7 +1900,7 @@ fn status_file_list_does_not_rerender_the_details_pane_on_unrelated_frames(
             let _ = window.draw(app);
         });
     }
-    let render_count = |cx: &mut gpui::VisualTestContext| {
+    let render_count = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| view.read(app).details_pane.read(app).render_count)
     };
     let before = render_count(cx);

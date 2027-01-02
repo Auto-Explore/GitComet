@@ -2,6 +2,7 @@ use super::*;
 use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 use gitcomet_core::merge::{MergeBlockId, MergeSource, OrderedSelection};
 use gitcomet_state::model::{ConflictFileLoadMode, RepoId};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 const REPO: RepoId = RepoId(177);
 const PATH: &str = "plan.txt";
@@ -16,11 +17,11 @@ fn open_resolver(
     AppStore,
     Entity<GitCometView>,
     Entity<DiffRenderer>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     crate::view::test_support::drain_store_worker(&view, cx);
     let mut repo = opening_repo_state(REPO, &std::env::temp_dir());
     set_test_conflict_status(&mut repo, PATH, gitcomet_core::domain::DiffArea::Unstaged);
@@ -39,7 +40,7 @@ fn open_resolver(
     (store, view, renderer, cx)
 }
 
-fn click(cx: &mut gpui::VisualTestContext, id: &'static str) {
+fn click(cx: &mut VisualTestContext, id: &'static str) {
     draw_and_drain_test_window(cx);
     let bounds = cx.debug_bounds(id).expect("rendered plan choice button");
     cx.simulate_click(bounds.center(), gpui::Modifiers::default());

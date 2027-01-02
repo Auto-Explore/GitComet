@@ -71,7 +71,7 @@ impl Driver {
         self._observers = observers;
         self.pointer_expected = None;
         window
-            .update(cx, |_, window, _| window.activate())
+            .update(cx, |_, window, _| window.activate_window())
             .map_err(|e| e.to_string())?;
         let deadline = Deadline::after(DEFAULT_WITNESS_TIMEOUT);
         while !window

@@ -125,17 +125,13 @@ impl DiagramState {
             move |bounds, (hitbox, tiles), window, _cx| {
                 // Clip whole tiles to the box rather than mapping a clipped
                 // part of each, which rounds texture coordinates.
-                let mask = gpui::ContentMask {
-                    bounds,
-                    ..Default::default()
-                };
+                let mask = gpui::ContentMask { bounds };
                 window.with_content_mask(Some(mask), |window| {
                     for (image_bounds, image) in tiles {
                         let _ = window.paint_image(
                             image_bounds,
                             image_bounds,
                             gpui::Corners::default(),
-                            0.0,
                             image,
                             0,
                             false,
@@ -226,8 +222,8 @@ impl DiagramState {
                     cx.notify();
                 }),
             )
-            .on_scroll_wheel(cx.listener(
-                move |this, event: &gpui::ScrollWheelEvent, window, cx| {
+            .on_scroll(
+                cx.listener(move |this, event: &gpui::ScrollEvent, window, cx| {
                     let mut viewport = this.viewport.borrow_mut();
                     let before = viewport.pan;
                     let taken = viewport.wheel_pan(event, height.is_none(), window.line_height());
@@ -241,8 +237,8 @@ impl DiagramState {
                     if taken && (moved || height.is_some()) {
                         cx.stop_propagation();
                     }
-                },
-            ))
+                }),
+            )
             .relative()
             .child(canvas)
             .children(self.scrollbars(cx))

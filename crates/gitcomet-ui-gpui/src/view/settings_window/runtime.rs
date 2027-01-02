@@ -53,7 +53,7 @@ impl SettingsWindowView {
     ) {
         crate::environment::refresh_current(window, cx);
         self.runtime_info.environment = cx
-            .try_read_global::<crate::environment::Environment>()
+            .try_global::<crate::environment::Environment>()
             .expect("Environment global")
             .0
             .clone();

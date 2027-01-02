@@ -1,15 +1,15 @@
 //! Ctrl/Cmd+scroll zoom, shared by the window and the viewports that zoom
 //! their own content.
-use gpui::{
-    App, DispatchPhase, Hitbox, Modifiers, ScrollDelta, ScrollWheelEvent, TouchPhase, Window,
-};
+use gpui::{App, DispatchPhase, Hitbox, Modifiers, ScrollDelta, ScrollEvent, TouchPhase, Window};
 
 /// Smooth-scroll distance that makes one zoom step, like one wheel notch.
 const SMOOTH_STEP_PX: f32 = 40.0;
 
 /// Whether a wheel with these modifiers zooms rather than scrolls.
 pub fn is_zoom_wheel(modifiers: &Modifiers) -> bool {
-    (modifiers.secondary() || modifiers.control) && !modifiers.alt && !modifiers.function
+    (crate::modifiers::is_secondary(modifiers) || modifiers.control)
+        && !modifiers.alt
+        && !modifiers.function
 }
 
 /// Zooms a viewport on Ctrl/Cmd+scroll over `hitbox`. Capture phase runs
@@ -18,9 +18,9 @@ pub fn is_zoom_wheel(modifiers: &Modifiers) -> bool {
 pub fn on_zoom_wheel(
     window: &mut Window,
     hitbox: Hitbox,
-    zoom: impl Fn(&ScrollWheelEvent, &mut Window, &mut App) + 'static,
+    zoom: impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static,
 ) {
-    window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
         if phase != DispatchPhase::Capture
             || !is_zoom_wheel(&event.modifiers)
             || !hitbox.should_handle_scroll(window)
@@ -47,8 +47,8 @@ enum Unspent {
     Pixels(f32),
 }
 
-/// Gathers Ctrl/Cmd+scroll into zoom steps: one per line of a notched wheel or
-/// per 40 px of smooth scrolling, so a trackpad gesture does not run through
+/// Gathers Ctrl/Cmd+scroll into zoom steps: one per line or page of a notched
+/// wheel or per 40 px of smooth scrolling, so a trackpad gesture does not run through
 /// every level.
 #[derive(Clone, Copy, Debug)]
 pub struct ZoomWheel(Unspent);
@@ -60,11 +60,15 @@ impl Default for ZoomWheel {
 }
 
 impl ZoomWheel {
-    pub fn step(&mut self, event: &ScrollWheelEvent) -> Option<ZoomStep> {
+    pub fn step(&mut self, event: &ScrollEvent) -> Option<ZoomStep> {
         // A distance in the other unit never adds up with this one.
         let (delta, unspent, step) = match (event.delta, self.0) {
-            (ScrollDelta::Lines(lines), Unspent::Lines(unspent)) => (lines.y, unspent, 1.0),
-            (ScrollDelta::Lines(lines), Unspent::Pixels(_)) => (lines.y, 0.0, 1.0),
+            (ScrollDelta::Lines(delta) | ScrollDelta::Pages(delta), Unspent::Lines(unspent)) => {
+                (delta.y, unspent, 1.0)
+            }
+            (ScrollDelta::Lines(delta) | ScrollDelta::Pages(delta), Unspent::Pixels(_)) => {
+                (delta.y, 0.0, 1.0)
+            }
             (ScrollDelta::Pixels(pixels), Unspent::Pixels(unspent)) => {
                 (f32::from(pixels.y), unspent, SMOOTH_STEP_PX)
             }
@@ -85,7 +89,7 @@ impl ZoomWheel {
             total = 0.0;
         }
         self.0 = match event.delta {
-            ScrollDelta::Lines(_) => Unspent::Lines(total),
+            ScrollDelta::Lines(_) | ScrollDelta::Pages(_) => Unspent::Lines(total),
             ScrollDelta::Pixels(_) => Unspent::Pixels(total),
         };
         zoom
@@ -109,15 +113,15 @@ mod tests {
         };
         assert!(is_zoom_wheel(&modifiers(true, false, false, false, false)));
         assert!(is_zoom_wheel(&modifiers(true, false, false, false, true)));
-        assert!(is_zoom_wheel(&Modifiers::secondary_key()));
+        assert!(is_zoom_wheel(&crate::modifiers::secondary()));
         assert!(!is_zoom_wheel(&modifiers(true, false, true, false, false)));
         assert!(!is_zoom_wheel(&modifiers(true, false, false, true, false)));
         assert!(!is_zoom_wheel(&modifiers(false, false, false, false, true)));
         assert!(!is_zoom_wheel(&Modifiers::default()));
     }
 
-    fn wheel(delta: ScrollDelta) -> ScrollWheelEvent {
-        ScrollWheelEvent {
+    fn wheel(delta: ScrollDelta) -> ScrollEvent {
+        ScrollEvent {
             delta,
             touch_phase: TouchPhase::Moved,
             ..Default::default()

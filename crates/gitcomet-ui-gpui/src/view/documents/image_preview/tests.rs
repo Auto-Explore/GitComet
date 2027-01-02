@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[test]
 fn image_preview_lifecycle_document_keeps_valid_images_over_the_detail_budget() {
@@ -55,34 +56,34 @@ fn image_preview_lifecycle_document_keeps_legacy_decoders_for_mislabeled_files(
 fn image_preview_standalone_sniffs_raster_bytes() {
     let pixels = image::RgbaImage::from_pixel(16, 12, image::Rgba([200, 100, 50, 255]));
     for (encoding, format, filename) in [
-        (image::ImageFormat::Png, gpui::ImageFormat::Png, "image.jpg"),
+        (image::ImageFormat::Png, gpui::ImageFormat::PNG, "image.jpg"),
         (
             image::ImageFormat::Jpeg,
-            gpui::ImageFormat::Jpeg,
+            gpui::ImageFormat::JPEG,
             "image.png",
         ),
-        (image::ImageFormat::Gif, gpui::ImageFormat::Gif, "image.png"),
+        (image::ImageFormat::Gif, gpui::ImageFormat::GIF, "image.png"),
         (
             image::ImageFormat::Bmp,
-            gpui::ImageFormat::Bmp,
+            gpui::ImageFormat::BMP,
             "image.webp",
         ),
         (
             image::ImageFormat::Ico,
-            gpui::ImageFormat::Ico,
+            gpui::ImageFormat::ICO,
             "image.tiff",
         ),
         (
             image::ImageFormat::WebP,
-            gpui::ImageFormat::Webp,
+            gpui::ImageFormat::WEBP,
             "image.svg",
         ),
         (
             image::ImageFormat::Tiff,
-            gpui::ImageFormat::Tiff,
+            gpui::ImageFormat::TIFF,
             "image.bmp",
         ),
-        (image::ImageFormat::Pnm, gpui::ImageFormat::Pnm, "image.gif"),
+        (image::ImageFormat::Pnm, gpui::ImageFormat::PNM, "image.gif"),
     ] {
         let mut bytes = std::io::Cursor::new(Vec::new());
         if encoding == image::ImageFormat::Jpeg {
@@ -125,7 +126,7 @@ fn standalone_image_preview_keeps_svg_and_rejects_invalid_bytes() {
 fn open_image(
     root: &Entity<GitCometView>,
     path: PathBuf,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Entity<StandaloneBuffer> {
     cx.update(|_, app| {
         root.update(app, |root, cx| {
@@ -139,7 +140,7 @@ fn open_image(
     })
 }
 
-fn wait_for_load(buffer: &Entity<StandaloneBuffer>, cx: &mut gpui::VisualTestContext) {
+fn wait_for_load(buffer: &Entity<StandaloneBuffer>, cx: &mut VisualTestContext) {
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         cx.run_until_parked();
@@ -166,7 +167,7 @@ fn failed_image_preview_reload_releases_window_zoom(cx: &mut gpui::TestAppContex
     let buffer = open_image(&root, path.clone(), cx);
     wait_for_load(&buffer, cx);
     let position = cx.debug_bounds("image_viewport").unwrap().center();
-    let contains = |cx: &mut gpui::VisualTestContext| {
+    let contains = |cx: &mut VisualTestContext| {
         crate::view::test_support::redraw(cx);
         cx.debug_bounds("image_viewport")
             .is_some_and(|bounds| bounds.contains(&position))
@@ -185,7 +186,7 @@ fn failed_image_preview_reload_releases_window_zoom(cx: &mut gpui::TestAppContex
     });
     assert!(cx.debug_bounds("image_viewport").is_none());
     let before = cx.update(|_, app| crate::ui_scale::current(app).percent);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(40.0))),
         modifiers: gpui::Modifiers {
@@ -193,6 +194,7 @@ fn failed_image_preview_reload_releases_window_zoom(cx: &mut gpui::TestAppContex
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         assert_eq!(
@@ -211,7 +213,7 @@ fn failed_image_preview_reload_releases_window_zoom(cx: &mut gpui::TestAppContex
     wait_for_load(&buffer, cx);
     assert!(contains(cx));
     let before = cx.update(|_, app| crate::ui_scale::current(app).percent);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position,
         delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)),
         modifiers: gpui::Modifiers {
@@ -219,6 +221,7 @@ fn failed_image_preview_reload_releases_window_zoom(cx: &mut gpui::TestAppContex
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         assert_eq!(
@@ -274,7 +277,7 @@ fn standalone_image_preview_has_sampling_zoom_and_pause_controls(cx: &mut gpui::
     crate::view::test_support::redraw(cx);
     let bounds = cx.debug_bounds("image_viewport").unwrap();
     let ui_scale = cx.update(|_, app| crate::ui_scale::current(app).percent);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(40.0))),
         modifiers: gpui::Modifiers {
@@ -282,6 +285,7 @@ fn standalone_image_preview_has_sampling_zoom_and_pause_controls(cx: &mut gpui::
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         assert_eq!(group.read(app).zoom_label(), "125%");
@@ -357,7 +361,7 @@ fn window_zoom_reaches_an_image_covered_by_a_menu(cx: &mut gpui::TestAppContext)
     );
     let group = cx.update(|_, app| buffer.read(app).image_group.clone().unwrap());
     let scale = cx.update(|_, app| crate::ui_scale::current(app).percent);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: image.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(40.0))),
         modifiers: gpui::Modifiers {
@@ -365,6 +369,7 @@ fn window_zoom_reaches_an_image_covered_by_a_menu(cx: &mut gpui::TestAppContext)
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         assert!(group.read(app).zoom_label().starts_with("Fit"));

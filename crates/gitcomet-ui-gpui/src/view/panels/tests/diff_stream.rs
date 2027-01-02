@@ -7,6 +7,7 @@ use super::*;
 use crate::view::test_support::drain_store_worker;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatus, FileStatusKind, RepoStatus};
 use gitcomet_state::model::{DiffSelectionMode, Loadable, RepoId, StreamScope};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 mod annotations;
 mod landing;
@@ -109,7 +110,7 @@ fn turning_the_stream_off_closes_its_sessions(cx: &mut gpui::TestAppContext) {
     let paths: Vec<String> = (0..10).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     drain_store_worker(&view, cx);
-    let sessions = |cx: &mut gpui::VisualTestContext| {
+    let sessions = |cx: &mut VisualTestContext| {
         cx.update(|_, app| view.read(app).store.snapshot().repos[0].diff_sessions.len())
     };
     assert!(sessions(cx) > 0, "the stream opened sessions");
@@ -199,7 +200,7 @@ fn the_stream_scrolls_between_the_panes_header_and_bottom_bar(cx: &mut gpui::Tes
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
 
-    let bounds = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let bounds = |cx: &mut VisualTestContext, selector: &'static str| {
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is drawn with the stream on"))
     };
@@ -245,7 +246,7 @@ fn the_top_files_heading_stays_pinned_until_the_next_one_pushes_it_out(
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
-    let scroll_to = |cx: &mut gpui::VisualTestContext, top: gpui::Pixels| {
+    let scroll_to = |cx: &mut VisualTestContext, top: gpui::Pixels| {
         cx.update(|_, app| {
             let stream = view.read(app).main_pane.read(app).diff_stream.clone();
             stream.update(app, |stream, cx| stream.scroll_to(top, cx));
@@ -283,19 +284,20 @@ fn the_top_files_heading_stays_pinned_until_the_next_one_pushes_it_out(
     assert_eq!(next.top(), stream.top());
 }
 
-fn wheel_over_stream(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>) {
-    cx.simulate_event(gpui::ScrollWheelEvent {
+fn wheel_over_stream(cx: &mut VisualTestContext, position: gpui::Point<Pixels>) {
+    cx.simulate_event(gpui::ScrollEvent {
         position,
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-48.0))),
         modifiers: Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     draw_and_drain_test_window(cx);
 }
 
 /// The stream's scroll position and section tops.
 fn stream_scroll(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> (gpui::Pixels, std::rc::Rc<[gpui::Pixels]>) {
     cx.update(|_, app| {
@@ -305,7 +307,7 @@ fn stream_scroll(
 }
 
 fn scroll_stream_to(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     top: gpui::Pixels,
 ) {
@@ -445,13 +447,13 @@ fn the_stream_holds_its_place_when_a_file_above_leaves(cx: &mut gpui::TestAppCon
     );
 }
 
-fn press_key(cx: &mut gpui::VisualTestContext, keystroke: &str) {
+fn press_key(cx: &mut VisualTestContext, keystroke: &str) {
     cx.simulate_keystrokes(keystroke);
     draw_and_drain_test_window(cx);
 }
 
 fn selected_path(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<std::path::PathBuf> {
     cx.update(|_, app| {
@@ -465,10 +467,10 @@ fn selected_path(
 }
 
 fn wait_for_stream(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     description: &str,
-    ready: impl Fn(&mut gpui::VisualTestContext) -> bool,
+    ready: impl Fn(&mut VisualTestContext) -> bool,
 ) {
     wait_until(cx, description, |cx| {
         sync_store_snapshot(cx, view);
@@ -477,7 +479,7 @@ fn wait_for_stream(
 }
 
 fn wait_for_viewed_file(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     expected: Option<&Path>,
     heading: Option<usize>,
@@ -512,7 +514,7 @@ fn file_and_change_keys_move_the_stream(cx: &mut gpui::TestAppContext) {
     let (_, tops) = stream_scroll(cx, &view);
     // The key's file is selected, and the stream has scrolled to it. It has
     // loaded too: a change step does nothing in a file that still loads.
-    let wait_for = |cx: &mut gpui::VisualTestContext, ix: usize, why: &'static str| {
+    let wait_for = |cx: &mut VisualTestContext, ix: usize, why: &'static str| {
         wait_for_viewed_file(cx, &view, Some(Path::new(&paths[ix])), Some(ix), why);
         wait_for_stream(cx, &view, "the selected file to load", |cx| {
             cx.update(|_, app| {
@@ -558,7 +560,7 @@ fn uncustomized_files_follow_the_windows_layout(cx: &mut gpui::TestAppContext) {
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
-    let layouts = |cx: &mut gpui::VisualTestContext| {
+    let layouts = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
             stream

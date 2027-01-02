@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn retargeting_before_the_worker_runs_skips_the_obsolete_image_decode(
@@ -12,7 +13,7 @@ fn retargeting_before_the_worker_runs_skips_the_obsolete_image_decode(
     let new = std::path::Path::new("new.svg");
     let old_bytes = format!("test SVG fallback {}", workdir.path().display());
     let new_bytes = image_diff_svg_fixture(20, 20, "#ff0000");
-    let show = |cx: &mut gpui::VisualTestContext, rev, path: &std::path::Path, bytes: &[u8]| {
+    let show = |cx: &mut VisualTestContext, rev, path: &std::path::Path, bytes: &[u8]| {
         seed_file_image_diff_state_with_rev(
             cx,
             &view,
@@ -623,7 +624,7 @@ fn image_preview_controls_and_wheel_take_precedence_over_window_zoom(
         crate::ui_scale::current(app).percent
     });
     draw_and_drain_test_window(cx);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(60.0))),
         modifiers: gpui::Modifiers {
@@ -631,13 +632,14 @@ fn image_preview_controls_and_wheel_take_precedence_over_window_zoom(
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         assert_eq!(crate::ui_scale::current(app).percent, before);
         let pane = view.read(app).diff_renderer.read(app);
         assert_eq!(pane.image_preview_group.read(app).zoom_label(), "125%");
     });
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: gpui::point(px(5.0), px(5.0)),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(60.0))),
         modifiers: gpui::Modifiers {
@@ -645,6 +647,7 @@ fn image_preview_controls_and_wheel_take_precedence_over_window_zoom(
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         assert_eq!(
@@ -715,7 +718,7 @@ fn swipe_and_transparency_replace_side_by_side_only_for_a_diff_of_two_images(
         bytes.into_inner()
     };
     let (old, new) = (png(48, 32, [255, 0, 0, 255]), png(64, 40, [0, 0, 255, 128]));
-    let show = |cx: &mut gpui::VisualTestContext, rev, old: Option<&[u8]>| {
+    let show = |cx: &mut VisualTestContext, rev, old: Option<&[u8]>| {
         seed_file_image_diff_state_with_rev(
             cx,
             &view,

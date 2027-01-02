@@ -86,29 +86,25 @@ pub(super) fn render(
                 }),
         )
         .gitcomet_tooltip(theme, DIVIDER_TOOLTIP.into());
-    root.on_prepaint(
-        cx.listener(|group, info: &gpui::InteractivityPrepaint, _, _| {
-            group.overlay.track = info.bounds;
-        }),
-    )
-    .child(group.render_viewport(new, theme, Span::After(divider), cx))
-    .child(
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .child(group.render_viewport(old, theme, Span::Before(divider), cx)),
-    )
-    .child(tag(OLD_LABEL, false, theme, scaled_px))
-    .child(tag(NEW_LABEL, true, theme, scaled_px))
-    .child(
-        div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(relative(divider))
-            .w(px(0.))
-            .child(handle),
-    )
+    root.child(super::comparison::track_probe(cx))
+        .child(group.render_viewport(new, theme, Span::After(divider), cx))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(group.render_viewport(old, theme, Span::Before(divider), cx)),
+        )
+        .child(tag(OLD_LABEL, false, theme, scaled_px))
+        .child(tag(NEW_LABEL, true, theme, scaled_px))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(divider))
+                .w(px(0.))
+                .child(handle),
+        )
 }

@@ -1,6 +1,7 @@
 //! What the canvas says when a diff has no rows to show.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const FILE_TEXT: &str = "fn main() {}\nfn helper() {}\n";
 const RENAME_ONLY_PATCH: &str = "\
@@ -39,7 +40,7 @@ fn collapsed_commit_file_diff<'a>(
     text: &str,
 ) -> (
     gpui::Entity<super::super::super::GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
@@ -91,7 +92,7 @@ fn collapsed_commit_file_diff<'a>(
 }
 
 fn zero_row_title_and_message(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) -> Option<(&'static str, String)> {
     cx.update(|_window, app| {

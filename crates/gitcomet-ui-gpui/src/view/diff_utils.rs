@@ -44,21 +44,21 @@ pub(super) fn diff_content_line_slice(
 pub(super) fn image_format_for_path(path: &std::path::Path) -> Option<gpui::ImageFormat> {
     let ext = path.extension()?.to_str()?;
     if ext.eq_ignore_ascii_case("png") {
-        Some(gpui::ImageFormat::Png)
+        Some(gpui::ImageFormat::PNG)
     } else if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
-        Some(gpui::ImageFormat::Jpeg)
+        Some(gpui::ImageFormat::JPEG)
     } else if ext.eq_ignore_ascii_case("gif") {
-        Some(gpui::ImageFormat::Gif)
+        Some(gpui::ImageFormat::GIF)
     } else if ext.eq_ignore_ascii_case("webp") {
-        Some(gpui::ImageFormat::Webp)
+        Some(gpui::ImageFormat::WEBP)
     } else if ext.eq_ignore_ascii_case("bmp") {
-        Some(gpui::ImageFormat::Bmp)
+        Some(gpui::ImageFormat::BMP)
     } else if ext.eq_ignore_ascii_case("svg") {
-        Some(gpui::ImageFormat::Svg)
+        Some(gpui::ImageFormat::SVG)
     } else if ext.eq_ignore_ascii_case("tif") || ext.eq_ignore_ascii_case("tiff") {
-        Some(gpui::ImageFormat::Tiff)
+        Some(gpui::ImageFormat::TIFF)
     } else if ext.eq_ignore_ascii_case("ico") {
-        Some(gpui::ImageFormat::Ico)
+        Some(gpui::ImageFormat::ICO)
     } else {
         None
     }
@@ -68,14 +68,14 @@ pub(super) fn image_format_for_path(path: &std::path::Path) -> Option<gpui::Imag
 /// whose name does not say.
 pub(super) fn image_format_for_bytes(bytes: &[u8]) -> Option<gpui::ImageFormat> {
     match image::guess_format(bytes).ok()? {
-        image::ImageFormat::Png => Some(gpui::ImageFormat::Png),
-        image::ImageFormat::Jpeg => Some(gpui::ImageFormat::Jpeg),
-        image::ImageFormat::Gif => Some(gpui::ImageFormat::Gif),
-        image::ImageFormat::WebP => Some(gpui::ImageFormat::Webp),
-        image::ImageFormat::Bmp => Some(gpui::ImageFormat::Bmp),
-        image::ImageFormat::Tiff => Some(gpui::ImageFormat::Tiff),
-        image::ImageFormat::Ico => Some(gpui::ImageFormat::Ico),
-        image::ImageFormat::Pnm => Some(gpui::ImageFormat::Pnm),
+        image::ImageFormat::Png => Some(gpui::ImageFormat::PNG),
+        image::ImageFormat::Jpeg => Some(gpui::ImageFormat::JPEG),
+        image::ImageFormat::Gif => Some(gpui::ImageFormat::GIF),
+        image::ImageFormat::WebP => Some(gpui::ImageFormat::WEBP),
+        image::ImageFormat::Bmp => Some(gpui::ImageFormat::BMP),
+        image::ImageFormat::Tiff => Some(gpui::ImageFormat::TIFF),
+        image::ImageFormat::Ico => Some(gpui::ImageFormat::ICO),
+        image::ImageFormat::Pnm => Some(gpui::ImageFormat::PNM),
         _ => None,
     }
 }

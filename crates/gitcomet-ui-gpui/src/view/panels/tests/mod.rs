@@ -6,6 +6,7 @@ pub(super) use crate::view::panes::diff::helpers::state::PreparedSyntaxViewMode;
 pub(super) use crate::view::show_diff_file_navigation;
 pub(super) use crate::view::test_support::{TestBackend, diff_renderer};
 pub(super) use gitcomet_state::store::AppStore;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 pub(super) use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, point, px};
 pub(super) use std::path::Path;
 pub(super) use std::sync::Arc;
@@ -44,10 +45,7 @@ impl HeldEditorSaves {
 
 /// Filesystem effects run on the store's real filesystem worker. Pump the results into the
 /// pane without replacing the synthetic repository the fixture pushed.
-pub(super) fn finish_editor_saves(
-    view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-) {
+pub(super) fn finish_editor_saves(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) {
     // A save is real disk I/O on two worker threads; loaded Windows CI runners
     // have taken over 1 s, so this is a hang guard, not a speed check.
     let deadline = std::time::Instant::now() + DEFAULT_MAIN_PANE_WAIT_TIMEOUT;
@@ -101,7 +99,7 @@ fn unfinished_saves_report(view: &gpui::Entity<GitCometView>, app: &gpui::App) -
 }
 
 pub(super) fn simulate_counted_click(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     position: gpui::Point<Pixels>,
     click_count: usize,
 ) {
@@ -109,7 +107,7 @@ pub(super) fn simulate_counted_click(
 }
 
 pub(super) fn simulate_modified_click(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     position: gpui::Point<Pixels>,
     click_count: usize,
     modifiers: Modifiers,
@@ -149,7 +147,7 @@ fn diff_text_click_position_for_offset_range(
 }
 
 pub(super) fn wait_for_diff_text_click_position_for_offset_range(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     visible_ix: usize,
     region: DiffTextRegion,
@@ -616,7 +614,7 @@ pub(super) fn styled_has_leading_color_highlight(
 }
 
 pub(super) fn seed_file_diff_state(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     workdir: &std::path::Path,
@@ -628,7 +626,7 @@ pub(super) fn seed_file_diff_state(
 }
 
 pub(super) fn seed_file_diff_state_with_rev(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     workdir: &std::path::Path,
@@ -663,7 +661,7 @@ pub(super) fn seed_file_diff_state_with_rev(
 }
 
 pub(super) fn seed_file_image_diff_state_with_rev(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     workdir: &std::path::Path,
@@ -734,7 +732,7 @@ pub(super) fn file_image_diff_cache_debug_snapshot(pane: &DiffRenderer) -> Strin
 /// part of the observation rather than a separate step. Several tests grew their
 /// own nested copy of this; prefer this one.
 pub(super) fn draw_paint_record_for_visible_ix(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     visible_ix: usize,
     region: DiffTextRegion,
@@ -761,7 +759,7 @@ pub(super) fn draw_paint_record_for_visible_ix(
     })
 }
 
-pub(super) fn draw_and_drain_test_window(cx: &mut gpui::VisualTestContext) {
+pub(super) fn draw_and_drain_test_window(cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -771,7 +769,7 @@ pub(super) fn draw_and_drain_test_window(cx: &mut gpui::VisualTestContext) {
 /// Draws one frame with the details pane `width` wide, as a pane resize does.
 /// The update's flush draws once more only if that frame asked for it.
 pub(super) fn draw_with_details_width(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
     width: f32,
 ) {
@@ -867,7 +865,7 @@ pub(super) fn set_scroll_handle_offset(handle: &gpui::ScrollHandle, offset: gpui
 }
 
 pub(super) fn set_diff_scroll_sync_for_test(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     mode: DiffScrollSync,
 ) {
@@ -880,7 +878,7 @@ pub(super) fn set_diff_scroll_sync_for_test(
 }
 
 pub(super) fn set_diff_content_mode_for_test(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     mode: DiffContentMode,
 ) {
@@ -1349,7 +1347,7 @@ pub(super) fn set_test_conflict_file(
 }
 
 pub(super) fn focus_diff_panel(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) {
     cx.update(|window, app| {
@@ -1364,7 +1362,7 @@ pub(super) fn focus_diff_panel(
 /// or `None` when the bar shows none. The arrows come as a pair and sit in
 /// the bar, not the header.
 pub(super) fn drawn_file_arrows(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<(bool, bool)> {
     let prev = cx.debug_bounds("diff_prev_file");
@@ -1394,7 +1392,7 @@ pub(super) fn drawn_file_arrows(
 
 /// The bottom bar's Stage button's label, when it shows one.
 pub(super) fn diff_bar_stage_label(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<String> {
     cx.debug_bounds("diff_bar_stage")?;
@@ -1409,7 +1407,7 @@ pub(super) fn diff_bar_stage_label(
 
 /// The bottom bar's "2 of 3 files", when it shows one.
 pub(super) fn diff_bar_position(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<String> {
     cx.debug_bounds("diff_bar_position")?;
@@ -1428,19 +1426,24 @@ pub(super) const DEFAULT_MAIN_PANE_WAIT_TIMEOUT: std::time::Duration =
 pub(super) const BACKGROUND_SYNTAX_MAIN_PANE_WAIT_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(20);
 
+/// Waits for the save to finish, or to quit the app as a mergetool's does.
 pub(super) fn wait_for_conflict_save(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) {
     let renderer = crate::view::test_support::diff_renderer(cx, view);
     shortcuts::wait_until(cx, "conflict save receipt", |cx| {
-        crate::view::test_support::redraw_from_store(view, cx);
-        cx.update(|_, app| !renderer.read(app).conflict_save_pending())
+        cx.has_quit() || {
+            crate::view::test_support::redraw_from_store(view, cx);
+            cx.update(|_, app| !renderer.read(app).conflict_save_pending())
+        }
     });
+    // A mergetool asks to quit once its save is done.
+    cx.run_until_parked();
 }
 
 pub(super) fn wait_for_main_pane_condition<T, Ready, Snapshot>(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     description: &str,
     is_ready: Ready,
@@ -1461,7 +1464,7 @@ pub(super) fn wait_for_main_pane_condition<T, Ready, Snapshot>(
 }
 
 pub(super) fn wait_for_main_pane_condition_with_timeout<T, Ready, Snapshot>(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     description: &str,
     timeout: std::time::Duration,
@@ -1497,7 +1500,7 @@ pub(super) fn wait_for_main_pane_condition_with_timeout<T, Ready, Snapshot>(
 }
 
 pub(super) fn wait_for_file_image_diff_cache<Ready>(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     description: &str,
     is_ready: Ready,
@@ -1518,7 +1521,7 @@ pub(super) fn wait_for_file_image_diff_cache<Ready>(
 }
 
 pub(super) fn set_ui_scale_percent_for_test(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     percent: u32,
 ) {
@@ -1536,7 +1539,7 @@ pub(super) fn set_ui_scale_percent_for_test(
 /// Press the handle and drag it `dx` to the right. Two moves: gpui starts the
 /// drag on the first button-held move and only delivers `DragMoveEvent` on the
 /// ones after it.
-fn drag_annotate_handle(cx: &mut gpui::VisualTestContext, dx: f32) {
+fn drag_annotate_handle(cx: &mut VisualTestContext, dx: f32) {
     let start = cx
         .debug_bounds("annotate_resize_handle")
         .expect("expected the annotate resize handle")

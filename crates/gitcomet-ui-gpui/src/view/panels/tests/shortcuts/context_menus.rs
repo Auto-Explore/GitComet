@@ -2,6 +2,7 @@
 
 use super::*;
 use gitcomet_state::history_filter::HistoryFilterMsg;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 fn copied_path_ends_with(text: &str, suffix: &std::path::Path) -> bool {
     let normalize = |value: &str| value.replace('\\', "/");
@@ -354,7 +355,7 @@ fn diff_copy_preserves_whitespace_selections_and_requires_a_target(cx: &mut gpui
                     host.context_menu_activate_action(*action, window, cx);
                 });
                 assert_eq!(
-                    app.read_from_clipboard(),
+                    app.read_clipboard(gpui::ClipboardKind::Standard),
                     Some(gpui::ClipboardItem::new_string(text.to_owned()))
                 );
             }
@@ -486,7 +487,7 @@ fn recent_repository_shortcut_does_not_select_diff_content(cx: &mut gpui::TestAp
         app.clear_key_bindings();
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));
         let _ = window.draw(app);
-        window.activate();
+        window.activate_window();
     });
     focus_diff_panel(cx, &view);
     draw_and_drain_test_window(cx);
@@ -734,8 +735,8 @@ fn history_author_filter_query_uses_the_bundled_cjk_font(cx: &mut gpui::TestAppC
     gitcomet_ui_kit::test_support::use_real_text_backend_with_startup_font(cx);
     cx.update(|app| gitcomet_ui_kit::bundled_fonts::register_after_first_frame(app).unwrap());
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
     let repo_id = RepoId(713);
@@ -766,7 +767,7 @@ fn history_author_filter_query_uses_the_bundled_cjk_font(cx: &mut gpui::TestAppC
         };
         let expected = window
             .text_system()
-            .shape_line(author.into(), font_size, &[run]);
+            .shape_line(author.into(), font_size, &[run], None);
         input.update(app, |input, cx| {
             assert_eq!(input.text(), author);
             let mut caret_x = |offset| {
@@ -789,8 +790,8 @@ fn history_author_filter_query_uses_the_bundled_cjk_font(cx: &mut gpui::TestAppC
 fn history_author_filter_applies_the_selected_author(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_assert = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
 
@@ -839,8 +840,8 @@ fn history_author_filter_applies_the_selected_author(cx: &mut gpui::TestAppConte
 fn history_author_filter_applies_free_form_text(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_assert = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
 
@@ -880,8 +881,8 @@ fn history_author_filter_applies_free_form_text(cx: &mut gpui::TestAppContext) {
 fn history_author_filter_enter_applies_the_row_the_list_highlights(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_assert = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
 
@@ -1993,7 +1994,7 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
         "expected selecting word wrap to restore diff-panel focus"
     );
 
-    let case_modes = |cx: &mut gpui::VisualTestContext| {
+    let case_modes = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let view = view.read(app);
             (
@@ -2037,7 +2038,7 @@ fn open_workspace_shortcut_opens_the_workspace_chooser_with_nothing_focused(
         app.clear_key_bindings();
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));
         let _ = window.draw(app);
-        window.activate();
+        window.activate_window();
     });
     focus_detached_window_focus(cx);
 

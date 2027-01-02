@@ -3,6 +3,7 @@
 use super::*;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatus, FileStatusKind, RepoStatus};
 use gitcomet_state::model::{DiffSelectionMode, StreamScope};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 /// A repository whose unstaged `a.rs` has two changed lines with "needle",
 /// `b.rs` none and `c.rs` one.
@@ -34,7 +35,7 @@ fn repository_with_needles() -> tempfile::TempDir {
     dir
 }
 
-fn stream_label(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) -> String {
+fn stream_label(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> String {
     cx.update(|_, app| {
         let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
         stream.search_status(app).label().to_string()
@@ -43,7 +44,7 @@ fn stream_label(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometVi
 
 /// Shows `paths` as one unstaged stream with the first of them selected.
 pub(super) fn stream_unstaged(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
     paths: &[&str],
@@ -79,11 +80,7 @@ pub(super) fn stream_unstaged(
 }
 
 /// Opens the pane's search, as Ctrl/Cmd+F does, with `query`.
-fn search_for(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<GitCometView>,
-    query: &'static str,
-) {
+fn search_for(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>, query: &'static str) {
     cx.update(|window, app| {
         let main_pane = view.read(app).main_pane.clone();
         assert!(main_pane.update(app, |pane, cx| pane.open_search_for_active_view(window, cx)));
@@ -115,7 +112,7 @@ fn stream_search_counts_every_file_and_steps_across_them(cx: &mut gpui::TestAppC
     );
 
     // A step is asked of the pane, which hands it to the stream.
-    let step = |cx: &mut gpui::VisualTestContext, forward: bool, label: &str| {
+    let step = |cx: &mut VisualTestContext, forward: bool, label: &str| {
         cx.update(|_, app| {
             let renderer = view.read(app).diff_renderer.clone();
             renderer.update(app, |pane, cx| {
@@ -399,7 +396,7 @@ fn a_stream_files_matches_come_from_the_search_worker(cx: &mut gpui::TestAppCont
     );
     stream_unstaged(cx, &view, &store, &["a.rs", "b.rs", "c.rs"]);
     // `a.rs`, loaded and built.
-    let first = |cx: &mut gpui::VisualTestContext| {
+    let first = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
             stream.loaded_renderers().first().cloned()
@@ -414,7 +411,7 @@ fn a_stream_files_matches_come_from_the_search_worker(cx: &mut gpui::TestAppCont
         })
     });
     let renderer = first(cx).expect("the first file is loaded");
-    let ask = |cx: &mut gpui::VisualTestContext| {
+    let ask = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             renderer.update(app, |pane, cx| {
                 pane.stream_search_count(&"needle".into(), Default::default(), cx)
@@ -480,7 +477,7 @@ fn a_split_sections_columns_scroll_sideways_together(cx: &mut gpui::TestAppConte
         })
     });
     stream_unstaged(cx, &view, &store, &["wide.rs"]);
-    let first = |cx: &mut gpui::VisualTestContext| {
+    let first = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
             stream.loaded_renderers().first().cloned()
@@ -499,7 +496,7 @@ fn a_split_sections_columns_scroll_sideways_together(cx: &mut gpui::TestAppConte
         })
     });
     let renderer = first(cx).expect("the first file is loaded");
-    let columns = |cx: &mut gpui::VisualTestContext| {
+    let columns = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let pane = renderer.read(app);
             (
@@ -583,8 +580,7 @@ fn dragging_past_the_stream_scrolls_the_viewport_and_the_column(cx: &mut gpui::T
         })
     });
     cx.run_until_parked();
-    cx.executor()
-        .advance_clock(crate::kit::drag_autoscroll::DRAG_AUTOSCROLL_TICK);
+    cx.advance_clock(crate::kit::drag_autoscroll::DRAG_AUTOSCROLL_TICK);
     cx.run_until_parked();
     assert!(parent.offset().y < gpui::px(0.0));
     assert_eq!(parent.offset().x, gpui::px(0.0));
@@ -655,7 +651,7 @@ fn staging_a_line_refreshes_the_live_section_without_a_monitor(cx: &mut gpui::Te
     stream_unstaged(cx, &view, &store, &["a.rs", "b.rs", "c.rs"]);
     let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
     let first = cx.update(|_, app| stream.read(app).viewed_text_renderer().unwrap());
-    let added = |cx: &mut gpui::VisualTestContext, expected: &[&str]| {
+    let added = |cx: &mut VisualTestContext, expected: &[&str]| {
         cx.update(|_, app| {
             let pane = first.read(app);
             let Some(Loadable::Ready(diff)) = pane.rendered_patch_diff_loadable() else {
@@ -695,7 +691,7 @@ fn a_reloading_stream_file_is_not_counted_from_its_old_rows(cx: &mut gpui::TestA
         repository_with_needles(),
     );
     stream_unstaged(cx, &view, &store, &["a.rs", "b.rs", "c.rs"]);
-    let first = |cx: &mut gpui::VisualTestContext| {
+    let first = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
             stream.loaded_renderers().first().cloned()
@@ -710,7 +706,7 @@ fn a_reloading_stream_file_is_not_counted_from_its_old_rows(cx: &mut gpui::TestA
         })
     });
     let renderer = first(cx).expect("the first file is loaded");
-    let ask = |cx: &mut gpui::VisualTestContext| {
+    let ask = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             renderer.update(app, |pane, cx| {
                 pane.stream_search_count(&"needle".into(), Default::default(), cx)
@@ -770,7 +766,7 @@ fn escape_in_a_focused_file_closes_the_streams_search(cx: &mut gpui::TestAppCont
         cx.update(|window, _| focused.is_focused(window)),
         "a.rs holds the focus"
     );
-    let searching = |cx: &mut gpui::VisualTestContext| {
+    let searching = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let pane = view.read(app).diff_renderer.read(app).diff_search_active;
             let stream = view.read(app).main_pane.read(app).diff_stream.read(app);

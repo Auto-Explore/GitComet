@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 mod window;
 use crate::view::lane_colors::LaneFocus;
@@ -10,7 +11,7 @@ pub(in super::super) fn mount(
     page: Arc<LogPage>,
 ) -> (
     Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     AppState,
     AppStore,
 ) {
@@ -64,7 +65,7 @@ fn commits(count: usize) -> Vec<Commit> {
         .collect()
 }
 
-fn top(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) -> (CommitId, Pixels) {
+fn top(cx: &mut VisualTestContext, view: &Entity<GitCometView>) -> (CommitId, Pixels) {
     cx.update(|_, app| {
         let entity = view.read(app).main_pane.read(app).history_view.clone();
         entity.update(app, |history, _| {
@@ -101,7 +102,7 @@ fn top(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) -> (Commit
     })
 }
 
-fn scroll(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>, row: Option<usize>) {
+fn scroll(cx: &mut VisualTestContext, view: &Entity<GitCometView>, row: Option<usize>) {
     cx.update(|window, app| {
         let history = view.read(app).main_pane.read(app).history_view.read(app);
         let handle = history.history_scroll.0.borrow();
@@ -120,7 +121,7 @@ fn scroll(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>, row: Op
 
 /// Park the cache request without completing it, so a real frame is rendered
 /// after state changes but before the replacement graph exists.
-fn hold_rebuild(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>, state: &AppState) {
+fn hold_rebuild(cx: &mut VisualTestContext, view: &Entity<GitCometView>, state: &AppState) {
     cx.update(|window, app| {
         let entity = view.read(app).main_pane.read(app).history_view.clone();
         entity.update(app, |history, cx| {
@@ -139,7 +140,7 @@ fn hold_rebuild(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>, s
     cx.run_until_parked();
 }
 
-fn release_rebuild(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) {
+fn release_rebuild(cx: &mut VisualTestContext, view: &Entity<GitCometView>) {
     cx.update(|_, app| {
         let entity = view.read(app).main_pane.read(app).history_view.clone();
         entity.update(app, |history, cx| {
@@ -331,7 +332,7 @@ fn synthetic_rows_and_deleted_anchors_preserve_the_nearest_surviving_commit(
 }
 
 fn activate_and_check(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     store: &AppStore,
     expected: &(CommitId, Pixels),
@@ -557,7 +558,7 @@ fn signature_demand_follows_the_viewport(cx: &mut gpui::TestAppContext, indexed:
                 && (!indexed || history.indexed.presentation.is_some())
         })
     });
-    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.advance_clock(Duration::from_millis(100));
     wait_until(cx, "initial signature viewport", |_| {
         !store.snapshot().repos[0]
             .history_state
@@ -589,7 +590,7 @@ fn signature_demand_follows_the_viewport(cx: &mut gpui::TestAppContext, indexed:
             scroll(cx, &view, Some(row));
         }
     }
-    cx.executor().advance_clock(Duration::from_millis(99));
+    cx.advance_clock(Duration::from_millis(99));
     cx.run_until_parked();
     assert!(Arc::ptr_eq(
         &first,
@@ -597,7 +598,7 @@ fn signature_demand_follows_the_viewport(cx: &mut gpui::TestAppContext, indexed:
             .history_state
             .signature_targets_for_test()
     ));
-    cx.executor().advance_clock(Duration::from_millis(1));
+    cx.advance_clock(Duration::from_millis(1));
     wait_until(cx, "latest signature viewport", |_| {
         store.snapshot().repos[0]
             .history_state
@@ -635,10 +636,7 @@ fn indexed_signature_demand_is_debounced_and_disabled_without_a_timer(
     signature_demand_follows_the_viewport(cx, true);
 }
 
-fn logical_top(
-    cx: &mut gpui::VisualTestContext,
-    view: &Entity<GitCometView>,
-) -> (usize, f64, usize) {
+fn logical_top(cx: &mut VisualTestContext, view: &Entity<GitCometView>) -> (usize, f64, usize) {
     cx.update(|_, app| {
         let history = view.read(app).main_pane.read(app).history_view.read(app);
         let scroll = history.scroll_interaction.borrow();
@@ -650,7 +648,7 @@ fn logical_top(
 /// Hands `state` to the store and the view, waits until the indexed list has
 /// `total` rows, and returns where it is scrolled to.
 fn refresh_indexed(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     store: &AppStore,
     state: &AppState,
@@ -667,7 +665,7 @@ fn refresh_indexed(
 
 /// Hands `state` to the store and the view while its diff hides History.
 fn refresh_behind_a_diff(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     store: &AppStore,
     state: &AppState,
@@ -683,7 +681,7 @@ fn refresh_behind_a_diff(
 
 /// Publishes `index` in the same frame that first shows `change`.
 fn publish_index_with(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     store: &AppStore,
     mut state: AppState,
@@ -811,12 +809,12 @@ fn a_new_worktree_waits_for_status_and_manual_scrolling_cancels_the_jump(
     cx: &mut gpui::TestAppContext,
 ) {
     let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits(200), None)));
-    let push = |cx: &mut gpui::VisualTestContext, state: &AppState| {
+    let push = |cx: &mut VisualTestContext, state: &AppState| {
         store.replace_snapshot_for_test(Arc::new(state.clone()));
         draw_first_frame_of_tab(cx, &view, state);
     };
     let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
-    let offset = |cx: &mut gpui::VisualTestContext| {
+    let offset = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             history
                 .read(app)
@@ -854,7 +852,7 @@ fn a_new_worktree_waits_for_status_and_manual_scrolling_cancels_the_jump(
                     .bounds()
                     .center()
             });
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: at,
                 delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-340.0))),
                 ..Default::default()
@@ -1001,7 +999,7 @@ fn opening_a_worktree_waits_for_the_branch_tip_even_if_the_filtered_log_starts_e
     tab.branches = Loadable::Loading;
     state.repos.push(tab);
     state.active_repo = Some(id);
-    let push = |cx: &mut gpui::VisualTestContext, state: &AppState| {
+    let push = |cx: &mut VisualTestContext, state: &AppState| {
         store.replace_snapshot_for_test(Arc::new(state.clone()));
         draw_first_frame_of_tab(cx, &view, state);
     };
@@ -1047,7 +1045,7 @@ fn the_previous_authors_first_commit_is_not_head_while_the_log_reloads(
     repo.history_state.retained_log_while_loading = Some(page.clone());
     repo.history_state.log_rev += 1;
     let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
-    let draw = |cx: &mut gpui::VisualTestContext, state: &AppState| {
+    let draw = |cx: &mut VisualTestContext, state: &AppState| {
         store.replace_snapshot_for_test(Arc::new(state.clone()));
         draw_first_frame_of_tab(cx, &view, state);
         wait_until(cx, "first-parent rows", |cx| {
@@ -1338,7 +1336,7 @@ fn a_new_worktree_keeps_new_focus_and_follows_a_changed_tip_while_paging(
     state.repos.push(other);
     state.active_repo = Some(id);
     let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
-    let push = |cx: &mut gpui::VisualTestContext, state: &AppState| {
+    let push = |cx: &mut VisualTestContext, state: &AppState| {
         store.replace_snapshot_for_test(Arc::new(state.clone()));
         draw_first_frame_of_tab(cx, &view, state);
     };
@@ -1544,7 +1542,7 @@ fn indexed_tab_round_trip_reuses_the_presented_graph_without_a_bootstrap_frame(
 
 /// The lane the sidebar fades `repo`'s badges beside.
 fn published_lane(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     repo: RepoId,
 ) -> LaneFocus {
@@ -1560,7 +1558,7 @@ fn published_lane(
 }
 
 /// The repository whose log the history view has built.
-fn shown_log_repo(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) -> Option<RepoId> {
+fn shown_log_repo(cx: &mut VisualTestContext, view: &Entity<GitCometView>) -> Option<RepoId> {
     cx.update(|_, app| {
         let history = view.read(app).main_pane.read(app).history_view.read(app);
         history
@@ -1573,7 +1571,7 @@ fn shown_log_repo(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>)
 /// Switches to `state`'s active tab and draws its first frame, before the
 /// parked log rebuild can run.
 fn draw_first_frame_of_tab(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     state: &AppState,
 ) {
@@ -1625,7 +1623,7 @@ fn three_commit_page() -> Arc<LogPage> {
 }
 
 fn selected_branch(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
 ) -> Option<SharedString> {
     cx.update(|_, app| {
@@ -1687,12 +1685,12 @@ fn a_clean_checkout_highlights_the_selected_row_while_the_graph_rebuilds(
 }
 
 fn for_both_graphs(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     mut state: AppState,
     store: &AppStore,
     index: gitcomet_core::history_index::HistoryIndexHandle,
-    check: impl Fn(&mut gpui::VisualTestContext),
+    check: impl Fn(&mut VisualTestContext),
 ) {
     store.replace_snapshot_for_test(Arc::new(state.clone()));
     ensure_history_cache_for_tests(cx, view, Arc::new(state.clone()));
@@ -2484,7 +2482,7 @@ fn indexed_history_stays_at_the_top_only_when_the_first_row_is_aligned(
         (0, 0.0, 103)
     );
 
-    let check_changes = |cx: &mut gpui::VisualTestContext, state: &mut AppState, row, within| {
+    let check_changes = |cx: &mut VisualTestContext, state: &mut AppState, row, within| {
         state.repos[0].status = modified_status();
         state.repos[0].status_rev += 1;
         assert_eq!(
@@ -2507,7 +2505,7 @@ fn indexed_history_stays_at_the_top_only_when_the_first_row_is_aligned(
     check_changes(cx, &mut state, 0, 0.0);
 
     let bounds = cx.debug_bounds("indexed_history_viewport").unwrap();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-0.25))),
         ..Default::default()
@@ -2579,7 +2577,7 @@ fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
         });
     });
     for _ in 0..25 {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: bounds.center(),
             delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-2000.25))),
             ..Default::default()
@@ -2864,7 +2862,7 @@ fn a_commit_stays_in_place_when_the_worktree_row_at_the_top_goes_away(
     let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits.clone(), None)));
     install_index(&mut state, index);
     let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
-    let mut scan = |cx: &mut gpui::VisualTestContext, found: &[(&str, usize)]| {
+    let mut scan = |cx: &mut VisualTestContext, found: &[(&str, usize)]| {
         let found: Vec<_> = found
             .iter()
             .map(|&(name, head)| (name, commits[head].id.as_ref()))
@@ -2874,7 +2872,7 @@ fn a_commit_stays_in_place_when_the_worktree_row_at_the_top_goes_away(
         let dirty = state.repos[0].worktree_dirty.ready().unwrap();
         cx.update(|_, app| assert!(Arc::ptr_eq(&history.read(app).indexed.worktrees, dirty)));
     };
-    let commit_50 = |cx: &mut gpui::VisualTestContext| {
+    let commit_50 = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let history = history.read(app);
             let scroll = history.scroll_interaction.borrow();
@@ -2996,12 +2994,12 @@ fn indexed_history_skeleton_waits_300ms_and_hydrates_without_a_minimum_dwell(
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("history_skeleton_650").is_none());
-    cx.executor().advance_clock(Duration::from_millis(299));
+    cx.advance_clock(Duration::from_millis(299));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
     assert!(cx.debug_bounds("history_skeleton_650").is_none());
-    cx.executor().advance_clock(Duration::from_millis(1));
+    cx.advance_clock(Duration::from_millis(1));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -3053,7 +3051,7 @@ fn indexed_history_skeleton_waits_300ms_and_hydrates_without_a_minimum_dwell(
     assert_eq!(real.origin.y, placeholder.origin.y);
     assert!(cx.debug_bounds("history_skeleton_650").is_none());
     assert_eq!(logical_top(cx, &view), before);
-    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.advance_clock(Duration::from_secs(2));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -3159,7 +3157,7 @@ fn history_initial_skeleton_is_decorative_and_old_query_timers_are_cancelled(
     store.replace_snapshot_for_test(Arc::new(state.clone()));
     set_history_view_state_for_tests(cx, &view, Arc::new(state.clone()));
     assert!(cx.debug_bounds("history_skeleton_0").is_none());
-    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.advance_clock(Duration::from_millis(300));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -3181,7 +3179,7 @@ fn history_initial_skeleton_is_decorative_and_old_query_timers_are_cancelled(
         cx.debug_bounds("history_skeleton_0").is_none(),
         "a new query starts its own grace period"
     );
-    cx.executor().advance_clock(Duration::from_millis(299));
+    cx.advance_clock(Duration::from_millis(299));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -3195,7 +3193,7 @@ fn history_initial_skeleton_is_decorative_and_old_query_timers_are_cancelled(
     state.repos[0].history_state.log_rev += 1;
     store.replace_snapshot_for_test(Arc::new(state.clone()));
     set_history_view_state_for_tests(cx, &view, Arc::new(state));
-    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.advance_clock(Duration::from_secs(2));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -3220,7 +3218,7 @@ fn graph_column_width_holds_through_bootstrap_and_indexed_publish(cx: &mut gpui:
             next_cursor: None,
         }),
     );
-    let graph_width = |cx: &mut gpui::VisualTestContext| {
+    let graph_width = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             view.read(app)
                 .main_pane
@@ -3525,7 +3523,7 @@ fn indexed_signature_tooltip_is_retracted(
         )
     });
     match change {
-        IndexedSignatureTooltipChange::Wheel => cx.simulate_event(gpui::ScrollWheelEvent {
+        IndexedSignatureTooltipChange::Wheel => cx.simulate_event(gpui::ScrollEvent {
             position: hover,
             delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-1000.0))),
             ..Default::default()
@@ -3750,7 +3748,7 @@ fn indexed_history_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
     for frame in 0..100 {
         let _capture = history_perf::capture();
         let started = Instant::now();
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: bounds.center(),
             delta: gpui::ScrollDelta::Pixels(point(
                 px(0.0),
@@ -3903,7 +3901,7 @@ fn indexed_history_rows_tile_without_gaps_at_a_fractional_row_height(
         cx.update(|window, _| window.set_scale_factor(scale));
         for delta in [-7.3, -50.6, -404.37] {
             let bounds = cx.debug_bounds("indexed_history_viewport").unwrap();
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: bounds.center(),
                 delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(delta))),
                 ..Default::default()
@@ -3951,7 +3949,7 @@ fn indexed_history_drops_the_labels_of_a_hidden_remote(cx: &mut gpui::TestAppCon
     ));
     state.repos[0].remote_branches_rev += 1;
     install_index(&mut state, index);
-    let labels = |cx: &mut gpui::VisualTestContext| {
+    let labels = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let history = view.read(app).main_pane.read(app).history_view.read(app);
             history

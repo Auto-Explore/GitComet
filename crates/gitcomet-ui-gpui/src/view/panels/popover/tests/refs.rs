@@ -2,8 +2,9 @@ use super::branch::{create_tracking_store, wait_until};
 use super::*;
 use gitcomet_core::domain::Upstream;
 use gitcomet_state::msg::BranchOp;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
-fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click_debug_selector(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector} in debug bounds"))
@@ -479,8 +480,8 @@ fn tag_ref_menu_requests_remote_tags_when_not_loaded(cx: &mut gpui::TestAppConte
     }));
 
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -514,8 +515,8 @@ fn create_tag_prompt_escape_cancels(cx: &mut gpui::TestAppContext) {
     let (store, events, repo, _workdir) = create_tracking_store("create-tag-escape");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -560,8 +561,8 @@ fn create_tag_prompt_renders_shortcut_hints_and_separators(cx: &mut gpui::TestAp
     let (store, events, _repo, _workdir) = create_tracking_store("create-tag-shortcuts");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -601,8 +602,8 @@ fn create_tag_prompt_cancel_button_closes(cx: &mut gpui::TestAppContext) {
     let (store, events, repo, _workdir) = create_tracking_store("create-tag-cancel-click");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -648,8 +649,8 @@ fn create_tag_prompt_create_button_click_creates_and_closes(cx: &mut gpui::TestA
     let (store, events, repo, _workdir) = create_tracking_store("create-tag-create-click");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -709,8 +710,8 @@ fn create_tag_prompt_create_button_click_with_empty_input_does_not_close_or_crea
     let (store, events, repo, _workdir) = create_tracking_store("create-tag-empty-click");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -758,8 +759,8 @@ fn create_tag_prompt_enter_creates_and_closes(cx: &mut gpui::TestAppContext) {
     let (store, events, repo, _workdir) = create_tracking_store("create-tag-enter");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         app.bind_keys([gpui::KeyBinding::new(
@@ -840,8 +841,8 @@ fn create_tag_prompt_enter_with_empty_input_does_not_close_or_create(
     let (store, events, repo, _workdir) = create_tracking_store("create-tag-empty-enter");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         app.bind_keys([gpui::KeyBinding::new(
@@ -1554,7 +1555,7 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
     // click path never does.
     let host = cx.update(|_window, app| view.read(app).popover_host.clone());
 
-    let pin_entry = |cx: &mut gpui::VisualTestContext, target: BranchMenuTarget| {
+    let pin_entry = |cx: &mut VisualTestContext, target: BranchMenuTarget| {
         cx.update(|_window, app| {
             let model = host
                 .update(app, |host, cx| {
@@ -2401,7 +2402,7 @@ fn pull_menu_disables_every_pull_mode_without_an_upstream(cx: &mut gpui::TestApp
         std::process::id()
     ));
 
-    let pull_entries = |cx: &mut gpui::VisualTestContext,
+    let pull_entries = |cx: &mut VisualTestContext,
                         upstream: Option<gitcomet_core::domain::Upstream>|
      -> Vec<(String, bool, Option<String>)> {
         cx.update(|_window, app| {
@@ -2495,7 +2496,7 @@ fn pull_menu_disables_every_pull_mode_without_an_upstream(cx: &mut gpui::TestApp
             .collect()
     };
     // The command palette's Pull row, which shares the toolbar button's reason.
-    let palette_pull_reason = |cx: &mut gpui::VisualTestContext| {
+    let palette_pull_reason = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let context = view.read(app).command_palette_context(app);
             let entry = crate::view::command_palette::COMMANDS

@@ -1,5 +1,5 @@
 use super::*;
-use gpui::context::AppContextEntity as _;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[test]
 fn selected_gpu_specs_cover_hardware_software_missing_and_partial() {
@@ -12,18 +12,15 @@ fn selected_gpu_specs_cover_hardware_software_missing_and_partial() {
                 driver_name: "".into(),
                 driver_info: "driver version".into(),
             }),
-            Some("Vulkan".into()),
         );
         assert_eq!(details.rendering, rendering);
         assert_eq!(details.device_name.as_deref(), Some("selected device"));
         assert_eq!(details.driver_name, None);
         assert_eq!(details.driver_info.as_deref(), Some("driver version"));
-        assert_eq!(details.backend.as_deref(), Some("Vulkan"));
     }
-    let unavailable = graphics_details(None, None, Some("Metal".into()));
+    let unavailable = graphics_details(None, None);
     assert_eq!(unavailable.rendering, Rendering::Unavailable);
     assert_eq!(unavailable.device_name, None);
-    assert_eq!(unavailable.backend.as_deref(), Some("Metal"));
 }
 
 #[test]
@@ -79,24 +76,19 @@ impl gpui::Render for Probe {
 
 #[gpui::test]
 fn refresh_keeps_each_live_window_and_removes_closed_windows(cx: &mut gpui::TestAppContext) {
-    let (_, cx) = cx.add_window_view(|window, cx| {
+    let (_, cx) = cx.open_view(|window, cx| {
         track_window(window, cx);
         Probe
     });
-    let second = cx.update(|_, cx| {
-        cx.open_window(Default::default(), |window, cx| {
-            cx.new(|cx| {
-                track_window(window, cx);
-                Probe
-            })
-        })
-        .unwrap()
+    let second = cx.app_context().add_window(|window, cx| {
+        track_window(window, cx);
+        Probe
     });
     cx.run_until_parked();
     cx.update(|window, cx| {
         refresh_current(window, cx);
         assert_eq!(
-            cx.try_read_global::<Environment>()
+            cx.try_global::<Environment>()
                 .expect("Environment global")
                 .0
                 .graphics
@@ -110,7 +102,7 @@ fn refresh_keeps_each_live_window_and_removes_closed_windows(cx: &mut gpui::Test
     cx.run_until_parked();
     cx.update(|_, cx| {
         assert_eq!(
-            cx.try_read_global::<Environment>()
+            cx.try_global::<Environment>()
                 .expect("Environment global")
                 .0
                 .graphics

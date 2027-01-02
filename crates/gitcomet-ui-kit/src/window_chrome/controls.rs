@@ -64,7 +64,7 @@ impl Default for AppWindowControls {
 }
 
 pub fn current(cx: &App) -> AppWindowControls {
-    cx.try_read_global::<AppWindowControls>()
+    cx.try_global::<AppWindowControls>()
         .copied()
         .unwrap_or_default()
 }

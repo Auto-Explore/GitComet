@@ -87,7 +87,7 @@ fn first_face(ui_family: Option<&str>) -> &'static [u8] {
 }
 
 pub fn register_ui_face(ui_family: Option<&str>, cx: &mut App) -> Result<()> {
-    if cx.try_read_global::<DeferredFonts>().is_some() {
+    if cx.try_global::<DeferredFonts>().is_some() {
         return Ok(());
     }
     let first = first_face(ui_family);
@@ -100,12 +100,19 @@ pub fn register_ui_face(ui_family: Option<&str>, cx: &mut App) -> Result<()> {
 }
 
 pub fn has_deferred_fonts(cx: &App) -> bool {
-    cx.try_read_global::<DeferredFonts>()
+    cx.try_global::<DeferredFonts>()
         .is_some_and(|pending| !pending.0.is_empty())
 }
 
 pub fn register_after_first_frame(cx: &mut App) -> Result<()> {
-    let Some(pending) = cx.try_read_global::<DeferredFonts>() else {
+    register_deferred(cx, add_fonts)
+}
+
+fn register_deferred(
+    cx: &mut App,
+    add_fonts: impl FnOnce(&[&'static [u8]], &mut App) -> Result<()>,
+) -> Result<()> {
+    let Some(pending) = cx.try_global::<DeferredFonts>() else {
         return Ok(());
     };
     if pending.0.is_empty() {
@@ -144,13 +151,16 @@ mod tests {
         cx.update(|app| {
             register_after_first_frame(app).unwrap();
             let mut resolved = std::collections::HashMap::new();
-            for family in [
-                LILEX_FONT_FAMILY,
-                IBM_PLEX_SANS_FONT_FAMILY,
-                FIRA_CODE_FONT_FAMILY,
+            // Fira Code has no italics, and GPUI does not slant the upright
+            // face on Linux.
+            let both = [FontStyle::Normal, FontStyle::Italic].as_slice();
+            for (family, styles) in [
+                (LILEX_FONT_FAMILY, both),
+                (IBM_PLEX_SANS_FONT_FAMILY, both),
+                (FIRA_CODE_FONT_FAMILY, &[FontStyle::Normal]),
             ] {
                 for weight in [FontWeight::NORMAL, FontWeight::SEMIBOLD, FontWeight::BOLD] {
-                    for style in [FontStyle::Normal, FontStyle::Italic] {
+                    for &style in styles {
                         let font = gpui::Font {
                             weight,
                             style,
@@ -174,7 +184,7 @@ mod tests {
         cx.update(|cx| {
             register_ui_face(Some("Fira Code"), cx).unwrap();
             let pending = &cx
-                .try_read_global::<DeferredFonts>()
+                .try_global::<DeferredFonts>()
                 .expect("DeferredFonts global")
                 .0;
             assert_eq!(pending.len(), ui_font_bytes().count() - 1);
@@ -185,7 +195,7 @@ mod tests {
             );
             register_ui_face(Some("Lilex"), cx).unwrap();
             assert_eq!(
-                cx.try_read_global::<DeferredFonts>()
+                cx.try_global::<DeferredFonts>()
                     .expect("DeferredFonts global")
                     .0
                     .len(),
@@ -205,16 +215,19 @@ mod tests {
         crate::test_support::use_real_text_backend_with_startup_font(cx);
         cx.update(|cx| {
             let first = FontGeneration::current();
-            crate::globals::set(cx, DeferredFonts(vec![b"invalid font"]));
-            assert!(register_after_first_frame(cx).is_err());
+            let pending = [gitcomet_fonts::LILEX_REGULAR_BYTES];
+            crate::globals::set(cx, DeferredFonts(pending.to_vec()));
+            // Not every text system reports a font it cannot read.
+            let refuse =
+                |_: &[&[u8]], _: &mut App| Err(std::io::Error::other("unreadable font").into());
+            register_deferred(cx, refuse).unwrap_err();
             assert_eq!(
-                cx.try_read_global::<DeferredFonts>()
+                cx.try_global::<DeferredFonts>()
                     .expect("DeferredFonts global")
                     .0,
-                [b"invalid font".as_slice()]
+                pending
             );
             assert_eq!(FontGeneration::current(), first);
-            crate::globals::set(cx, DeferredFonts(vec![gitcomet_fonts::LILEX_REGULAR_BYTES]));
             register_after_first_frame(cx).unwrap();
             let registered = FontGeneration::current();
             assert_ne!(registered, first);

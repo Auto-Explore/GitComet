@@ -205,6 +205,7 @@ impl Render for SettingsWindowView {
 
 impl SettingsWindowView {
     fn sync_appearance(&mut self, window: &Window, cx: &mut gpui::Context<Self>) -> AppTheme {
+        crate::kit::current_window::enter(window, cx);
         let metrics = crate::appearance::current(cx);
         if self.appearance_metrics != metrics {
             self.appearance_metrics = metrics;

@@ -1,6 +1,7 @@
 use super::*;
 use gitcomet_core::domain::{CommitId, RepoSpec};
 use gitcomet_state::model::{AppState, AutoFetchStatus, Loadable, RepoState};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn diff_mode_controls_follow_the_pane_when_the_preference_differs(cx: &mut gpui::TestAppContext) {
@@ -98,7 +99,7 @@ fn a_hosted_pane_offers_scrolling_through_all_files_only_while_it_follows_a_list
         (pane, list)
     });
     cx.run_until_parked();
-    let offers = |cx: &mut gpui::VisualTestContext| {
+    let offers = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let renderer = pane
                 .view()

@@ -809,14 +809,6 @@ struct HostedOverLayer {
     views: Vec<OverView>,
 }
 
-impl IntoElement for HostedOverLayer {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for HostedOverLayer {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -858,10 +850,7 @@ impl Element for HostedOverLayer {
         // The pitch the list laid its rows out at this frame.
         let pitch = list_row_pitch(&self.scroll, self.list_rows).unwrap_or(self.row_height);
         let (pane_id, start) = (self.pane_id, self.start);
-        let mask = gpui::ContentMask {
-            bounds,
-            ..Default::default()
-        };
+        let mask = gpui::ContentMask { bounds };
         window.with_content_mask(Some(mask), |window| {
             for view in &mut self.views {
                 let line_top = origin + pitch * view.rows.0 as f32;
@@ -919,10 +908,7 @@ impl Element for HostedOverLayer {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let mask = gpui::ContentMask {
-            bounds,
-            ..Default::default()
-        };
+        let mask = gpui::ContentMask { bounds };
         window.with_content_mask(Some(mask), |window| {
             for element in self
                 .views
@@ -950,14 +936,6 @@ fn hosted_region(side: Option<DiffLineSide>) -> DiffTextRegion {
 struct HostedLineEndSlot {
     end: Rc<HostedLineEnd>,
     views: AnyElement,
-}
-
-impl IntoElement for HostedLineEndSlot {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for HostedLineEndSlot {

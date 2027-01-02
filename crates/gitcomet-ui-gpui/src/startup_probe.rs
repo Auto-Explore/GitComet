@@ -138,8 +138,7 @@ pub(crate) fn record_first_presentation(cx: &mut gpui::App) {
             &FIRST_INTERACTIVE_EMITTED,
         );
         if should_exit_after_first_interactive() {
-            crate::app::mark_clean_shutdown_requested(cx);
-            cx.quit();
+            crate::app::quit(cx);
         }
     }
 }

@@ -285,6 +285,7 @@ pub fn progress_bar(
 #[cfg(test)]
 mod progress_bar_tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
 
     struct Bars {
         theme: AppTheme,
@@ -322,7 +323,7 @@ mod progress_bar_tests {
     #[gpui::test]
     fn progress_bars_fill_their_fraction_of_the_track(cx: &mut gpui::TestAppContext) {
         let theme = AppTheme::gitcomet_dark();
-        let (_view, cx) = cx.add_window_view(|_, _| Bars { theme });
+        let (_view, cx) = cx.open_view(|_, _| Bars { theme });
         crate::test_support::redraw(cx);
         let fill: gpui::Background = theme.colors.accent.solid.into();
         // Painted quads are in device pixels; layout bounds are logical.
@@ -332,8 +333,7 @@ mod progress_bar_tests {
                 let bounds = cx.debug_bounds(selector).unwrap();
                 cx.update(|window, _| {
                     let scale = window.scale_factor();
-                    window
-                        .painted_quads()
+                    crate::test_support::painted_quads(window)
                         .into_iter()
                         .filter(|quad| {
                             let top = quad.bounds.origin.y.0 / scale;

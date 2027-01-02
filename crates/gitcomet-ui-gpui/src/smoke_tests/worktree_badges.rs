@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn branch_worktree_badge_precedes_the_actions_button_and_right_click_opens_the_branch_menu(
@@ -203,7 +204,7 @@ fn worktree_row_is_one_line_from_its_icon_to_its_activity_time(cx: &mut gpui::Te
     let row_selector = Box::leak(format!("worktree_row_{}_{}", repo_id.0, row_ix).into_boxed_str());
 
     sync_view_for_tests(cx, &view);
-    let bounds = |cx: &mut gpui::VisualTestContext, name: &'static str| {
+    let bounds = |cx: &mut VisualTestContext, name: &'static str| {
         cx.debug_bounds(debug_selector(name, row_ix))
             .unwrap_or_else(|| panic!("expected {name} bounds"))
     };

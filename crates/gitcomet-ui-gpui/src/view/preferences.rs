@@ -17,7 +17,7 @@ gitcomet_ui_kit::global_state!(FileListDefaults);
 
 impl FileListDefaults {
     pub(in crate::view) fn current(cx: &App) -> Self {
-        cx.try_read_global::<Self>().copied().unwrap_or_default()
+        cx.try_global::<Self>().copied().unwrap_or_default()
     }
     pub(in crate::view) fn set(
         layout: FileListLayout,

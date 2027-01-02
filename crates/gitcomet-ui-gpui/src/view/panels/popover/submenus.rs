@@ -9,8 +9,8 @@ use crate::ui_scale;
 use context_menu::RowExtents;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, MouseMoveEvent, Pixels, ScrollHandle, ScrollWheelEvent, SharedString,
-    Window, div, point, px,
+    AnyElement, Bounds, MouseMoveEvent, Pixels, ScrollEvent, ScrollHandle, SharedString, Window,
+    div, point, px,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -21,6 +21,8 @@ pub(super) struct Submenus {
     pub(super) root: Option<Rc<ContextMenuModel>>,
     panels: Vec<Panel>,
     pending: Option<PendingHover>,
+    /// The row under the pointer, and its tooltip if it has one.
+    hovered: Option<(usize, usize)>,
     tooltip: Option<RowTooltip>,
     selection_lost: bool,
 }
@@ -56,7 +58,7 @@ fn submenu_width(model: &ContextMenuModel, window: &Window, scale: ui_scale::UiS
         let run = style.to_run(text.len());
         window
             .text_system()
-            .shape_line(text, scale.ui_text(14.), &[run])
+            .shape_line(text, scale.ui_text(14.), &[run], None)
             .width
             .ceil()
     };
@@ -98,6 +100,7 @@ impl Submenus {
         self.root = None;
         self.panels.clear();
         self.pending = None;
+        self.hovered = None;
         self.tooltip = None;
         self.selection_lost = false;
     }
@@ -294,36 +297,86 @@ impl PopoverHost {
         cx.notify();
     }
 
+    /// Replaces the tooltip of a row whose text changed while the pointer
+    /// rested on it, as when a refresh changes what the row can do.
+    pub(super) fn refresh_menu_row_tooltip(
+        &self,
+        depth: usize,
+        ix: usize,
+        text: Option<&SharedString>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.submenus.hovered != Some((depth, ix))
+            || self.submenus.tooltip.as_ref().map(|shown| &shown.text) == text
+        {
+            return;
+        }
+        let (view, text) = (cx.weak_entity(), text.cloned());
+        cx.defer(move |cx| {
+            let _ = view.update(cx, |this, cx| {
+                if this.submenus.hovered == Some((depth, ix)) {
+                    this.show_menu_row_tooltip(depth, ix, text, cx);
+                }
+            });
+        });
+    }
+
     pub(super) fn menu_row_hover_changed(
         &mut self,
         depth: usize,
         ix: usize,
-        hovered: &Option<Option<SharedString>>,
+        hovered: bool,
+        text: Option<SharedString>,
         window: &Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if hovered.is_none() {
+        if hovered {
+            self.submenus.hovered = Some((depth, ix));
+        } else {
+            self.submenus.hovered.take_if(|row| *row == (depth, ix));
             self.submenus.leave(depth, ix);
         }
-        if let Some(Some(text)) = hovered {
+        if hovered {
+            if text.is_some() {
+                let _ = self.tooltip_host.update(cx, |host, cx| {
+                    host.on_mouse_moved(window.mouse_position(), cx);
+                });
+            }
+            self.show_menu_row_tooltip(depth, ix, text, cx);
+        } else if let Some(previous) = self
+            .submenus
+            .tooltip
+            .take_if(|previous| (previous.depth, previous.ix) == (depth, ix))
+        {
+            self.clear_menu_row_tooltip(&previous.text, cx);
+        }
+    }
+
+    fn show_menu_row_tooltip(
+        &mut self,
+        depth: usize,
+        ix: usize,
+        text: Option<SharedString>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(text) = text {
             self.submenus.tooltip = Some(RowTooltip {
                 depth,
                 ix,
                 text: text.clone(),
             });
             let _ = self.tooltip_host.update(cx, |host, cx| {
-                host.on_mouse_moved(window.mouse_position(), cx);
-                host.set_tooltip_text_if_changed(Some(text.clone()), cx);
+                host.set_tooltip_text_if_changed(Some(text), cx);
             });
-        } else if let Some(previous) = self
-            .submenus
-            .tooltip
-            .take_if(|previous| hovered.is_some() || (previous.depth, previous.ix) == (depth, ix))
-        {
-            let _ = self.tooltip_host.update(cx, |host, cx| {
-                host.clear_tooltip_if_matches(&previous.text, cx)
-            });
+        } else if let Some(previous) = self.submenus.tooltip.take() {
+            self.clear_menu_row_tooltip(&previous.text, cx);
         }
+    }
+
+    fn clear_menu_row_tooltip(&self, text: &SharedString, cx: &mut gpui::Context<Self>) {
+        let _ = self
+            .tooltip_host
+            .update(cx, |host, cx| host.clear_tooltip_if_matches(text, cx));
     }
 
     pub(super) fn hover_menu_row(
@@ -625,7 +678,7 @@ impl PopoverHost {
                     .max_h(max_height)
                     .track_scroll(scroll)
                     .overflow_y_scroll()
-                    .on_scroll_wheel(cx.listener(move |this, _: &ScrollWheelEvent, _, cx| {
+                    .on_scroll(cx.listener(move |this, _: &ScrollEvent, _, cx| {
                         this.submenus.panels.truncate(depth);
                         this.submenus.pending = None;
                         cx.notify();

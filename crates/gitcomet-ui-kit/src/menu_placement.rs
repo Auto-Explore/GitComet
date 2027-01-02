@@ -387,14 +387,6 @@ impl Element for MenuPlacementElement {
     }
 }
 
-impl IntoElement for MenuPlacementElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 /// The scroll distance (0 at the top, `max` at the bottom) that fully reveals
 /// the row `top..bottom` of a viewport `viewport_h` tall, moving as little as
 /// possible. `edge` is the height of the scroll arrows, which cover content at

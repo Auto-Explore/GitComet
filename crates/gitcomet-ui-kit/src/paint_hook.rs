@@ -1,13 +1,47 @@
-//! A zero-size element that runs a hook from `paint`.
+//! Unseen elements that run a hook in every frame that draws them.
 //!
 //! Listeners an element registers on itself are gated on its hitbox. A hook
 //! painted this way registers window-level ones instead, so a drag keeps
 //! tracking after the pointer leaves the element that started it.
 
 use gpui::{
-    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
-    Pixels, Style, Window, px,
+    App, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
+    IntoElement, LayoutId, Pixels, Style, Styled as _, Window, px,
 };
+
+/// A child that tells `hook` the bounds of the element it is put in, from
+/// inside that element's id.
+pub fn on_prepaint(
+    hook: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    gpui::canvas(hook, |_, (), _, _| {}).absolute().inset_0()
+}
+
+/// A child that runs `hook` as it is painted, with the bounds of the element
+/// it is put in: the time to register window-level listeners.
+pub fn on_paint(
+    hook: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        |bounds, (), window, cx| hook(bounds, window, cx),
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// [`on_paint`] with a hitbox over the element it is put in, for listeners
+/// that also hear the events it is not hovered for.
+pub fn on_paint_hitbox(
+    hook: impl FnOnce(Hitbox, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    gpui::canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        |_, hitbox, window, cx| hook(hitbox, window, cx),
+    )
+    .absolute()
+    .inset_0()
+}
 
 /// What a [`PaintHookElement`] runs in every frame it is painted in.
 pub trait PaintHook: 'static {
@@ -16,14 +50,6 @@ pub trait PaintHook: 'static {
 
 /// Takes no space and paints nothing; it only runs its hook.
 pub struct PaintHookElement<H>(pub H);
-
-impl<H: PaintHook> IntoElement for PaintHookElement<H> {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
 
 impl<H: PaintHook> Element for PaintHookElement<H> {
     type RequestLayoutState = ();

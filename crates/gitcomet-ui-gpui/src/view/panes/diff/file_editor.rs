@@ -26,7 +26,6 @@ use crate::view::documents::text::{
 };
 use gitcomet_core::filesystem::{DiskVersion, DocumentIdentity};
 use gitcomet_core::text_format::{FormatSource, SideKind, SideTextFormat};
-use palette::IntoColor;
 use rustc_hash::FxHasher;
 use std::path::{Path, PathBuf};
 
@@ -1934,18 +1933,12 @@ impl DiffRenderer {
                     .colors
                     .editor
                     .occurrence_highlight_background
-                    .into_color(),
+                    .into(),
             ),
             ..Default::default()
         };
         let pair_style = gpui::HighlightStyle {
-            background_color: Some(
-                self.theme
-                    .colors
-                    .editor
-                    .bracket_match_background
-                    .into_color(),
-            ),
+            background_color: Some(self.theme.colors.editor.bracket_match_background.into()),
             ..Default::default()
         };
         let provider = HighlightProvider::with_pending(

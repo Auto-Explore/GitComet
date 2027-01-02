@@ -1,5 +1,5 @@
 use super::*;
-use palette::IntoColor;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn razor_view_prepared_diff_preserves_styles_in_inline_and_split(cx: &mut gpui::TestAppContext) {
@@ -134,7 +134,7 @@ fn assert_razor_prepared_diff_styles(cx: &mut gpui::TestAppContext, filename: &s
                         .find(|(range, _)| range.contains(&offset));
                     assert_eq!(
                         actual.and_then(|(_, style)| style.color),
-                        Some(color.into_color()),
+                        Some(color.into()),
                         "{filename}: {mode:?} lost {token:?} in {:?}",
                         styled.text
                     );
@@ -467,7 +467,7 @@ fn yaml_commit_file_diff_keeps_consistent_highlighting_for_added_paths_and_keys(
     }
 
     fn draw_rows_for_visible_indices(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         visible_indices: &[usize],
     ) {
@@ -1541,7 +1541,7 @@ fn diff_cog_italic_comments_restyles_the_open_diff(cx: &mut gpui::TestAppContext
         old_text,
         &new_text,
     );
-    let wait_for_comments = |cx: &mut gpui::VisualTestContext, expected: gpui::FontStyle| {
+    let wait_for_comments = |cx: &mut VisualTestContext, expected: gpui::FontStyle| {
         wait_for_main_pane_condition(
             cx,
             &view,

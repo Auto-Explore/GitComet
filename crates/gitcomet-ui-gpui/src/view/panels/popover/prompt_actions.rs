@@ -792,7 +792,7 @@ impl PopoverHost {
                         .max_h(layout.content_max_h)
                         .track_scroll(&self.context_menu_scroll)
                         .overflow_y_scroll()
-                        .on_scroll_wheel(cx.listener(|this, _e: &ScrollWheelEvent, _w, _cx| {
+                        .on_scroll(cx.listener(|this, _e: &ScrollEvent, _w, _cx| {
                             this.latch_context_menu_placement();
                         })),
                 )

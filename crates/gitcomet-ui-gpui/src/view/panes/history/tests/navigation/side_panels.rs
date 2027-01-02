@@ -1,7 +1,8 @@
 use super::{
     MainStop, mount_navigation, prepare_commit_files, sync_view_with_store, wait_for_store,
 };
-use gpui::{MouseButton, VisualTestContext, point, px, size};
+use gitcomet_ui_kit::test_support::VisualTestContext;
+use gpui::{MouseButton, point, px, size};
 
 fn horizontal_order(cx: &mut VisualTestContext, expected: &[&'static str]) {
     let mut previous = px(0.);

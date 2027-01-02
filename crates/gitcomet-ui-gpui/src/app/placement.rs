@@ -4,29 +4,90 @@ use super::*;
 #[cfg(target_os = "linux")]
 use crate::linux_gui_env::LinuxDisplay;
 
+type WaitingWork = Box<dyn FnOnce(&mut App)>;
+
+/// Windows asked for that do not exist yet. GPUI creates a window after the
+/// update that asks for it, so until then nothing can find it.
+#[derive(Default)]
+struct OpeningWindows {
+    count: usize,
+    /// What waits for them, in the order it was asked for.
+    waiting: Vec<WaitingWork>,
+}
+gitcomet_ui_kit::global_state!(OpeningWindows);
+
+pub(crate) fn windows_are_opening(cx: &App) -> bool {
+    cx.try_global::<OpeningWindows>()
+        .is_some_and(|opening| opening.count > 0)
+}
+
+/// Runs `work` as soon as no window is being opened: at once, or after the
+/// windows on their way exist. What reuses an open window or opens one goes
+/// through here, so that two requests in a row do not open two.
+pub(crate) fn when_windows_are_open(cx: &mut App, work: impl FnOnce(&mut App) + 'static) {
+    if windows_are_opening(cx) {
+        gitcomet_ui_kit::globals::update_default::<OpeningWindows, _>(cx, |opening| {
+            opening.waiting.push(Box::new(work));
+        });
+    } else {
+        work(cx);
+    }
+}
+
+/// Opens a window and then hands it to `opened`.
+///
 /// WSLg needs the normal X11 window mapped before a maximize or fullscreen
 /// request. GPUI normally sends that request during creation, when WSLg
 /// still has a temporary origin of (0, 0) for the restore rectangle.
 pub(crate) fn open_placed_window<V: gpui::Render + 'static>(
     cx: &mut App,
     options: WindowOptions,
-    build: impl FnOnce(&mut Window, &mut App) -> gpui::Entity<V>,
-) -> anyhow::Result<gpui::WindowHandle<V>> {
+    build: impl FnOnce(&mut Window, &mut App) -> gpui::Entity<V> + 'static,
+    opened: impl FnOnce(anyhow::Result<gpui::WindowHandle<V>>, &mut App) + 'static,
+) {
     #[cfg(target_os = "linux")]
-    if let Some(state @ (WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds))) =
-        options.window_bounds
-        && LinuxDisplay::current() == Some(LinuxDisplay::WslgX11)
-    {
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            ..options
-        };
-        return cx.open_window(options, |window, cx| {
+    let (options, restored) = match options.window_bounds {
+        Some(state @ (WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds)))
+            if LinuxDisplay::current() == Some(LinuxDisplay::WslgX11) =>
+        {
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..options
+            };
+            (options, Some(state))
+        }
+        _ => (options, None),
+    };
+    let opening = cx.open_window(options, move |window, cx| {
+        #[cfg(target_os = "linux")]
+        if let Some(state) = restored {
             restore_after_x11_map(window, state, 10);
-            build(window, cx)
+        }
+        gitcomet_ui_kit::current_window::enter(window, cx);
+        build(window, cx)
+    });
+    gitcomet_ui_kit::globals::update_default::<OpeningWindows, _>(cx, |opening| {
+        opening.count += 1;
+    });
+    cx.spawn(async move |cx| {
+        let window = opening.await;
+        cx.update(|cx| {
+            opened(window, cx);
+            let waiting =
+                gitcomet_ui_kit::globals::update_default::<OpeningWindows, _>(cx, |opening| {
+                    opening.count -= 1;
+                    match opening.count {
+                        0 => std::mem::take(&mut opening.waiting),
+                        _ => Vec::new(),
+                    }
+                });
+            // One of these may open a window that the ones after it wait for.
+            for work in waiting {
+                when_windows_are_open(cx, work);
+            }
         });
-    }
-    cx.open_window(options, build)
+    })
+    .detach();
 }
 
 #[cfg(target_os = "linux")]

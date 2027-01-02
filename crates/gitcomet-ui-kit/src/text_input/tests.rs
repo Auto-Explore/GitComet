@@ -3,7 +3,7 @@ use super::shaping::*;
 use super::state::*;
 use super::wrap::*;
 use super::*;
-use crate::text_layout::TextLayoutExt as _;
+use crate::test_support::{TestWindows as _, VisualTestContext};
 
 mod chrome;
 mod commit_message;
@@ -17,11 +17,9 @@ mod line_starts;
 mod scrolling;
 mod selection_ime;
 
-fn multiline_input(
-    cx: &mut gpui::TestAppContext,
-) -> (Entity<TextInput>, &mut gpui::VisualTestContext) {
-    cx.add_window_view(|window, cx| {
-        window.activate();
+fn multiline_input(cx: &mut gpui::TestAppContext) -> (Entity<TextInput>, &mut VisualTestContext) {
+    cx.open_view(|window, cx| {
+        window.activate_window();
         let input = TextInput::new(
             TextInputOptions {
                 multiline: true,

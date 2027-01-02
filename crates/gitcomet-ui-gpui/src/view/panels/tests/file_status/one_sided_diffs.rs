@@ -8,12 +8,13 @@ use gitcomet_core::domain::{
     DiffTarget, FileDiffImage, FileStatusKind,
 };
 use gitcomet_state::model::{Loadable, RangeSelection, RepoId, RepoState};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn open_view(
     cx: &mut gpui::TestAppContext,
 ) -> (
     gpui::Entity<super::super::super::GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     super::super::super::GitCometView::open_test_window(cx, store, events)
@@ -89,7 +90,7 @@ fn seed_preview_text(
 }
 
 fn push_repo(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: RepoId,
     seed: impl FnOnce(&mut RepoState),
@@ -106,7 +107,7 @@ fn push_repo(
 }
 
 fn wait_for_preview_text(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     display_path: std::path::PathBuf,
     text: &'static str,
@@ -133,7 +134,7 @@ fn wait_for_preview_text(
 }
 
 fn assert_single_canvas(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) {
     cx.update(|_window, app| {
@@ -146,10 +147,7 @@ fn assert_single_canvas(
     }
 }
 
-fn set_split(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<super::super::super::GitCometView>,
-) {
+fn set_split(cx: &mut VisualTestContext, view: &gpui::Entity<super::super::super::GitCometView>) {
     cx.update(|_window, app| {
         view.read(app)
             .diff_renderer
@@ -418,7 +416,7 @@ fn added_svg_code_view_shows_only_its_new_side(cx: &mut gpui::TestAppContext) {
 }
 
 fn show_commit_image(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: RepoId,
     kind: FileStatusKind,

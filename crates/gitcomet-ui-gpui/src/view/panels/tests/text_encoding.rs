@@ -6,6 +6,7 @@ use super::*;
 use gitcomet_core::text_format::{
     EncodingAttr, FormatSource, TextAttributes, TextEncoding, TextOverride,
 };
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::path::PathBuf;
 
 const FILE: &str = "menu.txt";
@@ -57,7 +58,7 @@ fn file_state_for_path(
 }
 
 fn show(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     state: Arc<AppState>,
     edit: bool,
@@ -81,7 +82,7 @@ fn open_window(
     cx: &mut gpui::TestAppContext,
 ) -> (
     gpui::Entity<super::super::GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     super::super::GitCometView::open_test_window(cx, store, events)
@@ -181,7 +182,9 @@ fn whole_file_diagram_previews_use_decoded_utf16_and_legacy_text(cx: &mut gpui::
                     });
             });
             assert_eq!(
-                cx.update(|_, app| app.read_from_clipboard().and_then(|item| item.text())),
+                cx.update(|_, app| app
+                    .read_clipboard(gpui::ClipboardKind::Standard)
+                    .and_then(|item| item.text())),
                 Some(source.to_string()),
                 "{path}"
             );
@@ -306,7 +309,6 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
     use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
     use gitcomet_core::domain::{DiffArea, FileConflictKind, FileStatusKind};
     use gitcomet_core::text_format::SideKind;
-    let (view, cx) = open_window(cx);
     let repo_id = gitcomet_state::model::RepoId(9520);
     for (original, encoding) in [
         (b"caf\xe9\n".as_slice(), TextEncoding::WINDOWS_1252),
@@ -316,6 +318,9 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             TextEncoding::from_label("shift_jis").unwrap(),
         ),
     ] {
+        // An app quits once, so each case runs in its own.
+        let mut app = cx.new_app();
+        let (view, cx) = open_window(&mut app);
         let (base, _) = ConflictPayload::decode(
             Some(Arc::from(original)),
             None,
@@ -395,6 +400,7 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
                 });
         });
         wait_for_conflict_save(cx, &view);
+        assert!(cx.has_quit(), "restoring a side ends the mergetool");
         assert_eq!(std::fs::read(workdir.path().join(FILE)).unwrap(), original);
     }
 }
@@ -1375,7 +1381,7 @@ async fn the_editor_rereads_when_the_files_attributes_change(cx: &mut gpui::Test
 /// A Latin-1 file open in the editor with a character windows-1252 has no
 /// byte for, so nothing can be written until the encoding changes.
 fn open_unencodable_edit(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     workdir: &Path,
@@ -1400,7 +1406,7 @@ fn open_unencodable_edit(
 }
 
 fn sync_and_read_editor_state(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> (bool, bool, bool) {
     crate::view::test_support::drain_store_worker(view, cx);
@@ -1661,7 +1667,7 @@ async fn the_error_dialog_goes_to_the_character_and_saves_as_utf8(cx: &mut gpui:
         ]
     );
 
-    let open_dialog = |cx: &mut gpui::VisualTestContext| {
+    let open_dialog = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
                 this.open_popover_centered(PopoverKind::ErrorDetails { toast_id }, window, cx)
@@ -1673,7 +1679,7 @@ async fn the_error_dialog_goes_to_the_character_and_saves_as_utf8(cx: &mut gpui:
             let _ = window.draw(app);
         });
     };
-    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
         let bounds = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} must be drawn"));

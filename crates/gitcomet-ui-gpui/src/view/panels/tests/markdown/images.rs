@@ -1,6 +1,7 @@
 //! Pictures and the remote-image policy: loading, sizing, approval, copy.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn markdown_preview_draws_an_inline_picture_beside_its_heading(cx: &mut gpui::TestAppContext) {
@@ -608,99 +609,76 @@ fn test_png_bytes(width: u32, height: u32) -> Vec<u8> {
     out.into_inner()
 }
 
+/// A pane can start to show a picture that another pane is already decoding.
+/// Both hold an empty slot until GPUI tells them that it is ready.
 #[gpui::test]
-fn a_picture_that_is_still_decoding_is_waited_on(cx: &mut gpui::TestAppContext) {
-    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
-    // `gpui` wakes only the first view that asked for an image, so a pane that
-    // starts showing one another pane is already decoding is never told the
-    // decode finished and holds an empty slot. The pane waits on its own
-    // pictures instead of relying on that.
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+fn every_view_that_waits_for_a_picture_is_woken(cx: &mut gpui::TestAppContext) {
+    use gitcomet_ui_kit::test_support::TestWindows as _;
+    use gpui::AppContext as _;
+    use std::{cell::Cell, rc::Rc};
 
-    let fixture = RenderedPreviewFixture::open(
-        cx,
-        &view,
-        gitcomet_state::model::RepoId(93),
-        "markdown_image_wait",
-        "![demo](demo.svg)\n\nAfter.\n",
-    );
-    // Written after the preview opened, so the first draw resolved nothing and
-    // the next one is the one that finds a picture to load.
-    std::fs::write(
-        fixture.workdir.join("docs/demo.svg"),
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><rect width=\"40\" height=\"20\"/></svg>",
-    )
-    .expect("write the picture the document points at");
-    cx.update(|window, app| {
-        let _ = window.draw(app);
+    struct Pane {
+        picture: gpui::Resource,
+        shown: bool,
+        ready: Rc<Cell<bool>>,
+    }
+    impl gpui::Render for Pane {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let loaded = self.shown
+                && window
+                    .use_asset::<gpui::ImageAssetLoader>(&self.picture, cx)
+                    .is_some_and(|picture| picture.is_ok());
+            self.ready.set(loaded);
+            div().size_full()
+        }
+    }
+    struct Panes([gpui::Entity<Pane>; 2]);
+    impl gpui::Render for Panes {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div().size_full().children(self.0.clone().map(|pane| {
+                gpui::AnyView::from(pane)
+                    .cached(gpui::StyleRefinement::default().w(px(80.0)).h(px(80.0)))
+            }))
+        }
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let picture = directory.path().join("picture.png");
+    std::fs::write(&picture, test_png_bytes(8, 8)).unwrap();
+    let picture = gpui::Resource::Path(picture.into());
+    let ready = [Rc::new(Cell::new(false)), Rc::new(Cell::new(false))];
+    let (panes, cx) = cx.open_view(|_, cx| {
+        Panes(ready.clone().map(|ready| {
+            cx.new(|_| Pane {
+                picture: picture.clone(),
+                shown: false,
+                ready,
+            })
+        }))
     });
-
-    cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
-        assert!(
-            !pane.worktree_markdown.image_waits.is_empty(),
-            "a picture that has not decoded yet needs something waiting to repaint the pane"
-        );
-    });
-
+    for ix in 0..2 {
+        cx.update(|_, app| {
+            panes.read(app).0[ix].clone().update(app, |pane, cx| {
+                pane.shown = true;
+                cx.notify();
+            })
+        });
+    }
+    assert_eq!(ready.clone().map(|ready| ready.get()), [false; 2]);
     cx.run_until_parked();
-
-    cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
-        assert!(
-            pane.worktree_markdown.image_waits.is_empty(),
-            "and the wait is released once the picture has been decided one way or the other"
-        );
-    });
-
-    fixture.cleanup();
-}
-
-#[gpui::test]
-fn an_svg_root_background_is_painted_under_the_picture(cx: &mut gpui::TestAppContext) {
-    // star-history.com charts draw black ink on `<svg style="background:#fff">`;
-    // left transparent they vanish into a dark theme.
-    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
-
-    let fixture = RenderedPreviewFixture::open(
-        cx,
-        &view,
-        gitcomet_state::model::RepoId(9_431),
-        "markdown_svg_background",
-        "![chart](chart.svg)\n",
-    );
-    let chart = fixture.workdir.join("docs/chart.svg");
-    std::fs::write(
-        &chart,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\" style=\"background:#fff\"><rect x=\"20\" width=\"20\" height=\"20\"/></svg>",
-    )
-    .expect("write the chart the document points at");
-    cx.update(|window, app| {
-        let _ = window.draw(app);
-    });
-    cx.run_until_parked();
-
-    cx.update(|window, app| {
-        let image = window
-            .get_asset::<gpui::ImgResourceLoader>(&gpui::Resource::from(chart.clone()), app)
-            .expect("the preview loaded the chart")
-            .expect("the chart decodes");
-        let corner = &image.as_bytes(0).expect("one frame")[..4];
-        assert_eq!(
-            corner,
-            [255, 255, 255, 255],
-            "white canvas, not transparent"
-        );
-    });
-
-    fixture.cleanup();
+    assert_eq!(ready.map(|ready| ready.get()), [true; 2]);
 }
 
 fn diff_scroll_offset_y(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) -> Pixels {
     cx.update(|_window, app| {
@@ -958,7 +936,7 @@ fn an_aligned_html_picture_moves_across_the_document(cx: &mut gpui::TestAppConte
             fixture.row_ix("Body.")
         )))
         .expect("the paragraph's row spans the column");
-    let picture = |cx: &mut gpui::VisualTestContext, row_ix: usize| {
+    let picture = |cx: &mut VisualTestContext, row_ix: usize| {
         cx.debug_bounds(leaked_selector(format!(
             "markdown_preview_block_image_{row_ix}"
         )))
@@ -1007,7 +985,7 @@ fn centred_text_beside_a_logo_wraps_inside_the_pane(cx: &mut gpui::TestAppContex
     .expect("write the picture the document points at");
     draw_frames(cx, 3);
 
-    let bounds = |cx: &mut gpui::VisualTestContext, selector: String| {
+    let bounds = |cx: &mut VisualTestContext, selector: String| {
         cx.debug_bounds(leaked_selector(selector.clone()))
             .unwrap_or_else(|| panic!("{selector} is drawn"))
     };
@@ -1149,7 +1127,7 @@ fn a_centred_row_of_badges_is_centred_exactly(cx: &mut gpui::TestAppContext) {
 /// return the fixture and the column a full-width paragraph spans. `source`
 /// must start with a `Body.` paragraph.
 fn open_with_pictures(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: u64,
     name: &str,
@@ -1181,7 +1159,7 @@ fn open_with_pictures(
 }
 
 fn inline_pictures(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     fixture: &RenderedPreviewFixture,
 ) -> Vec<Bounds<Pixels>> {
     fixture

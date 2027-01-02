@@ -1,7 +1,8 @@
 use super::*;
 use crate::test_support::refresh_and_draw;
+use crate::test_support::{TestWindows as _, VisualTestContext};
 use crate::{TextInput, TextInputOptions, TextInputTab};
-use gpui::{Context, Entity, Render, TestAppContext, VisualTestContext, px};
+use gpui::{Context, Entity, Render, TestAppContext, px};
 
 /// A window with a plain field before a form, the form, and a plain field
 /// after it.
@@ -29,7 +30,7 @@ impl Fixture {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        window.activate();
+        window.activate_window();
         let input = |tab_index: isize, cx: &mut Context<Self>| {
             cx.new(|cx| {
                 TextInput::new(
@@ -104,8 +105,7 @@ fn window_with<'a>(
         cx.bind_keys(key_bindings());
         install(cx);
     });
-    let (view, cx) =
-        cx.add_window_view(move |window, cx| Fixture::new(form_indices, form, window, cx));
+    let (view, cx) = cx.open_view(move |window, cx| Fixture::new(form_indices, form, window, cx));
     refresh_and_draw(cx);
     (view, cx)
 }
@@ -470,7 +470,7 @@ struct Forms {
 
 impl Forms {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        window.activate();
+        window.activate_window();
         let input = |options: TextInputOptions, cx: &mut Context<Self>| {
             cx.new(|cx| TextInput::new(options, cx))
         };
@@ -548,7 +548,7 @@ fn forms(cx: &mut TestAppContext) -> (Entity<Forms>, &mut VisualTestContext) {
         cx.bind_keys(key_bindings());
         install(cx);
     });
-    let (view, cx) = cx.add_window_view(Forms::new);
+    let (view, cx) = cx.open_view(Forms::new);
     refresh_and_draw(cx);
     (view, cx)
 }
@@ -728,7 +728,7 @@ fn a_modal_form_that_is_not_shown_leaves_tab_to_the_window(cx: &mut TestAppConte
 #[gpui::test]
 fn a_modal_form_takes_tab_only_in_its_own_window(cx: &mut TestAppContext) {
     let (_elsewhere, _) = window_with(cx, &[0], Form::Modal);
-    let (view, cx) = cx.add_window_view(|window, cx| Fixture::new(&[0], Form::Plain, window, cx));
+    let (view, cx) = cx.open_view(|window, cx| Fixture::new(&[0], Form::Plain, window, cx));
     refresh_and_draw(cx);
     cx.update(|window, app| window.blur(app));
     press(cx, "tab");
@@ -768,7 +768,7 @@ fn a_scope_leaves_its_elements_layout_alone(cx: &mut TestAppContext) {
         }
     }
     let mut measure = |scoped: bool| {
-        let (_, cx) = cx.add_window_view(move |_, cx| Gapped(scoped.then(|| TabScope::new(cx))));
+        let (_, cx) = cx.open_view(move |_, cx| Gapped(scoped.then(|| TabScope::new(cx))));
         refresh_and_draw(cx);
         ["column", "first", "second"].map(|name| cx.debug_bounds(name).expect(name))
     };
@@ -817,8 +817,8 @@ fn the_modal_form_painted_last_takes_tab(cx: &mut TestAppContext) {
         cx.bind_keys(key_bindings());
         install(cx);
     });
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         let mut input = || cx.new(|cx| TextInput::new(TextInputOptions::default(), cx));
         let (over_field, under_field) = (input(), input());
         Stacked {
@@ -860,7 +860,7 @@ fn closed_modal_forms_are_forgotten(cx: &mut TestAppContext) {
             drop(TabScope::modal(app));
         }
         let live = app
-            .try_read_global::<ModalScopes>()
+            .try_global::<ModalScopes>()
             .expect("ModalScopes global")
             .0
             .len();

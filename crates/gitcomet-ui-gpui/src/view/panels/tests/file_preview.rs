@@ -1,5 +1,5 @@
 use super::*;
-use palette::IntoColor;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn worktree_preview_ready_rows_preserve_trailing_empty_line(cx: &mut gpui::TestAppContext) {
@@ -160,7 +160,7 @@ fn short_file_preview_uses_the_space_below_eof_for_selection_and_menu(
 /// Show `lines` as a ready file preview of an added file. Returns the fixture
 /// directory for the test to remove.
 fn show_file_preview_lines(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -208,7 +208,7 @@ fn show_file_preview_lines(
 }
 
 fn copied_preview_selection(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
 ) -> Option<String> {
     let renderer = diff_renderer(cx, view);
@@ -233,7 +233,7 @@ fn file_preview_multi_click_drag_extends_by_word_and_line(cx: &mut gpui::TestApp
         "file_preview_multi_click_drag",
         &["alpha_beta = gamma;", "second line here;", "third = value;"],
     );
-    let point_over = |cx: &mut gpui::VisualTestContext, row: usize, offsets| {
+    let point_over = |cx: &mut VisualTestContext, row: usize, offsets| {
         wait_for_diff_text_click_position_for_offset_range(
             cx,
             &view,
@@ -246,7 +246,7 @@ fn file_preview_multi_click_drag_extends_by_word_and_line(cx: &mut gpui::TestApp
     let gamma = point_over(cx, 0, 14..17);
     let line = point_over(cx, 1, 8..10);
     let value = point_over(cx, 2, 9..12);
-    let hold = |cx: &mut gpui::VisualTestContext, position, click_count| {
+    let hold = |cx: &mut VisualTestContext, position, click_count| {
         cx.simulate_mouse_move(position, None, Modifiers::default());
         cx.simulate_event(MouseDownEvent {
             position,
@@ -256,10 +256,10 @@ fn file_preview_multi_click_drag_extends_by_word_and_line(cx: &mut gpui::TestApp
             first_mouse: false,
         });
     };
-    let drag_to = |cx: &mut gpui::VisualTestContext, position| {
+    let drag_to = |cx: &mut VisualTestContext, position| {
         cx.simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::default());
     };
-    let release = |cx: &mut gpui::VisualTestContext, position, click_count| {
+    let release = |cx: &mut VisualTestContext, position, click_count| {
         cx.simulate_event(MouseUpEvent {
             position,
             modifiers: Modifiers::default(),
@@ -1443,7 +1443,7 @@ fn untracked_json_file_preview_keeps_underscored_string_value_highlighted(
         &view,
         "JSON preview string value syntax render",
         |pane| {
-            let string_color = pane.theme.syntax.string.into_color();
+            let string_color = pane.theme.syntax.string.into();
             pane.is_file_preview_active()
                 && pane.worktree_preview_path.as_ref() == Some(&preview_abs_path)
                 && pane.worktree_preview_syntax_language == Some(rows::DiffSyntaxLanguage::Json)
@@ -1639,7 +1639,7 @@ fn timing_large_file_preview_frame(cx: &mut gpui::TestAppContext) {
                 });
             });
         });
-        let notify_and_draw = |cx: &mut gpui::VisualTestContext| {
+        let notify_and_draw = |cx: &mut VisualTestContext| {
             cx.update(|window, app| {
                 let diff_renderer = view.read(app).diff_renderer.clone();
                 diff_renderer.update(app, |_pane, cx| cx.notify());
@@ -2646,7 +2646,7 @@ fn large_file_preview_renders_plain_text_then_upgrades_after_background_syntax(
                         styled.highlights.iter().any(|(range, style)| {
                             range.start == 0
                                 && range.end == comment_line.len()
-                                && style.color == Some(pane.theme.syntax.comment.into_color())
+                                && style.color == Some(pane.theme.syntax.comment.into())
                         })
                     })
         },
@@ -2676,7 +2676,7 @@ fn large_file_preview_renders_plain_text_then_upgrades_after_background_syntax(
             styled.highlights.iter().any(|(range, style)| {
                 range.start == 0
                     && range.end == comment_line.len()
-                    && style.color == Some(pane.theme.syntax.comment.into_color())
+                    && style.color == Some(pane.theme.syntax.comment.into())
             }),
             "multiline comment row should upgrade to comment highlighting after background parsing"
         );
@@ -2964,7 +2964,7 @@ fn file_preview_search_marks_the_current_match_differently_from_the_rest(
             .and_then(|(_, _, background)| *background)
     }
 
-    let draw = |cx: &mut gpui::VisualTestContext| {
+    let draw = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             rows::clear_diff_paint_log_for_tests();
             window.refresh();
@@ -2977,8 +2977,8 @@ fn file_preview_search_marks_the_current_match_differently_from_the_rest(
     let (plain_wash, current_wash) = cx.update(|_window, app| {
         let theme = view.read(app).diff_renderer.read(app).theme;
         (
-            theme.colors.editor.search_match_background.into_color(),
-            theme.colors.editor.selection_background.into_color(),
+            theme.colors.editor.search_match_background.into(),
+            theme.colors.editor.selection_background.into(),
         )
     });
 
@@ -3517,7 +3517,7 @@ fn helpers_ts_before_insert() -> String {
 }
 
 fn select_untracked_preview_file(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     workdir: &Path,
@@ -3539,7 +3539,7 @@ fn select_untracked_preview_file(
 
 /// Shows `text` from disk at `path` with its parse applied to every row.
 fn wait_for_parsed_untracked_preview(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     path: &Path,
     text: &str,
@@ -3567,7 +3567,7 @@ fn wait_for_parsed_untracked_preview(
 }
 
 fn select_with_ready_untracked_preview(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     workdir: &Path,
@@ -3587,7 +3587,7 @@ fn select_with_ready_untracked_preview(
 }
 
 fn force_background_preview_parses(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) {
     cx.update(|_window, app| {
@@ -3602,7 +3602,7 @@ fn force_background_preview_parses(
 }
 
 fn preview_path(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<std::path::PathBuf> {
     cx.update(|_window, app| {
@@ -3643,7 +3643,7 @@ fn preview_rows_coloured_unlike_a_fresh_parse(pane: &DiffRenderer, text: &str) -
 }
 
 fn assert_preview_coloured_as_after_insert(pane: &DiffRenderer) {
-    let comment = pane.theme.syntax.comment.into_color();
+    let comment = pane.theme.syntax.comment.into();
     let row_14 = pane
         .worktree_preview_segments_cache_get(13)
         .expect("row 14 should be painted");

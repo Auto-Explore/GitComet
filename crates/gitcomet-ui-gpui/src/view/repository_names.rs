@@ -112,7 +112,7 @@ gitcomet_ui_kit::observed_global_state!(RepositoryNames);
 
 impl RepositoryNames {
     pub(crate) fn snapshot(cx: &App) -> Self {
-        cx.try_read_global::<Self>().cloned().unwrap_or_default()
+        cx.try_global::<Self>().cloned().unwrap_or_default()
     }
 
     pub(crate) fn target(&self, path: &Path) -> Option<&RepositorySettingsTarget> {
@@ -213,7 +213,7 @@ pub(super) fn saved(target: &RepositorySettingsTarget, cx: &mut App) {
 }
 
 pub(super) fn sync_open(state: &AppState, previous: &FxHashMap<RepoId, &RepoState>, cx: &mut App) {
-    let names = cx.try_read_global::<RepositoryNames>();
+    let names = cx.try_global::<RepositoryNames>();
     let mut changes = Vec::new();
     for repo in &state.repos {
         let Some(snapshot) = &repo.shared_preferences else {

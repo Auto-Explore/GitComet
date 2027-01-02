@@ -1,6 +1,9 @@
 //! The column of repositories an extension lists on Home.
 use super::*;
+#[cfg(target_os = "linux")]
+use crate::test_support::pictures;
 use gitcomet_extension_api::*;
+use gitcomet_ui_kit::test_support::TestWindows;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -117,7 +120,7 @@ fn listed_home(
 ) -> (
     Rc<Forge>,
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     listed_home_beside(cx, body, Vec::new())
 }
@@ -130,7 +133,7 @@ fn listed_home_beside(
 ) -> (
     Rc<Forge>,
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let forge = Forge::new();
     *forge.body.borrow_mut() = body(&forge);
@@ -147,14 +150,11 @@ fn listed_home_beside(
     (forge, view, cx)
 }
 
-fn selected(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> Option<usize> {
+fn selected(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) -> Option<usize> {
     cx.update(|_window, app| view.read(app).home.read(app).selected)
 }
 
-fn listed_names(
-    view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-) -> Vec<String> {
+fn listed_names(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) -> Vec<String> {
     cx.update(|_window, app| {
         view.read(app)
             .home
@@ -170,10 +170,7 @@ fn listed_names(
     })
 }
 
-fn open_menu(
-    view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-) -> Option<Vec<String>> {
+fn open_menu(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
     cx.run_until_parked();
     test_support::redraw(cx);
     cx.update(|_window, app| {
@@ -190,7 +187,7 @@ fn open_menu(
 /// The open menu's entries, closing it the way a user does.
 fn open_menu_then_close(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Option<Vec<String>> {
     let labels = open_menu(view, cx);
     if labels.is_some() {
@@ -199,7 +196,7 @@ fn open_menu_then_close(
     labels
 }
 
-fn click(cx: &mut gpui::VisualTestContext, selector: &'static str, button: gpui::MouseButton) {
+fn click(cx: &mut VisualTestContext, selector: &'static str, button: gpui::MouseButton) {
     let at = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is drawn"))
@@ -233,7 +230,7 @@ fn home_lists_an_extensions_repositories_in_a_third_column(cx: &mut gpui::TestAp
 #[gpui::test]
 fn the_listed_column_goes_under_the_others_where_three_do_not_fit(cx: &mut gpui::TestAppContext) {
     let (_forge, _view, cx) = listed_home(cx, |forge| repositories(vec![api(forge), web()]));
-    let widths = |cx: &mut gpui::VisualTestContext| {
+    let widths = |cx: &mut VisualTestContext| {
         [
             "home_workspaces_list",
             "home_recent_list",
@@ -285,7 +282,7 @@ fn the_home_page_scrolls_when_its_columns_do_not_fit(cx: &mut gpui::TestAppConte
     let before = cx.debug_bounds("home_listed_list").unwrap();
     assert!(before.bottom() > page.bottom(), "{before:?} in {page:?}");
 
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: page.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-60.0))),
         ..Default::default()
@@ -313,7 +310,7 @@ fn the_page_scrolls_to_a_row_the_keyboard_selects_out_of_view(cx: &mut gpui::Tes
     cx.simulate_resize(crate::app::main_window_min_size_for_percent(100));
     test_support::redraw(cx);
     let page = cx.debug_bounds("home_scroll").unwrap();
-    let row = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+    let row = |cx: &mut VisualTestContext, id: &'static str| {
         cx.run_until_parked();
         test_support::redraw(cx);
         cx.debug_bounds(id).unwrap()
@@ -351,7 +348,7 @@ fn typing_a_search_brings_the_search_box_back_into_view(cx: &mut gpui::TestAppCo
     cx.simulate_resize(crate::app::main_window_min_size_for_percent(100));
     test_support::redraw(cx);
     let page = cx.debug_bounds("home_scroll").unwrap();
-    let search_box = |cx: &mut gpui::VisualTestContext| {
+    let search_box = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
         test_support::redraw(cx);
         cx.debug_bounds("home_search").unwrap()
@@ -574,7 +571,7 @@ fn relist(
     forge: &Rc<Forge>,
     body: RepositoryListingBody,
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) {
     forge.lists(body);
     cx.update(|_window, app| {
@@ -652,7 +649,7 @@ fn home_tells_the_source_when_its_list_comes_into_view(cx: &mut gpui::TestAppCon
 }
 
 /// Has a window reread Home's lists, as it does when it becomes active.
-fn reactivate(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn reactivate(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) {
     cx.update(|_window, app| {
         let home = view.read(app).home.clone();
         home.update(app, |home, cx| home.refresh_repositories(cx));
@@ -686,11 +683,11 @@ fn the_source_is_told_only_while_git_is_there_to_show_its_list(cx: &mut gpui::Te
 }
 
 /// Covers Home's lists in the window of `view`, or uncovers them again.
-type Cover = fn(&gpui::Entity<GitCometView>, &mut gpui::VisualTestContext, bool);
+type Cover = fn(&gpui::Entity<GitCometView>, &mut VisualTestContext, bool);
 
 fn cover_with_a_document(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     covered: bool,
 ) {
     cx.update(|_window, app| {
@@ -701,11 +698,7 @@ fn cover_with_a_document(
     });
 }
 
-fn raise_the_gate(
-    _view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-    gated: bool,
-) {
+fn raise_the_gate(_view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext, gated: bool) {
     cx.update(|_window, app| gitcomet_extension_example::review::set_gated(gated, app));
 }
 
@@ -754,7 +747,7 @@ fn the_source_is_told_only_while_no_document_or_gate_covers_its_list(
 #[gpui::test]
 fn returning_to_home_tells_the_source_once(cx: &mut gpui::TestAppContext) {
     let (forge, view, cx) = listed_home(cx, |_| RepositoryListingBody::Loading);
-    let shows = |cx: &mut gpui::VisualTestContext, state: AppState| {
+    let shows = |cx: &mut VisualTestContext, state: AppState| {
         test_support::publish_state(&view, state, cx);
         cx.run_until_parked();
     };
@@ -787,7 +780,7 @@ fn the_search_filters_setup_steps_so_enter_runs_none_it_hid(cx: &mut gpui::TestA
             ],
         }
     });
-    let search = |cx: &mut gpui::VisualTestContext, text: &'static str| {
+    let search = |cx: &mut VisualTestContext, text: &'static str| {
         cx.update(|_window, app| {
             let input = view.read(app).home.read(app).search_input.clone();
             input.update(app, |input, cx| input.set_text(text, cx));
@@ -858,7 +851,7 @@ fn setup_steps_are_rows_that_run_when_activated(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn the_search_filters_listed_repositories_by_name_and_note(cx: &mut gpui::TestAppContext) {
     let (_forge, view, cx) = listed_home(cx, |forge| repositories(vec![api(forge), web()]));
-    let search = |cx: &mut gpui::VisualTestContext, text: &'static str| {
+    let search = |cx: &mut VisualTestContext, text: &'static str| {
         cx.update(|_window, app| {
             let input = view.read(app).home.read(app).search_input.clone();
             input.update(app, |input, cx| input.set_text(text, cx));
@@ -890,20 +883,12 @@ fn an_extension_opens_the_clone_dialog_with_an_address_of_its_choice(
 
 /// A Settings window beside what is already open, with the host the fixture
 /// extension was handed for it.
-fn settings_window(
-    forge: &Rc<Forge>,
-    cx: &mut gpui::TestAppContext,
-) -> (gpui::WindowId, WindowHost) {
-    let window = cx.update(|app| {
-        app.open_window(Default::default(), |window, cx| {
-            cx.new(|cx| SettingsWindowView::new(window, cx))
-        })
-        .expect("the Settings window opens")
-    });
-    cx.run_until_parked();
+fn settings_window(forge: &Rc<Forge>, cx: &mut impl TestWindows) -> (gpui::WindowId, WindowHost) {
+    let (_, window) = cx.open_view(SettingsWindowView::new);
+    window.run_until_parked();
     let host = forge.settings.borrow_mut().take();
     (
-        window.window_id(),
+        window.window_handle().window_id(),
         host.expect("the extension saw Settings open"),
     )
 }
@@ -940,8 +925,9 @@ fn the_main_window_of_a_main_window_is_itself_with_another_in_front(cx: &mut gpu
     let (_forge, view, cx) = listed_home(cx, |forge| repositories(vec![api(forge)]));
     let host = cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (_other, in_front) = GitCometView::open_test_window(cx, store, events);
-    in_front.update(|window, _app| window.activate());
+    let mut app = cx.app_context();
+    let (_other, in_front) = GitCometView::open_test_window(&mut app, store, events);
+    in_front.update(|window, _app| window.activate_window());
     in_front.run_until_parked();
 
     let main = in_front.update(|_window, app| host.main_window(app));
@@ -959,7 +945,7 @@ fn a_settings_window_whose_main_window_closed_is_told_so(cx: &mut gpui::TestAppC
     cx.run_until_parked();
     drop(view);
 
-    let (main, hosts_kept) = cx.cx.update(|app| {
+    let (main, hosts_kept) = cx.update_app(|app| {
         (
             settings.main_window(app),
             super::super::extension_host::open_host_count(app),
@@ -991,7 +977,7 @@ fn a_window_asked_forward_becomes_the_active_one(cx: &mut gpui::TestAppContext) 
     let main = cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
     let main_window = cx.window_handle().window_id();
     let (settings_window, settings) = settings_window(&forge, cx);
-    let active = |cx: &mut gpui::VisualTestContext| {
+    let active = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
         cx.update(|_window, app| app.active_window().map(|window| window.window_id()))
     };
@@ -1011,7 +997,7 @@ fn picture(rgb: [u8; 3]) -> gpui::ImageSource {
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
     Arc::new(gpui::Image::from_bytes(
-        gpui::ImageFormat::Png,
+        gpui::ImageFormat::PNG,
         png.into_inner(),
     ))
     .into()
@@ -1093,7 +1079,7 @@ fn preview_states(forge: &Rc<Forge>) -> Vec<(&'static str, RepositoryListingBody
 /// repositories, no pinned ones and this search.
 #[cfg(target_os = "linux")]
 fn stage_home(
-    cx: &mut gpui::HeadlessAppContext,
+    cx: &mut gpui::TestAppContext,
     handle: gpui::WindowHandle<GitCometView>,
     theme: AppTheme,
     percent: u32,
@@ -1124,7 +1110,7 @@ fn stage_home(
 /// one picture per state under `directory`.
 #[cfg(target_os = "linux")]
 fn capture_home(
-    cx: &mut gpui::HeadlessAppContext,
+    cx: &mut gpui::TestAppContext,
     forge: Option<&Rc<Forge>>,
     size: gpui::Size<gpui::Pixels>,
     percent: u32,
@@ -1134,7 +1120,7 @@ fn capture_home(
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     cx.update(|app| crate::ui_scale::set_default(app, percent));
     let handle = cx
-        .open_window(size, |window, app| {
+        .open_headless_window(size, |window, app| {
             app.new(|cx| GitCometView::new(store.clone(), events, None, window, cx))
         })
         .unwrap();
@@ -1173,12 +1159,11 @@ fn capture_home(
                 })
                 .unwrap();
                 let pick = if selected.is_some() { "-selected" } else { "" };
-                cx.capture_screenshot(handle.into())
-                    .unwrap()
-                    .save(
-                        directory.join(format!("{name}-{theme_name}-{percent}-{state}{pick}.png")),
-                    )
-                    .unwrap();
+                pictures::save(
+                    cx,
+                    handle.into(),
+                    &directory.join(format!("{name}-{theme_name}-{percent}-{state}{pick}.png")),
+                );
             }
         }
     }
@@ -1188,7 +1173,7 @@ fn capture_home(
 /// listed row, and again once a search is typed there, in both themes.
 #[cfg(target_os = "linux")]
 fn capture_search_after_scroll(
-    cx: &mut gpui::HeadlessAppContext,
+    cx: &mut gpui::TestAppContext,
     forge: &Rc<Forge>,
     percent: u32,
     directory: &std::path::Path,
@@ -1197,12 +1182,12 @@ fn capture_search_after_scroll(
     cx.update(|app| crate::ui_scale::set_default(app, percent));
     let size = crate::app::main_window_min_size_for_percent(percent);
     let handle = cx
-        .open_window(size, |window, app| {
+        .open_headless_window(size, |window, app| {
             app.new(|cx| GitCometView::new(store.clone(), events, None, window, cx))
         })
         .unwrap();
     forge.lists(twelve_listed());
-    let draw = |cx: &mut gpui::HeadlessAppContext| {
+    let draw = |cx: &mut gpui::TestAppContext| {
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, app| {
             window.refresh();
@@ -1210,9 +1195,9 @@ fn capture_search_after_scroll(
         })
         .unwrap();
     };
-    let search_box_in_view = |cx: &mut gpui::HeadlessAppContext| {
-        let bounds = |cx: &mut gpui::HeadlessAppContext, selector| {
-            cx.debug_bounds(handle.into(), selector).unwrap().unwrap()
+    let search_box_in_view = |cx: &mut gpui::TestAppContext| {
+        let bounds = |cx: &mut gpui::TestAppContext, selector| {
+            pictures::bounds(cx, handle.into(), selector).unwrap()
         };
         let (page, search_box) = (bounds(cx, "home_scroll"), bounds(cx, "home_search"));
         search_box.top() >= page.top() && search_box.bottom() <= page.bottom()
@@ -1238,11 +1223,12 @@ fn capture_search_after_scroll(
             .unwrap();
         draw(cx);
         assert!(!search_box_in_view(cx), "the page scrolled the search away");
-        let save = |cx: &mut gpui::HeadlessAppContext, state: &str| {
-            cx.capture_screenshot(handle.into())
-                .unwrap()
-                .save(directory.join(format!("smallest-{theme_name}-{percent}-{state}.png")))
-                .unwrap();
+        let save = |cx: &mut gpui::TestAppContext, state: &str| {
+            pictures::save(
+                cx,
+                handle.into(),
+                &directory.join(format!("smallest-{theme_name}-{percent}-{state}.png")),
+            );
         };
         save(cx, "scrolled-to-last-row");
 

@@ -8,7 +8,7 @@ struct ReviewInput(std::cell::Cell<u64>);
 gitcomet_ui_kit::global_state!(ReviewInput);
 
 pub(super) fn track_input(cx: &mut App) -> u64 {
-    if cx.try_read_global::<ReviewInput>().is_none() {
+    if cx.try_global::<ReviewInput>().is_none() {
         gitcomet_ui_kit::globals::set(cx, ReviewInput(Default::default()));
         cx.intercept_keystrokes(|_, _, cx| cancel_focus(cx))
             .detach();
@@ -17,14 +17,14 @@ pub(super) fn track_input(cx: &mut App) -> u64 {
 }
 
 pub(super) fn input_serial(cx: &App) -> u64 {
-    cx.try_read_global::<ReviewInput>()
+    cx.try_global::<ReviewInput>()
         .expect("ReviewInput global")
         .0
         .get()
 }
 
 pub(super) fn cancel_focus(cx: &App) {
-    if let Some(serial) = cx.try_read_global::<ReviewInput>() {
+    if let Some(serial) = cx.try_global::<ReviewInput>() {
         serial.0.set(serial.0.get().wrapping_add(1));
     }
 }

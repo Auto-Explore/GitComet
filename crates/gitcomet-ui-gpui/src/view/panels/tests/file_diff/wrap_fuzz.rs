@@ -204,7 +204,7 @@ fn open_diff<'a>(
     lines: &[String],
 ) -> (
     gpui::Entity<super::super::super::GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
@@ -384,7 +384,7 @@ fn diff_wrap_fuzz_ranges_preserve_graphemes_and_bytes(cx: &mut gpui::TestAppCont
                 run.len = part.len();
                 let actual = window
                     .text_system()
-                    .layout_line(part, metrics.font_size, std::slice::from_ref(&run))
+                    .layout_line(part, metrics.font_size, std::slice::from_ref(&run), None)
                     .width;
                 assert!(
                     actual <= width + px(0.01) || part.graphemes(true).count() == 1,
@@ -430,7 +430,7 @@ fn diff_wrap_cached_breaks_match_fresh_layout_after_resize(cx: &mut gpui::TestAp
             let exact = f32::from(
                 window
                     .text_system()
-                    .layout_line(sample, metrics.font_size, std::slice::from_ref(&run))
+                    .layout_line(sample, metrics.font_size, std::slice::from_ref(&run), None)
                     .width,
             );
             let project = |width, fresh: bool| {

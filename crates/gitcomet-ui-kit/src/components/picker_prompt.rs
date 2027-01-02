@@ -13,7 +13,6 @@ use gpui::{
     ClickEvent, Div, Entity, FontWeight, HighlightStyle, MouseButton, MouseDownEvent, Pixels, Rgba,
     ScrollHandle, SharedString, WeakEntity, Window, div, px,
 };
-use palette::IntoColor;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::rc::Rc;
@@ -1749,7 +1748,7 @@ fn picker_item_line<V: 'static>(
     cx: &gpui::Context<V>,
 ) -> Div {
     let match_highlight = HighlightStyle {
-        color: Some(theme.colors.accent.foreground.into_color()),
+        color: Some(theme.colors.accent.foreground.into()),
         font_weight: Some(FontWeight::BOLD),
         ..HighlightStyle::default()
     };

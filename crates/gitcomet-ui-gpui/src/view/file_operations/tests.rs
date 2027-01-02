@@ -7,6 +7,7 @@ use crate::view::test_support::{
 };
 use gitcomet_core::filesystem::TransferIntent;
 use gitcomet_state::store::AppStore;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gpui::{Modifiers, MouseButton};
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ mod close_deletes;
 
 fn open_window(
     cx: &mut gpui::TestAppContext,
-) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (root, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
@@ -22,13 +23,13 @@ fn open_window(
         // Escape for dialogs is bound with the text-input keys.
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
-        window.activate();
+        window.activate_window();
     });
     drain_store_worker(&root, cx);
     (root, cx)
 }
 
-fn draw(cx: &mut gpui::VisualTestContext) {
+fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -40,7 +41,7 @@ fn draw(cx: &mut gpui::VisualTestContext) {
 /// that clock, and would otherwise never run again.
 fn pump_until(
     root: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     mut done: impl FnMut(&GitCometView, &gpui::App) -> bool,
 ) -> bool {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -53,14 +54,14 @@ fn pump_until(
         }
         let step = std::time::Duration::from_millis(5);
         std::thread::sleep(step);
-        cx.executor().advance_clock(step);
+        cx.advance_clock(step);
     }
     false
 }
 
 fn conflict_prompt(
     root: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Option<FilesystemConflictPrompt> {
     cx.update(|_, app| match popover_kind(root.read(app), app) {
         Some(PopoverKind::FilesystemConflict(prompt)) => Some(prompt),
@@ -68,7 +69,7 @@ fn conflict_prompt(
     })
 }
 
-fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
     draw(cx);
     let center = cx
         .debug_bounds(selector)
@@ -205,7 +206,7 @@ fn without_apply_to_all_each_collision_is_asked_about(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
-fn escape_cancels_every_queued_collision_and_releases_the_drop(cx: &mut gpui::TestAppContext) {
+fn escape_cancels_every_queued_collision(cx: &mut gpui::TestAppContext) {
     let (root, cx) = open_window(cx);
     let (_directory, workdir, destination) = colliding_fixture();
     let request = Request::new(Operation::Transfer {
@@ -213,33 +214,15 @@ fn escape_cancels_every_queued_collision_and_releases_the_drop(cx: &mut gpui::Te
         destination: destination.clone(),
         intent: TransferIntent::Move,
     });
-    let completions = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let completed = completions.clone();
     cx.update(|window, app| {
         root.update(app, |root, cx| {
-            root.submit_filesystem_drop(
-                request,
-                gpui::FileDropTransfer {
-                    operation: gpui::FileTransferOperation::Move,
-                    source_owns_move: false,
-                    completion: gpui::FilePaste::new(move |operation| {
-                        completed.lock().unwrap().push(operation)
-                    }),
-                },
-                TransferIntent::Move,
-                window,
-                cx,
-            )
+            root.submit_filesystem_operation(request, None, window, cx)
         })
     });
     assert!(pump_until(&root, cx, |root, app| matches!(
         popover_kind(root, app),
         Some(PopoverKind::FilesystemConflict(_))
     )));
-    assert!(
-        completions.lock().unwrap().is_empty(),
-        "the drop waits for the decision"
-    );
 
     cx.simulate_keystrokes("escape");
     assert!(
@@ -247,7 +230,6 @@ fn escape_cancels_every_queued_collision_and_releases_the_drop(cx: &mut gpui::Te
             && !root.file_operations.has_pending()),
         "Escape closes the dialog and cancels the rest"
     );
-    assert_eq!(*completions.lock().unwrap(), vec![None]);
     for name in ["a.txt", "b.txt"] {
         assert!(workdir.join(name).exists(), "a cancelled move keeps {name}");
         assert_eq!(

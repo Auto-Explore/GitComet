@@ -1,18 +1,28 @@
 //! Test helpers for the kit and for crates that test against it
 //! (`test-support` feature).
 
+mod painted_quads;
+mod scene_capture;
+mod window_context;
+pub use painted_quads::painted_quads;
+pub use scene_capture::SceneCapture;
+pub use window_context::{HasTestApp, TestWindows, VisualTestContext, draw_changed_windows};
+
+use gpui_renderer_wgpu::CosmicTextSystem;
+
+const FALLBACK_FAMILY: &str = "IBM Plex Sans";
+
 /// Replace the default single-line test shaper before creating windows. Bundled
 /// fonts keep wrapping and cluster tests independent of the machine font catalog.
 pub fn use_real_text_backend(cx: &mut gpui::TestAppContext) {
-    use_text_backend(cx, text_system());
+    use_text_backend(cx, bundled_text_system());
 }
 
-/// Start Parley with the same single UI face as a new GitComet window.
+/// Start the text system with the same single UI face as a new GitComet window.
 pub fn use_real_text_backend_with_startup_font(cx: &mut gpui::TestAppContext) {
-    *cx = gpui::TestAppContext::build_with_text_system(
-        cx.dispatcher.clone(),
-        None,
-        std::sync::Arc::new(text_system()),
+    use_text_backend(
+        cx,
+        CosmicTextSystem::new_without_system_fonts(FALLBACK_FAMILY),
     );
     cx.update(|app| crate::bundled_fonts::register_ui_face(None, app).unwrap());
 }
@@ -20,29 +30,41 @@ pub fn use_real_text_backend_with_startup_font(cx: &mut gpui::TestAppContext) {
 /// Include the OS font catalog for regressions involving the backend's default
 /// generic font (for example, synthetic direction markers without source runs).
 pub fn use_real_text_backend_with_system_fonts(cx: &mut gpui::TestAppContext) {
-    use_text_backend(cx, text_system().with_system_fonts());
+    use_text_backend(
+        cx,
+        with_bundled_fonts(CosmicTextSystem::new(FALLBACK_FAMILY)),
+    );
 }
 
-fn text_system() -> gpui_parley::ParleyTextSystem {
-    gpui_parley::ParleyTextSystem::new(gpui_render::SwashGlyphRasterizer::default())
-        .with_system_fallback_family("IBM Plex Sans")
-        .with_fallback_families(["IBM Plex Sans", "Lilex"])
+/// The text system Linux uses, with only the bundled fonts.
+pub fn bundled_text_system() -> CosmicTextSystem {
+    with_bundled_fonts(CosmicTextSystem::new_without_system_fonts(FALLBACK_FAMILY))
 }
 
-fn use_text_backend(cx: &mut gpui::TestAppContext, system: gpui_parley::ParleyTextSystem) {
+fn with_bundled_fonts(system: CosmicTextSystem) -> CosmicTextSystem {
     use gpui::PlatformTextSystem as _;
-    let system = std::sync::Arc::new(system);
     system
         .add_fonts(vec![
             std::borrow::Cow::Borrowed(gitcomet_fonts::IBM_PLEX_SANS_REGULAR_BYTES),
             std::borrow::Cow::Borrowed(gitcomet_fonts::LILEX_REGULAR_BYTES),
         ])
         .expect("bundled test fonts");
-    *cx = gpui::TestAppContext::build_with_text_system(cx.dispatcher.clone(), None, system);
+    system
+}
+
+/// Replaces the test's app, whose text system is fixed when it starts.
+fn use_text_backend(cx: &mut gpui::TestAppContext, system: CosmicTextSystem) {
+    let app = cx
+        .new_app_builder()
+        .with_text_system(std::sync::Arc::new(system))
+        .build();
+    cx.quit();
+    cx.run_until_parked();
+    *cx = app;
 }
 
 /// Force layout and paint even when only a scroll handle or test fixture changed.
-pub fn refresh_and_draw(cx: &mut gpui::VisualTestContext) {
+pub fn refresh_and_draw(cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         window.refresh();
         let _ = window.draw(app);
@@ -50,7 +72,7 @@ pub fn refresh_and_draw(cx: &mut gpui::VisualTestContext) {
 }
 
 /// Draw one frame without forcing a refresh.
-pub fn redraw(cx: &mut gpui::VisualTestContext) {
+pub fn redraw(cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -65,14 +87,13 @@ pub fn take_wrapped_lines_shaped() -> usize {
 /// methods the renderer called. Text and independently painted inset rings are
 /// intentionally outside the background assertion.
 pub fn painted_control_quads(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     selector: &'static str,
 ) -> Vec<(gpui::Background, gpui::Background)> {
     let bounds = cx.debug_bounds(selector).expect("control must be drawn");
     cx.update(|window, _| {
         let scale = window.scale_factor();
-        window
-            .painted_quads()
+        painted_quads(window)
             .into_iter()
             .filter(|quad| {
                 let rect = quad.bounds;
@@ -81,16 +102,13 @@ pub fn painted_control_quads(
                     && (rect.size.width.0 - f32::from(bounds.size.width) * scale).abs() < 1.0
                     && (rect.size.height.0 - f32::from(bounds.size.height) * scale).abs() < 1.0
             })
-            .map(|quad| (quad.background, quad.border_color))
+            .map(|quad| (quad.background, quad.border_color.into()))
             .collect()
     })
 }
 
 /// Solid fills of the quads painted inside a control's bounds.
-pub fn painted_fills_inside(
-    cx: &mut gpui::VisualTestContext,
-    selector: &'static str,
-) -> Vec<gpui::Rgba> {
+pub fn painted_fills_inside(cx: &mut VisualTestContext, selector: &'static str) -> Vec<gpui::Rgba> {
     let bounds = cx.debug_bounds(selector).expect("control must be drawn");
     cx.update(|window, _| {
         let scale = window.scale_factor();
@@ -98,8 +116,7 @@ pub fn painted_fills_inside(
             value >= f32::from(start) * scale - 1.0
                 && value <= f32::from(start + length) * scale + 1.0
         };
-        window
-            .painted_quads()
+        painted_quads(window)
             .into_iter()
             .filter(|quad| {
                 inside(quad.bounds.origin.x.0, bounds.origin.x, bounds.size.width)
@@ -112,14 +129,9 @@ pub fn painted_fills_inside(
 
 /// Colours compared within the Rgba→Hsla→Rgba round trip a style applies.
 pub fn color_close(a: gpui::Rgba, b: gpui::Rgba) -> bool {
-    [
-        a.red - b.red,
-        a.green - b.green,
-        a.blue - b.blue,
-        a.alpha - b.alpha,
-    ]
-    .iter()
-    .all(|delta| delta.abs() < 1e-5)
+    [a.r - b.r, a.g - b.g, a.b - b.b, a.a - b.a]
+        .iter()
+        .all(|delta| delta.abs() < 1e-5)
 }
 
 pub fn assert_color_close(actual: Option<gpui::Rgba>, expected: Option<gpui::Rgba>) {
@@ -130,8 +142,7 @@ pub fn assert_color_close(actual: Option<gpui::Rgba>, expected: Option<gpui::Rgb
 }
 
 pub fn solid_color(background: &gpui::Background) -> Option<gpui::Rgba> {
-    use palette::IntoColor;
-    background.as_solid().map(|color| color.into_color())
+    background.as_solid().map(|color| color.into())
 }
 
 pub fn solid_background(element: &mut impl gpui::Styled) -> Option<gpui::Rgba> {
@@ -201,7 +212,7 @@ pub mod source_guards {
         out
     }
 
-    pub const ELEMENT_OPACITY_HINT: &str = "since gpui-ce #330 an element opacity below 1.0 paints a viewport-sized offscreen group that defeats partial redraw; use with_alpha or AppTheme::disabled_color";
+    pub const ELEMENT_OPACITY_HINT: &str = "an element opacity below 1.0 fades each quad and glyph inside on its own, so a fill shows what it covers; use with_alpha or AppTheme::disabled_color";
 
     /// Production files using element opacity, as `.opacity(` calls or `Some`
     /// writes to an `opacity` field, with their counts.
@@ -362,7 +373,9 @@ pub mod source_guards {
             let relative = path.strip_prefix(src_dir).expect("source below src");
             let relative_str = relative.to_string_lossy().replace('\\', "/");
             let is_test_source = relative.components().any(|component| {
-                component.as_os_str() == "tests" || component.as_os_str() == "smoke_tests"
+                ["tests", "smoke_tests", "test_support"]
+                    .iter()
+                    .any(|dir| component.as_os_str() == *dir)
             }) || relative.file_name().is_some_and(|name| {
                 name == "tests.rs" || name == "smoke_tests.rs" || name == "test_support.rs"
             });
@@ -370,7 +383,7 @@ pub mod source_guards {
                 continue;
             }
             let source = std::fs::read_to_string(&path).expect("read Rust source");
-            if [".write_to_clipboard(", ".read_from_clipboard("]
+            if [".write_clipboard(", ".read_clipboard("]
                 .iter()
                 .any(|forbidden| source.contains(forbidden))
             {
@@ -393,9 +406,8 @@ pub mod source_guards {
     }
 
     /// Discrete controls must style and activate through the shared
-    /// interaction APIs: no ad-hoc `.hover_style(|..`/`.active_style(|..`
-    /// (or their deprecated `.hover`/`.active` names), raw `.on_click`, bare
-    /// `.on_mouse_up`, or raw button presses.
+    /// interaction APIs: no ad-hoc `.hover(|..`/`.active(|..`, raw
+    /// `.on_click`, bare `.on_mouse_up`, or raw button presses.
     pub fn discrete_control_violations(
         src_dir: &Path,
         allow: &DiscreteControlAllowlist<'_>,
@@ -585,7 +597,11 @@ pub mod source_guards {
             for directory in ["smoke_tests", "smoke_tests_extra", "production"] {
                 let directory = sources.path().join(directory);
                 std::fs::create_dir(&directory).unwrap();
-                std::fs::write(directory.join("fixture.rs"), "cx.read_from_clipboard()\n").unwrap();
+                std::fs::write(
+                    directory.join("fixture.rs"),
+                    "cx.read_clipboard(ClipboardKind::Standard)\n",
+                )
+                .unwrap();
             }
             let expected = ["production/fixture.rs", "smoke_tests_extra/fixture.rs"];
             let mut production: Vec<_> = super::production_sources(sources.path())
@@ -603,15 +619,14 @@ pub mod source_guards {
 }
 
 pub fn hover_tooltip(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     selector: &'static str,
 ) -> Option<gpui::SharedString> {
     let bounds = cx.debug_bounds(selector).unwrap();
     cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::default());
     crate::tooltip::clear_visible_tooltip_text_for_test();
     cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
+    cx.advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
     redraw(cx);
     crate::tooltip::tooltip_text_for_test()

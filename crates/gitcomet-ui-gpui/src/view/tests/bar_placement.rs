@@ -1,7 +1,9 @@
 //! Exercise placement through the extension API against real chrome and handlers.
+
 use super::*;
 use crate::view::extension_host;
 use gitcomet_extension_api::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -35,7 +37,7 @@ impl Extension for Layout {
 fn open_window(
     cx: &mut gpui::TestAppContext,
     registry: Registry,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
@@ -65,7 +67,7 @@ fn open_window(
     (view, cx)
 }
 
-fn assert_in_bar(cx: &mut gpui::VisualTestContext, selector: &'static str, bar: &'static str) {
+fn assert_in_bar(cx: &mut VisualTestContext, selector: &'static str, bar: &'static str) {
     let item = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("missing {selector}"));

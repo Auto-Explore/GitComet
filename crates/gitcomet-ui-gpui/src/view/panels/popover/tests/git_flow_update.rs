@@ -21,11 +21,9 @@ use gitcomet_core::git_flow::record::{FlowPause, PausedOperation};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::git_flow::update::{UpdateMethod, UpdateOptions};
 use gitcomet_state::model::{FlowFetchState, GitFlowFacts, Loadable, RepoState};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
-fn update_options(
-    view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-) -> UpdateOptions {
+fn update_options(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) -> UpdateOptions {
     cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
         host.git_flow
@@ -39,7 +37,7 @@ fn update_options(
 
 fn integrate_options(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> IntegrateOptions {
     cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
@@ -82,7 +80,7 @@ fn open_update(
 ) -> (
     tempfile::TempDir,
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let temp = tempfile::tempdir().unwrap();
     let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));

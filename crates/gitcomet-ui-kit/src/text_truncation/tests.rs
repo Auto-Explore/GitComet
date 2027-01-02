@@ -8,7 +8,7 @@ use super::path::path_boundaries;
 use super::path_alignment::{PathAlignmentLayoutKey, PathTruncationAlignmentGroup};
 use super::projection::{Affinity, ProjectionSegment, TruncationProjection};
 use super::*;
-use crate::text_layout::TextLayoutExt as _;
+use crate::test_support::{TestWindows as _, VisualTestContext};
 use gpui::{FontFallbacks, FontFeatures, StrikethroughStyle, UnderlineStyle, hsla, px};
 use smallvec::SmallVec;
 use std::cmp::Ordering;
@@ -18,8 +18,8 @@ fn deferred_face_remeasures_truncation_and_preserves_ordinary_cache_hits(
     cx: &mut gpui::TestAppContext,
 ) {
     crate::test_support::use_real_text_backend_with_startup_font(cx);
-    let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
-    let shape = |cx: &mut gpui::VisualTestContext| {
+    let (_, cx) = cx.open_view(|_, _| gpui::Empty);
+    let shape = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             let mut style = window.text_style();
             style.font_family = crate::bundled_fonts::LILEX_FONT_FAMILY.into();
@@ -54,7 +54,7 @@ fn display_width(window: &mut Window, text: &str, style: &TextStyle, font_size: 
     let runs = vec![style.clone().to_run(text.len())];
     window
         .text_system()
-        .shape_line(text.to_string().into(), font_size, &runs)
+        .shape_line(text.to_string().into(), font_size, &runs, None)
         .width
 }
 
@@ -351,7 +351,7 @@ fn truncated_layout_cache_distinguishes_fractional_widths(cx: &mut gpui::TestApp
     clear_truncated_layout_cache_for_test();
 
     let text: SharedString = "0123456789abcdef0123456789abcdef".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -381,13 +381,11 @@ fn truncated_layout_cache_distinguishes_fractional_widths(cx: &mut gpui::TestApp
     clear_truncated_layout_cache_for_test();
 }
 
-/// gpui-ce reports underline offsets below the baseline as positive (y-down)
-/// since `020fb167`; GitComet used to flip Parley's font-space offsets itself.
 #[gpui::test]
 fn sha_link_underlines_stay_below_the_baseline(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
     clear_truncated_layout_cache_for_test();
-    let cx = cx.add_empty_window();
+    let cx = cx.open_empty_window();
     let sha: SharedString = "e71b91c6e336d0f25cfc6b9ef09298a9d2506e24".into();
     let highlights = [(
         0..sha.len(),
@@ -401,42 +399,62 @@ fn sha_link_underlines_stay_below_the_baseline(cx: &mut gpui::TestAppContext) {
         },
     )];
 
-    cx.update(|window, app| {
-        for font_size in [11.0, 13.0, 20.0] {
-            let style = TextStyle {
-                font_family: crate::bundled_fonts::UI_MONOSPACE_FONT_FAMILY.into(),
-                font_size: px(font_size).into(),
-                ..window.text_style()
-            };
-            for (width, truncated) in [(100.0, true), (800.0, false)] {
-                let line = shape_truncated_line_cached(
-                    window,
-                    app,
-                    &style,
-                    &sha,
-                    Some(px(width)),
-                    TextTruncationProfile::Middle,
-                    &highlights,
-                    None,
-                );
-                assert_eq!(line.truncated, truncated);
-                let underlined = line
-                    .shaped_line
-                    .paint_fragments
-                    .iter()
-                    .filter(|fragment| fragment.style.underline.is_some())
-                    .collect::<Vec<_>>();
-                assert!(!underlined.is_empty());
-                for fragment in underlined {
+    for font_size in [11.0, 13.0, 20.0] {
+        for (width, truncated) in [(100.0, true), (800.0, false)] {
+            let mut baseline = px(0.0);
+            cx.draw(gpui::Point::default(), gpui::size(px(1000.0), px(40.0)), {
+                let baseline = &mut baseline;
+                |window, app| {
+                    let style = TextStyle {
+                        font_family: crate::bundled_fonts::UI_MONOSPACE_FONT_FAMILY.into(),
+                        font_size: px(font_size).into(),
+                        ..window.text_style()
+                    };
+                    let line = shape_truncated_line_cached(
+                        window,
+                        app,
+                        &style,
+                        &sha,
+                        Some(px(width)),
+                        TextTruncationProfile::Middle,
+                        &highlights,
+                        None,
+                    );
+                    assert_eq!(line.truncated, truncated);
+                    let shaped = &line.shaped_line;
+                    *baseline =
+                        (line.line_height - shaped.ascent - shaped.descent) / 2.0 + shaped.ascent;
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, app| {
+                            line.shaped_line
+                                .paint(
+                                    bounds.origin,
+                                    line.line_height,
+                                    gpui::TextAlign::Left,
+                                    None,
+                                    window,
+                                    app,
+                                )
+                                .unwrap();
+                        },
+                    )
+                }
+            });
+            cx.update(|window, _| {
+                let baseline = baseline.scale(window.scale_factor());
+                let underlines = window.painted_underlines();
+                assert!(!underlines.is_empty());
+                for underline in underlines {
                     assert!(
-                        fragment.underline_offset.is_some_and(|offset| offset > px(0.0)),
+                        underline.bounds.origin.y > baseline,
                         "SHA underline must clear the baseline at {font_size}px, width {width}px: {:?}",
-                        fragment.underline_offset,
+                        underline.bounds,
                     );
                 }
-            }
+            });
         }
-    });
+    }
     clear_truncated_layout_cache_for_test();
 }
 
@@ -445,7 +463,7 @@ fn truncated_layout_cache_distinguishes_style_fields(cx: &mut gpui::TestAppConte
     clear_truncated_layout_cache_for_test();
 
     let text: SharedString = "0123456789abcdef0123456789abcdef".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let base = window.text_style();
@@ -505,7 +523,7 @@ fn truncated_layout_cache_normalizes_focus_range_before_hashing(cx: &mut gpui::T
     clear_truncated_layout_cache_for_test();
 
     let text: SharedString = "aé0123456789abcdef0123456789abcdef".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -538,7 +556,7 @@ fn truncated_layout_cache_normalizes_focus_range_before_hashing(cx: &mut gpui::T
 #[gpui::test]
 fn truncated_layout_background_flag_includes_base_style_background(cx: &mut gpui::TestAppContext) {
     let text: SharedString = "0123456789abcdef0123456789abcdef".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let mut style = window.text_style();
@@ -565,7 +583,7 @@ fn end_truncation_uses_bounded_candidate_measurements(cx: &mut gpui::TestAppCont
     clear_truncated_layout_cache_for_test();
     reset_measure_candidate_calls_for_test();
     let text: SharedString = "a".repeat(512).into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -596,7 +614,7 @@ fn middle_or_end_truncation_cuts_the_end_once_three_letters_do_not_fit_each_side
     cx: &mut gpui::TestAppContext,
 ) {
     let text: SharedString = "feat/keyboard-navigation".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -629,8 +647,8 @@ fn middle_or_end_truncation_cuts_the_end_once_three_letters_do_not_fit_each_side
 /// follows the room the text has, not the text's length.
 #[gpui::test]
 fn middle_truncation_measurements_follow_the_width_not_the_text(cx: &mut gpui::TestAppContext) {
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
-    let measurements = |cx: &mut gpui::VisualTestContext, len: usize| {
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
+    let measurements = |cx: &mut VisualTestContext, len: usize| {
         clear_truncated_layout_cache_for_test();
         reset_measure_candidate_calls_for_test();
         let text: SharedString = "ab".repeat(len / 2).into();
@@ -666,7 +684,7 @@ fn middle_truncation_measurements_follow_the_width_not_the_text(cx: &mut gpui::T
 fn start_truncation_uses_bounded_candidate_measurements(cx: &mut gpui::TestAppContext) {
     reset_measure_candidate_calls_for_test();
     let text: SharedString = "a".repeat(512).into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -683,7 +701,7 @@ fn start_truncation_uses_bounded_candidate_measurements(cx: &mut gpui::TestAppCo
 
 #[gpui::test]
 fn highlighted_path_typing_does_not_measure_every_hidden_suffix(cx: &mut gpui::TestAppContext) {
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -737,7 +755,7 @@ fn truncate_around_focus_preserves_centered_focus_slice_when_full_focus_overflow
 ) {
     let text: SharedString = "prefix-aaaaaaaaaa-suffix".into();
     let focus = 7..17;
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -775,7 +793,7 @@ fn truncate_around_focus_returns_ellipsis_only_when_center_seed_cannot_fit(
 ) {
     let text: SharedString = "prefix-WWWWWW-suffix".into();
     let focus = 7..13;
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -798,7 +816,7 @@ fn truncate_around_focus_handles_multibyte_focus_ranges_on_grapheme_boundaries(
     let text: SharedString = "prefix-éééé-suffix".into();
     let normalized_focus =
         normalized_focus_range(text.as_ref(), Some(8..13)).expect("expected normalized focus");
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -864,7 +882,7 @@ fn middle_truncation_prefers_the_cut_that_keeps_both_ends() {
 #[gpui::test]
 fn middle_truncation_matches_an_exhaustive_search_of_every_cut(cx: &mut gpui::TestAppContext) {
     let text: SharedString = "WiWiWiWiWiWiWiWi".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -897,7 +915,7 @@ fn focus_truncation_matches_width_maximizing_reference_when_full_focus_fits(
     let text: SharedString = "left-WiWiWiWi-mid-WWWW-suffix".into();
     let focus = text.find("WiWiWiWi-mid").unwrap();
     let focus = focus..focus + "WiWiWiWi-mid".len();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -941,7 +959,7 @@ fn focus_truncation_matches_width_maximizing_reference_when_focus_overflows(
     let text: SharedString = "prefix-iiWWiiWWii-suffix".into();
     let focus = text.find("iiWWiiWWii").unwrap();
     let focus = focus..focus + "iiWWiiWWii".len();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -983,7 +1001,7 @@ fn path_profile_preserves_posix_and_drive_roots_in_display_output(cx: &mut gpui:
     let posix: SharedString = "/root/dir1/dir2/file.txt".into();
     let drive: SharedString = "C:\\root\\dir1\\dir2\\file.txt".into();
     let unc: SharedString = r"\\server\share\dir1\dir2\dir3\file.txt".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1038,7 +1056,7 @@ fn path_profile_prefers_last_dir_and_filename_over_partial_parent_names(
     cx: &mut gpui::TestAppContext,
 ) {
     let path: SharedString = "dir1/dir2/dir3/file_name_alpha.txt".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1066,7 +1084,7 @@ fn path_profile_falls_back_to_filename_only_when_last_dir_shape_is_too_wide(
     cx: &mut gpui::TestAppContext,
 ) {
     let path: SharedString = "dir1/dir2/file_name_alpha.txt".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1095,7 +1113,7 @@ fn path_profile_falls_back_to_filename_only_when_last_dir_shape_is_too_wide(
 #[gpui::test]
 fn path_profile_collapses_entire_prefix_before_hiding_filename(cx: &mut gpui::TestAppContext) {
     let path: SharedString = "dir1/dir2/file_name_alpha.txt".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1132,7 +1150,7 @@ fn path_profile_collapses_entire_prefix_before_hiding_filename(cx: &mut gpui::Te
 #[gpui::test]
 fn path_profile_drops_separator_before_hiding_filename_tail(cx: &mut gpui::TestAppContext) {
     let path: SharedString = "dir1/dir2/file_name_alpha.txt".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1171,7 +1189,7 @@ fn path_profile_preserves_filename_tail_and_extension_with_single_ellipsis(
     cx: &mut gpui::TestAppContext,
 ) {
     let path: SharedString = "dir1/dir2/file_name_alpha.txt".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1210,7 +1228,7 @@ fn path_profile_preserves_filename_tail_without_extension_with_single_ellipsis(
     cx: &mut gpui::TestAppContext,
 ) {
     let path: SharedString = "dir1/dir2/file_name_alpha".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1250,7 +1268,7 @@ fn path_profile_anchor_uses_nearest_left_candidate_within_the_same_tier(
 ) {
     let path_a: SharedString = "dir1/dir2/dir3/dir4/file_name_alpha.txt".into();
     let path_b: SharedString = "dir1/very_long_directory_name/dir4/file_name_beta.txt".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1325,7 +1343,7 @@ fn path_profile_anchor_does_not_force_filename_truncation_when_file_only_tier_fi
 ) {
     let path_a: SharedString = "dir1/dir2/file_name_alpha.txt".into();
     let path_b: SharedString = "very_long_directory_name/dir2/file_name_beta.txt".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1384,7 +1402,7 @@ fn path_profile_anchor_preserves_posix_drive_and_unc_roots(cx: &mut gpui::TestAp
     let posix: SharedString = "/root/dir1/dir2/file.txt".into();
     let drive: SharedString = "C:\\root\\dir1\\dir2\\file.txt".into();
     let unc: SharedString = r"\\server\share\dir1\dir2\dir3\file.txt".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1401,6 +1419,7 @@ fn path_profile_anchor_preserves_posix_drive_and_unc_roots(cx: &mut gpui::TestAp
                 posix_display.into(),
                 font_size,
                 &[style.clone().to_run(posix_display.len())],
+                None,
             )
             .x_for_index("/root/".len());
         let drive_anchor = window
@@ -1409,6 +1428,7 @@ fn path_profile_anchor_preserves_posix_drive_and_unc_roots(cx: &mut gpui::TestAp
                 drive_display.into(),
                 font_size,
                 &[style.clone().to_run(drive_display.len())],
+                None,
             )
             .x_for_index("C:\\root\\".len());
         let unc_anchor = window
@@ -1417,6 +1437,7 @@ fn path_profile_anchor_preserves_posix_drive_and_unc_roots(cx: &mut gpui::TestAp
                 unc_display.into(),
                 font_size,
                 &[style.clone().to_run(unc_display.len())],
+                None,
             )
             .x_for_index(r"\\server\share\dir1\".len());
 
@@ -1465,7 +1486,7 @@ fn path_profile_collapses_root_prefix_before_hiding_filename(cx: &mut gpui::Test
     let posix: SharedString = "/root/dir1/dir2/file.txt".into();
     let drive: SharedString = "C:\\root\\dir1\\dir2\\file.txt".into();
     let unc: SharedString = r"\\server\share\dir1\dir2\file.txt".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1527,7 +1548,7 @@ fn path_profile_collapses_root_prefix_before_hiding_filename(cx: &mut gpui::Test
 #[gpui::test]
 fn path_profile_falls_back_to_middle_for_non_paths(cx: &mut gpui::TestAppContext) {
     let text: SharedString = "module_name_with_no_separators".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1554,7 +1575,7 @@ fn path_profile_single_parent_multibyte_path_keeps_full_filename_before_hiding_i
     cx: &mut gpui::TestAppContext,
 ) {
     let path: SharedString = "dir/報告_日本語.文書".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1591,7 +1612,7 @@ fn path_profile_single_parent_multibyte_path_drops_separator_before_hiding_filen
     cx: &mut gpui::TestAppContext,
 ) {
     let path: SharedString = "dir/報告_日本語.文書".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1626,7 +1647,7 @@ fn path_profile_single_parent_multibyte_path_drops_separator_before_hiding_filen
 #[gpui::test]
 fn path_profile_preserves_multibyte_filename_tail_and_extension(cx: &mut gpui::TestAppContext) {
     let path: SharedString = "dir1/dir2/報告_日本語.文書".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1664,7 +1685,7 @@ fn path_profile_anchor_does_not_apply_once_filename_tail_tier_is_needed(
 ) {
     let path_a: SharedString = "very_long_directory_name/a.rs".into();
     let path_b: SharedString = "very_long_directory_name/報告_日本語.文書".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1788,7 +1809,7 @@ fn path_alignment_group_keeps_an_anchor_per_width_and_style() {
 fn two_ellipsis_projection_maps_hidden_boundaries_on_both_sides(cx: &mut gpui::TestAppContext) {
     let text: SharedString = "prefix-aaaaaaaaaa-suffix".into();
     let focus = 7..17;
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1856,7 +1877,7 @@ fn ref_leaf_cut_between(
     longer: &str,
 ) -> (String, bool) {
     let text: SharedString = text.to_owned().into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
     cx.update(|window, app| {
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());

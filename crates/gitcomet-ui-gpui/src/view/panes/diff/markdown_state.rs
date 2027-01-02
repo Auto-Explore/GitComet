@@ -23,9 +23,6 @@ pub(in crate::view) struct WorktreeMarkdownPreview {
     /// How tall each drawn block was, so frames build only what is near the
     /// viewport.
     pub(in crate::view) layout: rows::MarkdownDocumentLayoutCache,
-    /// Pictures still decoding that already have someone waiting to repaint
-    /// the pane when they finish.
-    pub(in crate::view) image_waits: FxHashSet<gpui::Resource>,
 }
 
 impl Default for WorktreeMarkdownPreview {
@@ -42,7 +39,6 @@ impl Default for WorktreeMarkdownPreview {
             block_scrolls: Default::default(),
             blocks: Default::default(),
             layout: Default::default(),
-            image_waits: FxHashSet::default(),
         }
     }
 }

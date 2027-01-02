@@ -117,6 +117,7 @@ impl ReflogPaneView {
         repo_id: RepoId,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        let pane = cx.weak_entity();
         div()
             .id("reflog_table_header")
             .flex()
@@ -130,16 +131,18 @@ impl ReflogPaneView {
             .bg(theme.colors.surface.panel)
             .border_b_1()
             .border_color(theme.colors.stroke.subtle)
-            .on_prepaint(
-                cx.listener(move |this, info: &gpui::InteractivityPrepaint, _, cx| {
-                    if let Some(panel) = this.panels.get_mut(&repo_id)
-                        && panel.table_width != Some(info.bounds.size.width)
-                    {
-                        panel.table_width = Some(info.bounds.size.width);
-                        cx.notify();
-                    }
-                }),
-            )
+            .child(gitcomet_ui_kit::paint_hook::on_prepaint(
+                move |bounds, _, cx| {
+                    let _ = pane.update(cx, |this, cx| {
+                        if let Some(panel) = this.panels.get_mut(&repo_id)
+                            && panel.table_width != Some(bounds.size.width)
+                        {
+                            panel.table_width = Some(bounds.size.width);
+                            cx.notify();
+                        }
+                    });
+                },
+            ))
             .child(
                 div()
                     .w(reflog_column(ui_scale, REFLOG_MARKER_COLUMN_PX))
@@ -187,7 +190,6 @@ impl ReflogPaneView {
         let handle = div()
             .id(id)
             .debug_selector(|| id.into())
-            .group(id)
             .absolute()
             .top_0()
             .bottom_0()
@@ -197,12 +199,10 @@ impl ReflogPaneView {
             .child(components::resize_grip(
                 theme,
                 self.ui_scale_percent,
-                id,
                 components::ResizeGripAxis::Vertical,
                 dragging,
                 Some(theme.colors.stroke.subtle),
             ))
-            .on_resize_drag(column)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -233,26 +233,24 @@ impl ReflogPaneView {
                     cx.notify();
                 }),
             )
-            .on_drag_move(cx.listener(
-                move |this, event: &gpui::DragMoveEvent<ReflogColumn>, _, cx| {
-                    if *event.drag(cx) != column {
-                        return;
-                    }
+            .on_resize_move(
+                dragging,
+                cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                     let Some(panel) = this.panels.get_mut(&repo_id) else {
                         return;
                     };
                     let Some(state) = panel.column_resize else {
                         return;
                     };
-                    let width = (state.start_width + event.event.position.x - state.start_x).clamp(
+                    let width = (state.start_width + event.position.x - state.start_x).clamp(
                         reflog_column(ui_scale, REFLOG_COLUMN_MIN_WIDTH_PX),
                         state.max_width,
                     );
                     let design_width = f32::from(width) / f32::from(reflog_column(ui_scale, 1.0));
                     panel.column_widths.set(column, design_width);
                     cx.notify();
-                },
-            ))
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {

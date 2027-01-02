@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn the_first_layout_change_in_a_second_window_keeps_an_independent_sidebar_choice(
@@ -100,7 +101,7 @@ fn interleaved_layout_and_settings_writes_preserve_an_independent_diff_engine(
 
 #[gpui::test]
 fn external_commands_appear_at_the_bottom_of_diff_settings(cx: &mut gpui::TestAppContext) {
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     cx.simulate_resize(size(
         px(SETTINGS_WINDOW_MIN_WIDTH_PX),
         px(SETTINGS_WINDOW_MIN_HEIGHT_PX),
@@ -140,7 +141,7 @@ fn external_commands_appear_at_the_bottom_of_diff_settings(cx: &mut gpui::TestAp
 #[gpui::test]
 fn external_merge_command_updates_and_resets_independently(cx: &mut gpui::TestAppContext) {
     let merge = r#""/my tools/resolve" $1 $2 $3 -o $4"#;
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     cx.simulate_resize(size(
         px(SETTINGS_WINDOW_MIN_WIDTH_PX),
         px(SETTINGS_WINDOW_MIN_HEIGHT_PX),
@@ -180,7 +181,7 @@ fn external_merge_command_updates_and_resets_independently(cx: &mut gpui::TestAp
 #[gpui::test]
 fn external_diff_settings_apply_immediately_and_can_be_cleared(cx: &mut gpui::TestAppContext) {
     assert!(SettingsCategory::Diff.matches_query("external diff tool"));
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     cx.update(|window, app| {
         settings.update(app, |settings, cx| {
             settings.select_category(SettingsCategory::Diff, cx)
@@ -207,7 +208,7 @@ fn external_diff_settings_apply_immediately_and_can_be_cleared(cx: &mut gpui::Te
 
 #[gpui::test]
 fn external_diff_reset_clears_the_override_and_the_input(cx: &mut gpui::TestAppContext) {
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     cx.simulate_resize(size(
         px(SETTINGS_WINDOW_MIN_WIDTH_PX),
         px(SETTINGS_WINDOW_MIN_HEIGHT_PX),
@@ -254,14 +255,14 @@ fn fallback_font_picker_searches_adds_reorders_and_removes_fonts(cx: &mut gpui::
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let mut cx = gpui::VisualTestContext::from_window(*settings.deref(), cx);
+    let mut cx = VisualTestContext::from_window(*settings.deref(), cx);
     cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(900.0)));
     settings
         .update(&mut cx, |view, _, cx| {
             view.select_category(SettingsCategory::Appearance, cx)
         })
         .unwrap();
-    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
         cx.update(|window, app| {
             let _ = window.draw(app);
         });
@@ -284,7 +285,7 @@ fn fallback_font_picker_searches_adds_reorders_and_removes_fonts(cx: &mut gpui::
         click(&mut cx, "settings_fallback_font_option_0");
     }
 
-    let order = |cx: &mut gpui::VisualTestContext| {
+    let order = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             crate::font_preferences::current(app)
                 .fallback_families()
@@ -306,7 +307,7 @@ fn fallback_font_picker_searches_adds_reorders_and_removes_fonts(cx: &mut gpui::
 #[test]
 fn settings_dropdown_background_is_darker_than_card_surface() {
     fn brightness(color: gpui::Rgba) -> f32 {
-        color.red + color.green + color.blue
+        color.r + color.g + color.b
     }
 
     let dark = AppTheme::gitcomet_dark();
@@ -340,7 +341,7 @@ fn expanded_settings_sections_render_scrollable_list_containers(cx: &mut gpui::T
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1800.0)));
     settings_cx.run_until_parked();
@@ -400,7 +401,7 @@ fn expanded_settings_sections_render_scrollable_list_containers(cx: &mut gpui::T
 
 #[gpui::test]
 fn settings_choices_fill_their_frame_at_each_density(cx: &mut gpui::TestAppContext) {
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     cx.simulate_resize(size(px(1075.0), px(1800.0)));
     for (zoom, density, font) in [
         (100, UiDensity::Compact, 14),
@@ -443,7 +444,7 @@ fn settings_choices_fill_their_frame_at_each_density(cx: &mut gpui::TestAppConte
 
 #[gpui::test]
 fn settings_choices_are_contiguous_in_static_and_scrolling_lists(cx: &mut gpui::TestAppContext) {
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     cx.simulate_resize(size(px(1075.), px(657.)));
     for (section, first, second) in [
         (
@@ -486,7 +487,7 @@ fn settings_choices_are_contiguous_in_static_and_scrolling_lists(cx: &mut gpui::
 #[gpui::test]
 fn narrow_settings_wrap_choice_descriptions_without_overlapping(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     settings.update(cx, |view, cx| {
         view.select_category(SettingsCategory::GitActivity, cx)
     });
@@ -510,7 +511,7 @@ fn narrow_settings_wrap_choice_descriptions_without_overlapping(cx: &mut gpui::T
 fn dropdowns_scroll_by_whole_rows_for_lines_and_exact_pixels_for_trackpads(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     cx.simulate_resize(size(px(1075.), px(657.)));
     settings.update(cx, |view, cx| {
         view.set_expanded_section(Some(SettingsSection::AllowedRemoteProtocols), cx);
@@ -523,7 +524,7 @@ fn dropdowns_scroll_by_whole_rows_for_lines_and_exact_pixels_for_trackpads(
     let position = row.center();
     cx.simulate_mouse_move(position, None, Modifiers::default());
     let mut scroll = |delta| {
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position,
             delta,
             ..Default::default()
@@ -546,7 +547,7 @@ fn dropdowns_scroll_by_whole_rows_for_lines_and_exact_pixels_for_trackpads(
 fn protocol_checkboxes_toggle_independently_from_either_the_box_or_row(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     cx.simulate_resize(size(px(1075.), px(657.)));
     settings.update(cx, |view, cx| {
         view.set_expanded_section(Some(SettingsSection::AllowedRemoteProtocols), cx);
@@ -596,7 +597,7 @@ fn settings_dropdowns_fit_without_inner_scroll(cx: &mut gpui::TestAppContext) {
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     settings_cx.run_until_parked();
@@ -658,7 +659,7 @@ fn non_macos_settings_window_renders_custom_chrome_controls(cx: &mut gpui::TestA
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.update(|window, app| {
         let _ = window.draw(app);
@@ -701,7 +702,7 @@ fn hidden_window_controls_keep_only_close_in_settings_chrome(cx: &mut gpui::Test
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -735,7 +736,7 @@ fn linux_settings_window_close_button_closes_only_the_settings_window(
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.update(|window, app| {
         let _ = window.draw(app);
@@ -855,7 +856,7 @@ fn repo_tab_close_button_toggle_hides_the_hovered_tab_close_button(cx: &mut gpui
     cx.run_until_parked();
     crate::view::test_support::redraw(cx);
 
-    let hover_inactive_tab = |cx: &mut gpui::VisualTestContext| {
+    let hover_inactive_tab = |cx: &mut VisualTestContext| {
         let tab = cx.debug_bounds("repo_tab_2").expect("inactive tab renders");
         cx.simulate_mouse_move(tab.center(), None, Modifiers::default());
         crate::view::test_support::redraw(cx);
@@ -1168,7 +1169,7 @@ fn diff_case_mode_setting_reaches_the_main_window(cx: &mut gpui::TestAppContext)
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let modes = |cx: &mut gpui::VisualTestContext| {
+    let modes = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let view = main_view.read(app);
             (
@@ -1286,7 +1287,7 @@ fn open_next_file_toggle_reaches_the_diff_pane(cx: &mut gpui::TestAppContext) {
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let pane_value = |cx: &mut gpui::VisualTestContext| {
+    let pane_value = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             main_view
                 .read(app)
@@ -1322,8 +1323,8 @@ fn commit_limits_apply_to_both_editors_on_enter_and_blur(cx: &mut gpui::TestAppC
     cx.update(crate::app::bind_text_input_keys_for_test);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (main, _) = GitCometView::open_test_window(cx, store, events);
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
-    let columns = |cx: &mut gpui::VisualTestContext| {
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
+    let columns = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let pane = main.read(app).details_pane.read(app);
             [
@@ -1337,7 +1338,7 @@ fn commit_limits_apply_to_both_editors_on_enter_and_blur(cx: &mut gpui::TestAppC
         })
     };
     settings.update_in(cx, |settings, window, cx| {
-        window.activate();
+        window.activate_window();
         settings.select_category(SettingsCategory::ChangeTracking, cx);
         assert_eq!(settings.commit_summary_warning_input.read(cx).text(), "50");
         assert_eq!(settings.commit_line_limit_input.read(cx).text(), "72");
@@ -1376,7 +1377,7 @@ fn commit_limits_apply_to_both_editors_on_enter_and_blur(cx: &mut gpui::TestAppC
 
 #[gpui::test]
 fn invalid_commit_limits_keep_the_saved_values(cx: &mut gpui::TestAppContext) {
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     settings.update(cx, |settings, cx| {
         settings.select_category(SettingsCategory::ChangeTracking, cx);
         take_queued(cx);
@@ -1440,7 +1441,7 @@ fn commit_message_auto_wrap_setting_reaches_the_commit_editors(cx: &mut gpui::Te
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let wrap_columns = |cx: &mut gpui::VisualTestContext| {
+    let wrap_columns = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let pane = main_view.read(app).details_pane.read(app);
             [
@@ -1554,7 +1555,7 @@ fn changed_file_list_defaults_reach_the_main_window(cx: &mut gpui::TestAppContex
 fn remote_prune_toggle_reaches_the_global_store_setting(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1598,7 +1599,7 @@ fn pull_fetch_scope_toggle_reaches_the_store_and_survives_the_prune_toggle(
 
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.update(|window, app| {
         let _ = window.draw(app);
         open_settings_window(app);
@@ -1664,7 +1665,7 @@ fn maintenance_toggle_reaches_the_store_and_withdraws_cards(cx: &mut gpui::TestA
     seeded.repos.push(repo);
     store.replace_snapshot_for_test(std::sync::Arc::new(seeded));
     let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1742,7 +1743,7 @@ fn submodule_follow_toggle_reaches_the_store(cx: &mut gpui::TestAppContext) {
 fn files_follow_toggle_reaches_the_global_store_setting(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1962,7 +1963,7 @@ fn graph_gradient_toggle_updates_every_main_window(cx: &mut gpui::TestAppContext
             });
         }
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), second_cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), second_cx);
     settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
     settings_window
         .update(&mut settings_cx, |settings, _, cx| {
@@ -2027,7 +2028,7 @@ fn italic_comments_toggle_restyles_every_main_window(cx: &mut gpui::TestAppConte
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (second, second_cx) = GitCometView::open_test_window(cx, store, events);
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), second_cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), second_cx);
     settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
     settings_window
         .update(&mut settings_cx, |settings, _, cx| {
@@ -2067,12 +2068,10 @@ fn group_worktree_tabs_switch_updates_each_open_window(cx: &mut gpui::TestAppCon
     use gitcomet_state::model::RepoTabMode;
     let (first_store, first_events) = AppStore::new_test(Arc::new(TestBackend));
     let (second_store, second_events) = AppStore::new_test(Arc::new(TestBackend));
-    let (first, _) = cx.add_window_view(|window, cx| {
-        GitCometView::new(first_store, first_events, None, window, cx)
-    });
-    let (second, second_cx) = cx.add_window_view(|window, cx| {
-        GitCometView::new(second_store, second_events, None, window, cx)
-    });
+    let (first, _) =
+        cx.open_view(|window, cx| GitCometView::new(first_store, first_events, None, window, cx));
+    let (second, second_cx) =
+        cx.open_view(|window, cx| GitCometView::new(second_store, second_events, None, window, cx));
     second_cx.update(|_, app| open_settings_window(app));
     second_cx.run_until_parked();
     let settings = second_cx.update(|_, app| {
@@ -2081,7 +2080,7 @@ fn group_worktree_tabs_switch_updates_each_open_window(cx: &mut gpui::TestAppCon
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .unwrap()
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), second_cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings.deref(), second_cx);
     settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
     settings
         .update(&mut settings_cx, |settings, _, cx| {
@@ -2155,7 +2154,7 @@ fn git_activity_auto_open_options_update_every_main_window(cx: &mut gpui::TestAp
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (second, second_cx) = GitCometView::open_test_window(cx, store, events);
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), second_cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), second_cx);
     settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
     settings_window
         .update(&mut settings_cx, |settings, _, cx| {
@@ -2225,7 +2224,7 @@ fn history_branch_names_options_update_every_main_window(cx: &mut gpui::TestAppC
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (second, second_cx) = GitCometView::open_test_window(cx, store, events);
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), second_cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), second_cx);
     settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
     settings_window
         .update(&mut settings_cx, |settings, _, cx| {

@@ -1,10 +1,11 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn popover_is_clickable_above_content(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         crate::view::GitCometView::new(store_for_view, events, None, window, cx)
     });
     seed_worktree_repo(
@@ -79,7 +80,7 @@ fn popover_is_clickable_above_content(cx: &mut gpui::TestAppContext) {
 fn popover_closes_when_clicking_outside(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         crate::view::GitCometView::new(store_for_view, events, None, window, cx)
     });
     seed_worktree_repo(
@@ -134,7 +135,7 @@ fn titlebar_hamburger_opens_app_menu(cx: &mut gpui::TestAppContext) {
     }
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         crate::view::GitCometView::new(store_for_view, events, None, window, cx)
     });
     seed_worktree_repo(
@@ -183,7 +184,7 @@ fn titlebar_hamburger_opens_from_keyboard_and_restores_focus_on_escape(
     }
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         crate::view::GitCometView::new(store_for_view, events, None, window, cx)
     });
     seed_worktree_repo(
@@ -279,8 +280,8 @@ fn titlebar_window_controls_update_tooltip_on_hover(cx: &mut gpui::TestAppContex
     assert_eq!(crate::view::test_support::tooltip_text(cx, &view), None);
 }
 
-fn simulate_key_press(cx: &mut gpui::VisualTestContext, key: &str) {
-    let keystroke = gpui::Keystroke::parse(key)
+fn simulate_key_press(cx: &mut VisualTestContext, key: &str) {
+    let keystroke = gitcomet_ui_kit::modifiers::parse_keystroke(key)
         .unwrap_or_else(|err| panic!("failed to parse test keystroke `{key}`: {err}"))
         .with_simulated_ime();
     cx.update(|window, app| {

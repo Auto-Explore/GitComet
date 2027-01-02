@@ -23,14 +23,6 @@ struct DiffSearchOverlayLayer {
     child: AnyElement,
 }
 
-impl IntoElement for DiffSearchOverlayLayer {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for DiffSearchOverlayLayer {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -69,14 +61,14 @@ impl Element for DiffSearchOverlayLayer {
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
+        _bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         _prepaint: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
         // Diff text rows paint in their own layers, so layer the search UI as a unit.
-        window.paint_layer(bounds, |window| self.child.paint(window, cx));
+        window.paint_layer(|window| self.child.paint(window, cx));
     }
 }
 
@@ -143,14 +135,9 @@ impl DiffRenderer {
         ))
         .max(0.01);
         let handle_w = px(7.0);
-        let group = gpui::SharedString::from(format!(
-            "annotate_resize_{}",
-            cx.entity().entity_id().as_u64()
-        ));
         div()
             .id("annotate_resize_handle")
             .debug_selector(|| "annotate_resize_handle".to_string())
-            .group(group.clone())
             .block_mouse_except_scroll()
             .absolute()
             .left((annot_w - handle_w / 2.0).max(px(0.0)))
@@ -161,12 +148,10 @@ impl DiffRenderer {
             .child(components::resize_grip(
                 theme,
                 ui_scale_percent,
-                group,
                 components::ResizeGripAxis::Vertical,
                 self.annotate_resize.is_some(),
                 None,
             ))
-            .on_resize_drag(AnnotateResizeHandle::Divider)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, _w, cx| {
@@ -177,23 +162,22 @@ impl DiffRenderer {
                         start_x: e.position.x,
                         start_width: f32::from(annot_w) / per_unit,
                     });
+                    cx.notify();
                 }),
             )
-            .on_drag_move(cx.listener(
-                move |this, e: &gpui::DragMoveEvent<AnnotateResizeHandle>, _w, cx| {
+            .on_resize_move(
+                self.annotate_resize.is_some(),
+                cx.listener(move |this, e: &MouseMoveEvent, _w, cx| {
                     let Some(state) = this.annotate_resize else {
                         return;
                     };
-                    if *e.drag(cx) != AnnotateResizeHandle::Divider {
-                        return;
-                    }
-                    let dx_design = f32::from(e.event.position.x - state.start_x) / per_unit;
+                    let dx_design = f32::from(e.position.x - state.start_x) / per_unit;
                     let (min, max) = this.annotate_column_limits(ui_scale_percent);
                     this.annotate_column_width = (state.start_width + dx_design).clamp(min, max);
                     this.invalidate_diff_wrap_visible_cache();
                     cx.notify();
-                },
-            ))
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _e, _w, cx| {
@@ -497,7 +481,7 @@ impl DiffRenderer {
             }
         }
 
-        if !handled && mods.secondary() && mods.number_of_modifiers() == 1 && key == "f" {
+        if !handled && is_secondary(&mods) && mods.number_of_modifiers() == 1 && key == "f" {
             handled = self.open_search_for_active_view(window, cx);
         }
 
@@ -2448,7 +2432,6 @@ impl DiffRenderer {
                                     // headings are margins.
                                     let document = std::sync::Arc::clone(document);
                                     let image_root = self.markdown_preview_image_root();
-                                    let drawn_pictures = rows::MarkdownDrawnPictures::default();
                                     let (scroll_handle, scrollbar_gutter) =
                                         self.markdown_scroll(&self.worktree_preview_scroll);
                                     self.restore_document_viewport(&scroll_handle);
@@ -2465,7 +2448,6 @@ impl DiffRenderer {
                                             picture_sizes: std::sync::Arc::clone(
                                                 &self.worktree_markdown.picture_sizes,
                                             ),
-                                            drawn_pictures: Some(drawn_pictures.clone()),
                                             row_boxes: Default::default(),
                                             block_scrolls: self
                                                 .worktree_markdown
@@ -2495,11 +2477,6 @@ impl DiffRenderer {
                                                 ),
                                         },
                                     );
-                                    self.watch_pending_markdown_preview_images(
-                                        drawn_pictures.take(),
-                                        cx,
-                                    );
-
                                     let edge_gap = crate::ui_scale::design_px_from_percent(
                                         super::diff::MARKDOWN_PREVIEW_DOCUMENT_EDGE_GAP_PX,
                                         ui_scale_percent,

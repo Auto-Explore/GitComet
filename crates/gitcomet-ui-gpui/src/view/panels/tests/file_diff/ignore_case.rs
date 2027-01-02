@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::panes::diff::diff_text::DiffLineAction;
 use gitcomet_core::domain::{DiffArea, DiffTarget};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 mod collapsed;
 
@@ -13,7 +14,7 @@ fn open_diff<'a>(
 ) -> (
     gpui::Entity<GitCometView>,
     gpui::Entity<DiffRenderer>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);

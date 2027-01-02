@@ -20,7 +20,7 @@ use gitcomet_extension_api::{
 };
 use gitcomet_state::msg::Msg;
 use gitcomet_state::session::WorkspaceId;
-use gpui::{Action, KeyBinding, WindowId};
+use gpui::{Action, WindowId};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::rc::Rc;
@@ -74,7 +74,10 @@ pub(in crate::view) fn open_host_count(cx: &mut App) -> usize {
 /// cannot be reached from inside its own update.
 pub(in crate::view) fn activate_later(window: gpui::AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| {
-        if window.update(cx, |_, window, _| window.activate()).is_ok() {
+        if window
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+        {
             cx.activate(true);
         }
     });
@@ -111,15 +114,21 @@ pub(crate) fn install_bindings(cx: &mut App) {
         return;
     };
     let palette = palette_rows(&registry);
-    cx.bind_keys(registry.key_bindings().iter().map(|binding| {
-        KeyBinding::new(
-            &binding.keystrokes,
-            RunExtensionCommand {
-                id: binding.command.to_string(),
-            },
-            binding.context.as_deref(),
-        )
-    }));
+    let bindings: Vec<_> = registry
+        .key_bindings()
+        .iter()
+        .map(|binding| {
+            gitcomet_ui_kit::modifiers::key_binding(
+                &binding.keystrokes,
+                RunExtensionCommand {
+                    id: binding.command.to_string(),
+                },
+                binding.context.as_deref(),
+                cx,
+            )
+        })
+        .collect();
+    cx.bind_keys(bindings);
     // Reaches a window with nothing focused in it; a focused window's own
     // handler claims the action first.
     cx.on_action(|action: &RunExtensionCommand, cx| {
@@ -197,7 +206,7 @@ pub(crate) fn entry_decision(
     origin: EntryOrigin,
     cx: &App,
 ) -> GateDecision {
-    let Some(host) = cx.try_read_global::<ExtensionHost>() else {
+    let Some(host) = cx.try_global::<ExtensionHost>() else {
         return GateDecision::Allow;
     };
     let gates = host.registry.entry_gates();
@@ -262,7 +271,7 @@ pub(in crate::view) fn menu_action_tooltip(
 /// commands are not offered.
 pub(in crate::view) fn menu_entries(location: MenuLocation, cx: &App) -> Rc<[ExtensionMenuEntry]> {
     let Some(registry) = cx
-        .try_read_global::<ExtensionHost>()
+        .try_global::<ExtensionHost>()
         .filter(|host| host.commands)
         .map(|host| Rc::clone(&host.registry))
     else {
@@ -297,7 +306,7 @@ pub(in crate::view) struct ExtensionRefMenuEntry {
 /// the branches-only ones among them; none while commands are not offered.
 pub(in crate::view) fn ref_menu_entries(cx: &App) -> Rc<[ExtensionRefMenuEntry]> {
     let Some(registry) = cx
-        .try_read_global::<ExtensionHost>()
+        .try_global::<ExtensionHost>()
         .filter(|host| host.commands)
         .map(|host| Rc::clone(&host.registry))
     else {
@@ -334,7 +343,7 @@ pub(crate) fn macos_menu_items(bare: bool, cx: &App) -> Vec<gpui::MenuItem> {
 
 /// The extension rows the command palette lists after the built-in ones.
 pub(in crate::view) fn palette_entries(cx: &App) -> &'static [CommandEntry] {
-    cx.try_read_global::<ExtensionHost>()
+    cx.try_global::<ExtensionHost>()
         .map_or(&[], |host| host.palette)
 }
 
@@ -345,7 +354,7 @@ pub(crate) fn provides_update_check(cx: &App) -> bool {
 
 /// The registry, or `None` when no extension is registered.
 pub(crate) fn registry(cx: &App) -> Option<Rc<Registry>> {
-    cx.try_read_global::<ExtensionHost>()
+    cx.try_global::<ExtensionHost>()
         .map(|host| Rc::clone(&host.registry))
 }
 
@@ -1277,10 +1286,11 @@ impl WindowHostImpl for HostWindow {
     fn open_workspace(
         &self,
         paths: Vec<std::path::PathBuf>,
+        opened: gitcomet_extension_api::OnWorkspaceOpened,
         cx: &mut App,
-    ) -> Result<WindowHost, HostError> {
+    ) -> Result<(), HostError> {
         self.live()?;
-        crate::app::open_extension_workspace(paths, cx)
+        crate::app::open_extension_workspace(paths, opened, cx)
     }
     fn main_window(&self, cx: &mut App) -> Result<WindowHost, HostError> {
         self.live()?;

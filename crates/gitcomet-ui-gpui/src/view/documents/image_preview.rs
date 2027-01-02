@@ -11,9 +11,9 @@ fn decode_image_with_limit(path: &Path, bytes: &[u8], detail_limit: u64) -> Resu
         Some(_) => crate::view::diff_utils::image_format_for_bytes(bytes),
         None => image_format_for_path(path),
     };
-    let Some((format, source)) = format
-        .and_then(|format| Source::new(format, bytes, detail_limit).map(|source| (format, source)))
-    else {
+    let Some((format, source)) = format.clone().and_then(|format| {
+        Source::new(format.clone(), bytes, detail_limit).map(|source| (format, source))
+    }) else {
         // Match gpui::img's format detection and validate the header without
         // allocating the full raster. The document can use its legacy renderer
         // when detail decoding is over budget or needs another supported codec.
@@ -29,7 +29,7 @@ fn decode_image_with_limit(path: &Path, bytes: &[u8], detail_limit: u64) -> Resu
         } else if let Err(error) = image_preview::svg::parse(bytes) {
             // gpui::img renders unrecognized bytes as SVG, but a broken raster
             // file reports its own codec's error rather than an SVG one.
-            return Err(match format.and_then(raster_format).map(decoder) {
+            return Err(match format.as_ref().and_then(raster_format).map(decoder) {
                 Some(Err(raster)) => raster.to_string(),
                 _ => error.to_string(),
             });
@@ -38,7 +38,7 @@ fn decode_image_with_limit(path: &Path, bytes: &[u8], detail_limit: u64) -> Resu
     };
     let preview = match source.svg() {
         Some(tree) => panes::diff::diff_cache::render_svg_image_diff_preview(tree),
-        None => panes::diff::diff_cache::render_raster_image_diff_preview(format, bytes),
+        None => panes::diff::diff_cache::render_raster_image_diff_preview(&format, bytes),
     };
     Ok(Input {
         source: Some(source),

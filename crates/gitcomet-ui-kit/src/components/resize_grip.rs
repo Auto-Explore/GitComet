@@ -2,8 +2,8 @@ use crate::theme::{AppTheme, with_alpha};
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, DispatchPhase, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PaintQuad, SharedString, Window, canvas, div, point, px, size,
+    App, Bounds, DispatchPhase, Div, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Window, canvas, div, point, px, size,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,40 +37,28 @@ fn drag_tint(theme: AppTheme) -> gpui::Rgba {
     theme.colors.accent.foreground
 }
 
-fn group_is_hovered(group: &str, window: &Window) -> bool {
-    let hit_test = window.mouse_hit_test();
-    hit_test.iter_hovered().any(|id| {
-        id.is_hovered(window)
-            && hit_test
-                .entry(id)
-                .is_some_and(|entry| entry.tags().iter().any(|tag| tag.as_ref() == group))
-    })
-}
-
-fn show_grip(group: &str, dragging: bool, window: &Window, cx: &App) -> bool {
+fn show_grip(strip: &Hitbox, dragging: bool, window: &Window, cx: &App) -> bool {
     dragging
         || (!crate::press_gesture::pointer_is_down(window, cx)
             && !cx.has_active_drag()
-            && group_is_hovered(group, window))
+            && strip.is_hovered(window))
 }
 
 /// Hover/drag visual for a resize divider: the whole strip stays interactive
 /// (cursor, drag, mouse handlers live on the strip), but only this centered
-/// segment tints on hover. The strip itself must carry `.group(group)` and no
-/// hover/active background of its own. Feedback is resolved during paint so a
+/// segment tints on hover. The strip itself must carry no hover/active
+/// background of its own. Feedback is resolved during paint so a
 /// scrollbar or text-selection drag suppresses even cached grips. Insert as a
 /// full-size child of the strip; `idle_line` draws the divider's always-on
 /// hairline when the divider separates two visible regions.
 pub fn resize_grip(
     theme: AppTheme,
     scale: impl Into<UiScale>,
-    group: impl Into<SharedString>,
     axis: ResizeGripAxis,
     dragging: bool,
     idle_line: Option<gpui::Rgba>,
 ) -> Div {
     let scale = scale.into();
-    let group: SharedString = group.into();
     let layer = || {
         div()
             .absolute()
@@ -89,9 +77,9 @@ pub fn resize_grip(
     });
 
     let grip = canvas(
-        |_, _, _| (),
-        move |bounds, _, window, cx| {
-            let shown = show_grip(group.as_ref(), dragging, window, cx);
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, strip, window, cx| {
+            let shown = show_grip(&strip, dragging, window, cx);
             if shown {
                 let extent = match axis {
                     ResizeGripAxis::Vertical => size(
@@ -115,13 +103,15 @@ pub fn resize_grip(
                 let radii =
                     gpui::Corners::all(px(theme.radii.pill)).clamp_radii_for_quad_size(extent);
                 window.paint_quad(
-                    PaintQuad::new(segment)
-                        .background(if dragging {
+                    gpui::fill(
+                        segment,
+                        if dragging {
                             drag_tint(theme)
                         } else {
                             resize_grip_hover_tint(theme)
-                        })
-                        .corner_radii(radii),
+                        },
+                    )
+                    .corner_radii(radii),
                 );
             }
             // Dirty only this grip's owning view. A window refresh also throws
@@ -136,20 +126,19 @@ pub fn resize_grip(
                     cx.notify(view);
                 }
             });
-            let release_group = group.clone();
+            let released_strip = strip.clone();
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                    let released = dragging
-                        || (!cx.has_active_drag() && group_is_hovered(&release_group, window));
+                    let released =
+                        dragging || (!cx.has_active_drag() && released_strip.is_hovered(window));
                     if released != shown {
                         cx.notify(view);
                     }
                 }
             });
-            let group = group.clone();
             window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture
-                    && show_grip(group.as_ref(), dragging, window, cx) != shown
+                    && show_grip(&strip, dragging, window, cx) != shown
                 {
                     cx.notify(view);
                 }

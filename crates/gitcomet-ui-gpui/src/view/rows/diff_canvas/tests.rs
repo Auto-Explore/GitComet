@@ -1,7 +1,7 @@
 use super::*;
 
 fn rgba(r: f32, g: f32, b: f32) -> gpui::Rgba {
-    gpui::Rgba::new(r, g, b, 1.0)
+    gpui::Rgba { r, g, b, a: 1.0 }
 }
 
 /// `gpui` shapes a line by splitting the text at each run boundary, so a

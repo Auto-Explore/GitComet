@@ -304,8 +304,7 @@ impl GitCometView {
 
     /// Filesystem work outside the editor that closing must not cut short.
     fn filesystem_writes_pending(&self, cx: &gpui::App) -> bool {
-        super::native_transfers::active(cx)
-            || self.file_operations.has_pending()
+        self.file_operations.has_pending()
             || !self.state.filesystem.pending.is_empty()
             || !self.ui_model.read(cx).documents.saves_drained(None)
     }
@@ -357,6 +356,13 @@ impl GitCometView {
                             .pending_file_edits_action
                             .take()
                             .expect("pending save action");
+                        // A close supersedes a move, also while the close is
+                        // put off and has yet to reach this guard.
+                        if action.moving_repo().is_some()
+                            && super::close_deletes::is_closing(this.window_handle.window_id(), cx)
+                        {
+                            return;
+                        }
                         // Failed saves stay dirty. Re-entering the guard
                         // prompts for those instead of detaching.
                         cx.defer(move |cx| retry_close_action(action, cx));

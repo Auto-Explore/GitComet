@@ -12,13 +12,15 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context as _, anyhow, bail};
+use futures::AsyncReadExt as _;
 use futures::future::BoxFuture;
-use gpui::http_client::{HttpClient, HttpResponse};
-use reqwest::StatusCode;
-use reqwest::header::LOCATION;
+use gpui::http_client::{AsyncBody, HttpClient, RedirectPolicy, Request, RequestTimeout, Response};
+use reqwest::header::{AUTHORIZATION, COOKIE, HeaderValue, LOCATION};
+use reqwest::{Method, StatusCode};
 use url::Url;
 
-/// How long a whole request may take, redirects and body included.
+/// How long a whole request may take, redirects and body included, unless it
+/// names a time of its own.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Ceiling on a response body.
@@ -28,8 +30,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// memory.
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
-/// Redirects to follow before giving up.
-const MAX_REDIRECTS: usize = 5;
+/// Redirects to follow before giving up, for a request that sets no lower limit.
+const MAX_REDIRECTS: u32 = 5;
 
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
@@ -53,7 +55,8 @@ pub struct Client {
 }
 
 struct Inner {
-    user_agent: String,
+    /// `None` when the name given is not a legal header value.
+    user_agent: Option<HeaderValue>,
     /// Built on the first request, on the runtime: building it loads the
     /// system's CA certificates, which must not slow or fail app launch.
     client: tokio::sync::OnceCell<reqwest::Client>,
@@ -63,7 +66,7 @@ impl Client {
     pub fn new(user_agent: &str) -> Self {
         Self {
             inner: Arc::new(Inner {
-                user_agent: user_agent.to_owned(),
+                user_agent: HeaderValue::from_str(user_agent).ok(),
                 client: tokio::sync::OnceCell::new(),
             }),
         }
@@ -71,19 +74,31 @@ impl Client {
 }
 
 impl HttpClient for Client {
-    fn get(
+    fn user_agent(&self) -> Option<&HeaderValue> {
+        self.inner.user_agent.as_ref()
+    }
+
+    /// reqwest reads the system's proxy settings itself, for each URL.
+    fn proxy(&self) -> Option<&Url> {
+        None
+    }
+
+    fn send(
         &self,
-        url: &str,
-        follow_redirects: bool,
-    ) -> BoxFuture<'static, anyhow::Result<HttpResponse>> {
+        request: Request<AsyncBody>,
+    ) -> BoxFuture<'static, anyhow::Result<Response<AsyncBody>>> {
         let inner = self.inner.clone();
-        let url = url.to_owned();
+        let timeout = request
+            .extensions()
+            .get::<RequestTimeout>()
+            .map_or(REQUEST_TIMEOUT, |timeout| timeout.0);
         let task = runtime().spawn(async move {
-            match tokio::time::timeout(REQUEST_TIMEOUT, inner.fetch(&url, follow_redirects)).await {
+            let url = request.uri().to_string();
+            match tokio::time::timeout(timeout, inner.fetch(request)).await {
                 Ok(result) => result,
                 Err(_) => Err(anyhow!(
                     "request timed out after {} seconds: {url}",
-                    REQUEST_TIMEOUT.as_secs()
+                    timeout.as_secs()
                 )),
             }
         });
@@ -109,34 +124,64 @@ impl Inner {
     async fn client(&self) -> reqwest::Result<&reqwest::Client> {
         self.client
             .get_or_try_init(|| async {
-                reqwest::Client::builder()
-                    .user_agent(&self.user_agent)
+                let mut client = reqwest::Client::builder()
                     // reqwest sets redirects per client; `fetch` follows them
                     // itself so each request can choose.
-                    .redirect(reqwest::redirect::Policy::none())
-                    .build()
+                    .redirect(reqwest::redirect::Policy::none());
+                if let Some(user_agent) = &self.user_agent {
+                    client = client.user_agent(user_agent.clone());
+                }
+                client.build()
             })
             .await
     }
 
-    async fn fetch(&self, url: &str, follow_redirects: bool) -> anyhow::Result<HttpResponse> {
+    async fn fetch(&self, request: Request<AsyncBody>) -> anyhow::Result<Response<AsyncBody>> {
         let client = self.client().await?;
-        let mut url = Url::parse(url).with_context(|| format!("invalid URL: {url}"))?;
+        let (mut parts, mut body) = request.into_parts();
+        let uri = parts.uri.to_string();
+        let mut url = Url::parse(&uri).with_context(|| format!("invalid URL: {uri}"))?;
+        // A page that moved is fetched from where it went. A request that sends
+        // something is not repeated somewhere its caller did not name.
+        let max_redirects = match parts.extensions.get::<RedirectPolicy>() {
+            _ if !matches!(parts.method, Method::GET | Method::HEAD) => None,
+            Some(RedirectPolicy::FollowAll) => Some(MAX_REDIRECTS),
+            Some(RedirectPolicy::FollowLimit(limit)) => Some(MAX_REDIRECTS.min(*limit)),
+            Some(RedirectPolicy::NoFollow) | None => None,
+        };
+        let mut sent = Vec::new();
+        body.read_to_end(&mut sent).await?;
+
         let mut redirects = 0;
         loop {
-            let response = client.get(url.clone()).send().await?;
-            let status = response.status();
-            if follow_redirects && let Some(next) = redirect_target(&url, &response)? {
-                if redirects == MAX_REDIRECTS {
-                    bail!("more than {MAX_REDIRECTS} redirects: {url}");
+            let response = client
+                .request(parts.method.clone(), url.clone())
+                .headers(parts.headers.clone())
+                .body(sent.clone())
+                .send()
+                .await?;
+            if let Some(max_redirects) = max_redirects
+                && let Some(next) = redirect_target(&url, &response)?
+            {
+                if redirects == max_redirects {
+                    bail!("more than {max_redirects} redirects: {url}");
+                }
+                if next.origin() != url.origin() {
+                    parts.headers.remove(AUTHORIZATION);
+                    parts.headers.remove(COOKIE);
                 }
                 redirects += 1;
                 url = next;
                 continue;
             }
 
-            let body = read_body_within_limit(response, MAX_RESPONSE_BYTES).await?;
-            return Ok(HttpResponse { status, body });
+            let mut answer = Response::new(AsyncBody::empty());
+            *answer.status_mut() = response.status();
+            *answer.headers_mut() = response.headers().clone();
+            *answer.body_mut() = read_body_within_limit(response, MAX_RESPONSE_BYTES)
+                .await?
+                .into();
+            return Ok(answer);
         }
     }
 }

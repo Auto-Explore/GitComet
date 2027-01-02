@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn yaml_file_diff_keeps_consistent_highlighting_for_added_paths_and_keys(
@@ -276,7 +277,7 @@ fn yaml_file_diff_keeps_consistent_highlighting_for_added_paths_and_keys(
     }
 
     fn draw_paint_record_for_visible_ix(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         visible_ix: usize,
         region: DiffTextRegion,
@@ -308,7 +309,7 @@ fn yaml_file_diff_keeps_consistent_highlighting_for_added_paths_and_keys(
     }
 
     fn assert_split_rows_match_render_cache(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         label: &str,
         expected_rows: Vec<ExpectedPaintRow>,
@@ -381,7 +382,7 @@ fn yaml_file_diff_keeps_consistent_highlighting_for_added_paths_and_keys(
     }
 
     fn assert_inline_rows_match_render_cache(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         label: &str,
         expected_rows: Vec<ExpectedPaintRow>,
@@ -1123,7 +1124,7 @@ fn yaml_file_diff_fallback_matches_prepared_document_for_deployment_ci(
     }
 
     fn draw_rows_for_visible_indices(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         visible_indices: &[usize],
     ) {
@@ -1170,7 +1171,7 @@ fn yaml_file_diff_fallback_matches_prepared_document_for_deployment_ci(
     }
 
     fn draw_paint_record_for_visible_ix(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         visible_ix: usize,
         region: DiffTextRegion,
@@ -2086,7 +2087,7 @@ fn yaml_file_diff_matches_prepared_document_for_build_release_artifacts(
     }
 
     fn draw_rows_for_visible_indices(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         visible_indices: &[usize],
     ) {
@@ -2133,7 +2134,7 @@ fn yaml_file_diff_matches_prepared_document_for_build_release_artifacts(
     }
 
     fn draw_paint_record_for_visible_ix(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         visible_ix: usize,
         region: DiffTextRegion,
@@ -2583,7 +2584,7 @@ fn yaml_same_content_rev_refresh_invalidates_cached_heuristic_file_diff_rows(
     }
 
     fn draw_rows_for_visible_indices(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         visible_indices: &[usize],
     ) {
@@ -2629,7 +2630,7 @@ fn yaml_same_content_rev_refresh_invalidates_cached_heuristic_file_diff_rows(
     }
 
     fn draw_paint_record_for_visible_ix(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         visible_ix: usize,
         region: DiffTextRegion,

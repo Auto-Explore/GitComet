@@ -5,6 +5,7 @@ use crate::view::branch_sidebar::{self, BranchSidebarRow, SidebarSection};
 use crate::view::panes::{hidden_sections::move_section, section_preferences};
 use crate::view::preferences::SidebarPreferences;
 use gitcomet_state::model::{Loadable, RepoId, RepoState};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::collections::BTreeSet;
 
 fn repo_state() -> Arc<AppState> {
@@ -29,9 +30,7 @@ fn repo_state() -> Arc<AppState> {
 }
 
 /// A main window showing [`repo_state`] in an expanded sidebar.
-fn main_window(
-    cx: &mut gpui::TestAppContext,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+fn main_window(cx: &mut gpui::TestAppContext) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
@@ -45,7 +44,7 @@ fn main_window(
     (main_view, cx)
 }
 
-fn settings_window(cx: &mut gpui::VisualTestContext) -> gpui::WindowHandle<SettingsWindowView> {
+fn settings_window(cx: &mut VisualTestContext) -> gpui::WindowHandle<SettingsWindowView> {
     cx.update(|_window, app| {
         app.windows()
             .into_iter()
@@ -56,7 +55,7 @@ fn settings_window(cx: &mut gpui::VisualTestContext) -> gpui::WindowHandle<Setti
 
 /// Whether the window's branch list has a Stashes section, and its rows.
 fn sidebar_rows(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     main_view: &Entity<GitCometView>,
 ) -> (bool, Vec<BranchSidebarRow>) {
     cx.update(|_window, app| {
@@ -87,7 +86,7 @@ fn the_sidebar_page_hides_and_restores_a_section_in_every_window(cx: &mut gpui::
     cx.run_until_parked();
     let settings = settings_window(cx);
     let stash_key = branch_sidebar::stash_section_storage_key();
-    let hidden_everywhere = |cx: &mut gpui::VisualTestContext| {
+    let hidden_everywhere = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let main = (**main_view.read(app).sidebar_pane.read(app).hidden_sections()).clone();
             let other = other
@@ -108,7 +107,7 @@ fn the_sidebar_page_hides_and_restores_a_section_in_every_window(cx: &mut gpui::
     assert_eq!(hidden_everywhere(cx), BTreeSet::new());
     assert!(sidebar_rows(cx, &main_view).0);
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings.deref(), cx);
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(900.0)));
     settings
         .update(&mut settings_cx, |view, _, cx| {
@@ -141,7 +140,7 @@ fn the_sidebar_page_hides_and_restores_a_section_in_every_window(cx: &mut gpui::
             format!("settings_window_sidebar_section_{}", section.key).leak();
         assert!(settings_cx.debug_bounds(selector).is_some(), "{selector}");
     }
-    let toggle = |settings_cx: &mut gpui::VisualTestContext| {
+    let toggle = |settings_cx: &mut VisualTestContext| {
         crate::view::test_support::redraw(settings_cx);
         let row = settings_cx
             .debug_bounds(format!("settings_window_sidebar_section_{stash_key}").leak())
@@ -195,10 +194,7 @@ fn the_sidebar_page_hides_and_restores_a_section_in_every_window(cx: &mut gpui::
 }
 
 /// The top-level sections of the window's branch list, top to bottom.
-fn listed_sections(
-    cx: &mut gpui::VisualTestContext,
-    main_view: &Entity<GitCometView>,
-) -> Vec<String> {
+fn listed_sections(cx: &mut VisualTestContext, main_view: &Entity<GitCometView>) -> Vec<String> {
     sidebar_rows(cx, main_view)
         .1
         .iter()
@@ -222,7 +218,7 @@ fn the_sidebar_page_moves_sections_and_resets_their_order_in_every_window(
     });
     cx.run_until_parked();
     let settings = settings_window(cx);
-    let order_everywhere = |cx: &mut gpui::VisualTestContext| {
+    let order_everywhere = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let main = main_view
                 .read(app)
@@ -262,14 +258,14 @@ fn the_sidebar_page_moves_sections_and_resets_their_order_in_every_window(
     let worktrees = SidebarSection::Worktrees;
     let worktrees_key = worktrees.storage_key();
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings.deref(), cx);
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(900.0)));
     settings
         .update(&mut settings_cx, |view, _, cx| {
             view.select_category(SettingsCategory::Sidebar, cx)
         })
         .unwrap();
-    let click = |settings_cx: &mut gpui::VisualTestContext, selector: String| {
+    let click = |settings_cx: &mut VisualTestContext, selector: String| {
         crate::view::test_support::redraw(settings_cx);
         let bounds = settings_cx
             .debug_bounds(selector.clone().leak())
@@ -357,7 +353,7 @@ fn the_sidebar_page_moves_sections_and_resets_their_order_in_every_window(
 /// The sidebar preferences of `main_view` and of the open settings window,
 /// which must agree.
 fn sidebar_everywhere(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     main_view: &Entity<GitCometView>,
     settings: gpui::WindowHandle<SettingsWindowView>,
 ) -> SidebarPreferences {
@@ -378,18 +374,15 @@ fn sidebar_everywhere(
 
 /// Settings opened on its Sidebar page, at a height that shows every row.
 fn sidebar_page(
-    cx: &mut gpui::VisualTestContext,
-) -> (
-    gpui::WindowHandle<SettingsWindowView>,
-    gpui::VisualTestContext,
-) {
+    cx: &mut VisualTestContext,
+) -> (gpui::WindowHandle<SettingsWindowView>, VisualTestContext) {
     cx.update(|window, app| {
         let _ = window.draw(app);
         open_settings_window(app);
     });
     cx.run_until_parked();
     let settings = settings_window(cx);
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings.deref(), cx);
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(900.0)));
     settings
         .update(&mut settings_cx, |view, _, cx| {
@@ -399,7 +392,7 @@ fn sidebar_page(
     (settings, settings_cx)
 }
 
-fn click_selector(settings_cx: &mut gpui::VisualTestContext, selector: String) {
+fn click_selector(settings_cx: &mut VisualTestContext, selector: String) {
     crate::view::test_support::redraw(settings_cx);
     let bounds = settings_cx
         .debug_bounds(selector.clone().leak())
@@ -714,7 +707,7 @@ fn a_hidden_section_of_an_unloaded_extension_is_listed_by_its_key(cx: &mut gpui:
     });
     cx.run_until_parked();
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings.deref(), cx);
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(900.0)));
     settings
         .update(&mut settings_cx, |view, _, cx| {

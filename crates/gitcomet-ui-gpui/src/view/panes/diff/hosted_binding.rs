@@ -6,7 +6,6 @@ use gitcomet_extension_api::{
     DiffLineRange, DiffLineSide, DiffPaneOptions, DiffPlacement, DiffRowDecorProvider,
     DiffScrollAnchor, DiffSelectionAction,
 };
-use palette::IntoColor;
 use std::rc::Rc;
 
 /// The lane beside each row that draws its annotation or decoration.
@@ -382,7 +381,7 @@ impl DiffRenderer {
             None if self.inline_row_draws_old(row) => old.or(new)?,
             None => new.or(old)?,
         };
-        provider(side, line)?.tint.map(IntoColor::into_color)
+        provider(side, line)?.tint.map(Into::into)
     }
 
     pub(in crate::view) fn select_hosted_row(&mut self, row: usize, shift: bool) -> bool {
@@ -949,13 +948,13 @@ impl DiffRenderer {
         let original_theme = this.theme;
         let style = this.hosted_decor.as_ref().unwrap().options.style;
         if let Some(color) = style.added_background {
-            this.theme.colors.diff.added.background = color.into_color();
+            this.theme.colors.diff.added.background = color.into();
         }
         if let Some(color) = style.removed_background {
-            this.theme.colors.diff.removed.background = color.into_color();
+            this.theme.colors.diff.removed.background = color.into();
         }
         if let Some(color) = style.context_background {
-            this.theme.colors.editor.background = color.into_color();
+            this.theme.colors.editor.background = color.into();
         }
         let document_rows: Vec<_> = range
             .clone()
@@ -993,6 +992,7 @@ impl DiffRenderer {
                         let inset = &decor.insets[inset];
                         let own_side = side.is_none_or(|side| side == inset.side);
                         let action = inset.on_click.clone().filter(|_| own_side);
+                        let secondary = this.theme.colors.foreground.secondary.into();
                         div()
                             .id(("hosted_inset", display))
                             .debug_selector(move || format!("hosted_diff_{pane_id}_row_{display}"))
@@ -1000,9 +1000,7 @@ impl DiffRenderer {
                             .w_full()
                             .overflow_hidden()
                             .bg(this.theme.colors.surface.raised)
-                            .text_color(inset.color.unwrap_or_else(|| {
-                                this.theme.colors.foreground.secondary.into_color()
-                            }))
+                            .text_color(inset.color.unwrap_or(secondary))
                             .child(if own_side {
                                 inset.lines[line].clone()
                             } else {

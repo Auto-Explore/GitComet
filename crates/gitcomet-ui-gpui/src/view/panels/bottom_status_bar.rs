@@ -535,7 +535,7 @@ impl BarItemOwner for BottomStatusBarView {
                         theme.colors.foreground.secondary,
                         scaled_px(12.0),
                     )
-                    .group_hover_style("bottom_status_bar_discord", move |s| {
+                    .group_hover("bottom_status_bar_discord", move |s| {
                         s.text_color(theme.colors.accent.foreground)
                     }),
                 )

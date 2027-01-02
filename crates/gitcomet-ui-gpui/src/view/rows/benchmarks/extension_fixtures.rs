@@ -206,7 +206,7 @@ impl ExtensionFrameFixture {
             self.cx.run_until_parked();
             self.cx
                 .update_window(self.window.into(), |_, window, cx| {
-                    window.draw(cx).clear(cx);
+                    window.draw(cx);
                 })
                 .unwrap();
             if self.cx.update(|cx| {
@@ -299,9 +299,7 @@ impl ExtensionFrameFixture {
             })
             .unwrap();
         self.cx
-            .update_window(self.window.into(), |_, window, cx| {
-                window.draw(cx).clear(cx)
-            })
+            .update_window(self.window.into(), |_, window, cx| window.draw(cx))
             .unwrap();
         self.rendered_rows.get()
     }
@@ -317,7 +315,7 @@ impl ExtensionFrameFixture {
         self.cx.run_until_parked();
         self.cx
             .update_window(self.shell.into(), |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
             })
             .unwrap();
     }
@@ -343,7 +341,7 @@ impl SettingsFrameFixture {
             .unwrap();
         self.cx
             .update_window(self.window.into(), |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
             })
             .unwrap();
         let pages = crate::view::perf::take_settings_pages_rendered();
@@ -476,7 +474,7 @@ impl HistoryAnnotationFrameFixture {
         self.shell
             .cx
             .update_window(self.shell.window.into(), |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
             })
             .unwrap();
     }
@@ -489,7 +487,7 @@ impl EmptyExtensionFrameFixture {
             .unwrap();
         self.cx
             .update_window(self.window.into(), |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
             })
             .unwrap();
         let calls = crate::view::perf::take_extension_dispatch_calls();

@@ -1,7 +1,6 @@
 use super::preferences::CommitMessageLimits;
 use super::*;
 use gitcomet_core::commit_message::{self, CommitMessageParts};
-use palette::IntoColor;
 use tab_width::{DEFAULT_TAB_WIDTH, char_columns};
 
 const TAB_SIZE: usize = DEFAULT_TAB_WIDTH as usize;
@@ -151,7 +150,7 @@ impl CommitMessageEditor {
     fn sync_limit_highlights(&self, cx: &mut gpui::Context<Self>) {
         let theme = AppTheme::current(cx);
         let tint = |color: gpui::Rgba| gpui::HighlightStyle {
-            color: Some(color.into_color()),
+            color: Some(color.into()),
             ..Default::default()
         };
         let warning = tint(LimitSeverity::Warning.color(theme));

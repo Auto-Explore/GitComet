@@ -43,6 +43,7 @@ fn monospace_sample_width(
             sample.to_owned().into(),
             font_size,
             &[style.to_run(sample.len())],
+            None,
         )
         .width
         .ceil()

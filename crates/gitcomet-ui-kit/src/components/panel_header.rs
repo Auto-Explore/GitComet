@@ -144,6 +144,7 @@ impl PanelHeader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
 
     struct Header {
         theme: AppTheme,
@@ -193,7 +194,7 @@ mod tests {
     #[gpui::test]
     fn tabs_and_tools_share_the_row_and_every_tab_has_an_icon(cx: &mut gpui::TestAppContext) {
         let theme = AppTheme::gitcomet_dark();
-        let (_view, cx) = cx.add_window_view(|_, _| Header { theme, tools: 2 });
+        let (_view, cx) = cx.open_view(|_, _| Header { theme, tools: 2 });
         crate::test_support::redraw(cx);
         let header = cx.debug_bounds("panel_header").unwrap();
         for selector in ["tab_on_icon", "tab_off_icon", "tool_0", "tool_1"] {
@@ -214,7 +215,7 @@ mod tests {
     fn nothing_is_cut_at_the_minimum_width(cx: &mut gpui::TestAppContext) {
         let theme = AppTheme::gitcomet_dark();
         let scale = UiScale::from_percent(100);
-        let (_view, cx) = cx.add_window_view(|_, _| Header { theme, tools: 2 });
+        let (_view, cx) = cx.open_view(|_, _| Header { theme, tools: 2 });
         let minimum = cx.update(|window, app| {
             PanelHeader::new("header", app)
                 .tab(
@@ -246,7 +247,7 @@ mod tests {
     fn a_measure_changes_with_what_the_width_is_measured_from(cx: &mut gpui::TestAppContext) {
         let theme = AppTheme::gitcomet_dark();
         let scale = UiScale::from_percent(100);
-        let (_view, cx) = cx.add_window_view(|_, _| Header { theme, tools: 0 });
+        let (_view, cx) = cx.open_view(|_, _| Header { theme, tools: 0 });
         cx.update(|window, app| {
             let measure = |selected: bool, tools: usize, ligatures: bool, app: &mut App| {
                 let mut fonts = crate::font_preferences::current(app);
