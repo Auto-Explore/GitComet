@@ -9,6 +9,7 @@ use gitcomet_git_gix::GixBackend;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 mod authors;
+mod changed_lines;
 mod file_history;
 mod focus;
 mod incremental;

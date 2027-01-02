@@ -1,5 +1,6 @@
 use super::*;
-use crate::history_find::{HistoryFindEffect, HistoryFindMsg, HistoryFindState};
+use crate::history_find::{FindCache, HistoryFindEffect, HistoryFindMsg};
+use gitcomet_core::history_find::HistoryFindTarget;
 
 pub(super) fn reduce(state: &mut AppState, event: HistoryFindMsg) -> Vec<Effect> {
     let repo_id = match &event {
@@ -25,7 +26,7 @@ pub(super) fn reduce(state: &mut AppState, event: HistoryFindMsg) -> Vec<Effect>
     ) {
         for repo in &mut state.repos {
             if repo.id != repo_id {
-                repo.history_state.find.close();
+                repo.history_state.find.release_text();
             }
         }
     }
@@ -42,15 +43,9 @@ pub(super) fn reduce(state: &mut AppState, event: HistoryFindMsg) -> Vec<Effect>
             {
                 return Vec::new();
             }
-            find.cancellation.cancel();
-            // Stopping keeps the commit text: the view stops for passing
-            // states (a regex mid-typing, a scope change, a tab switch).
-            *find = HistoryFindState {
-                seq: find.seq.wrapping_add(1),
-                rev: find.rev.wrapping_add(1),
-                cache: find.cache.take(),
-                ..Default::default()
-            };
+            // The view stops for passing states (a regex mid-typing, a scope
+            // change, a tab switch), so what was read is kept.
+            find.stop();
             let Some(request) = request else {
                 return Vec::new();
             };
@@ -60,15 +55,24 @@ pub(super) fn reduce(state: &mut AppState, event: HistoryFindMsg) -> Vec<Effect>
             find.index = Some(Arc::downgrade(index));
             // An invalid regex matches nothing.
             if index.is_empty() || request.query.regex_error().is_some() {
+                find.searched_to = request.projection.len();
                 find.done = true;
                 return Vec::new();
             }
+            let cache = match request.query.target() {
+                HistoryFindTarget::Commits => {
+                    FindCache::Commits(find.cache.get_or_insert_default().clone())
+                }
+                HistoryFindTarget::ChangedLines => {
+                    FindCache::ChangedLines(find.changed_lines.get_or_insert_default().clone())
+                }
+            };
             vec![Effect::HistoryFind(HistoryFindEffect {
                 repo_id,
                 seq: find.seq,
                 request,
                 cancellation: find.cancellation.clone(),
-                cache: find.cache.get_or_insert_default().clone(),
+                cache,
             })]
         }
         HistoryFindMsg::Found { seq, result, .. } => {
@@ -83,10 +87,11 @@ pub(super) fn reduce(state: &mut AppState, event: HistoryFindMsg) -> Vec<Effect>
                             Arc::make_mut(&mut find.visible).append(chunk.visible);
                         }
                     }
+                    find.searched_to = find.searched_to.max(chunk.searched_to);
                     find.done = chunk.done;
                 }
                 Err(error) => {
-                    find.error = Some(error.to_string());
+                    find.error = Some(error);
                 }
             }
             find.rev = find.rev.wrapping_add(1);

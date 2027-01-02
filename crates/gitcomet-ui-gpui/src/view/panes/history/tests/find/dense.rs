@@ -3,10 +3,9 @@
 //! background search finishes while another window is in front.
 use super::*;
 
-fn dense_index(count: usize, helpers: bool) -> (HistoryIndexHandle, Vec<Commit>) {
-    let mut builder =
-        HistoryIndexBuilder::new(HistorySnapshot("dense".into()), LogScope::AllBranches, 20)
-            .unwrap();
+pub(super) fn dense_index(count: usize, helpers: bool) -> (HistoryIndexHandle, Vec<Commit>) {
+    let snapshot = HistorySnapshot(format!("dense-{count}").into());
+    let mut builder = HistoryIndexBuilder::new(snapshot, LogScope::AllBranches, 20).unwrap();
     let raw = |row: usize| {
         let mut id = [0; 20];
         id[..8].copy_from_slice(&((count - row) as u64).to_be_bytes());

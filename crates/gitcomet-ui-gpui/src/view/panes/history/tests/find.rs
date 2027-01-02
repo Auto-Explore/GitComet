@@ -7,6 +7,7 @@ use super::*;
 use gitcomet_core::history_find::HistoryFindQuery;
 use gitcomet_core::text_search::TextSearchOptions;
 
+mod changed_lines;
 mod dense;
 
 const FIND_REPO_ID: RepoId = RepoId(1);
@@ -375,6 +376,7 @@ fn dimmed_rows(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometVie
 const MATCH_CASE: &str = "history_find_match_case";
 const WHOLE_WORD: &str = "history_find_whole_word";
 const REGEX: &str = "history_find_regex";
+const CHANGED_LINES: &str = "history_find_changed_lines";
 
 /// One user action in a [`run_script`] step.
 #[derive(Clone, Copy, Debug)]
@@ -1509,6 +1511,20 @@ impl GitRepository for IndexedFindRepo {
         })
     }
 
+    fn changed_line_search<'repo>(
+        &'repo self,
+        _query: &HistoryFindQuery,
+        cancellation: &CancellationToken,
+    ) -> Result<Box<dyn gitcomet_core::services::ChangedLineSearch + 'repo>> {
+        assert_eq!(self.mode, ScanMode::Hold, "report changed lines by hand");
+        self.scans_started.fetch_add(1, Ordering::SeqCst);
+        while !self.released.load(Ordering::SeqCst) {
+            cancellation.check_cancelled()?;
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Err(Error::new(ErrorKind::Cancelled))
+    }
+
     fn log_head_page(
         &self,
         _limit: usize,
@@ -1715,6 +1731,33 @@ fn mount_indexed_find_history(
     (view, store, cx, backend)
 }
 
+/// Replaces the shown history with `index` and waits for a search over it.
+fn show_index(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<GitCometView>,
+    store: &AppStore,
+    index: &HistoryIndexHandle,
+) {
+    let mut state = (*store.snapshot()).clone();
+    install_index(&mut state, index.clone());
+    let state = Arc::new(state);
+    store.replace_snapshot_for_test(Arc::clone(&state));
+    set_history_view_state_for_tests(cx, view, state);
+    wait_until(cx, "the new history to show", |cx| {
+        sync_view_with_store(cx, view);
+        cx.update(|_window, app| {
+            history_view(view, app)
+                .read(app)
+                .indexed
+                .presentation
+                .as_ref()
+                .is_some_and(|shown| Arc::ptr_eq(&shown.graph.projection.index, index))
+        }) && store_find(store)
+            .index
+            .is_some_and(|searched| searched.ptr_eq(&Arc::downgrade(index)))
+    });
+}
+
 fn store_find(store: &AppStore) -> HistoryFindState {
     store.snapshot().repos[0].history_state.find.clone()
 }
@@ -1820,7 +1863,7 @@ fn indexed_find_status(
                 matches: matches.visible.iter().collect::<Vec<_>>(),
                 complete: matches.complete,
                 pending: matches.pending,
-                failed: matches.failed,
+                failed: matches.failed.is_some(),
             })
         })
     })
@@ -1876,16 +1919,16 @@ fn indexed_dimmed_rows(
                 .filter(|(ix, _)| window.loaded.get(*ix).copied().unwrap_or(false))
                 .map(|(ix, row)| (window.start + ix, row))
                 .filter(|(visible_ix, (commit, row))| {
-                    rows.contains(visible_ix)
-                        && crate::view::panes::history::find::history_find_row_marks(
-                            query.as_ref(),
-                            commit,
-                            selected.as_ref() == Some(&commit.id),
-                            row.summary.as_ref(),
-                            row.author.as_ref(),
-                            "",
-                        )
-                        .0
+                    let selected = selected.as_ref() == Some(&commit.id);
+                    let (dimmed, _) = history.history_find_marks(
+                        query.as_ref(),
+                        commit,
+                        selected,
+                        row.summary.as_ref(),
+                        row.author.as_ref(),
+                        "",
+                    );
+                    rows.contains(visible_ix) && dimmed
                 })
                 .map(|(visible_ix, _)| visible_ix)
                 .collect()
@@ -2537,24 +2580,7 @@ fn indexed_history_find_keeps_its_matches_while_a_refreshed_index_is_searched(
 
     let (fetched, commits) = indexed_find_history_after_fetch("Add a feature on top");
     *backend.0.commits.write().unwrap() = commits;
-    let mut state = (*store.snapshot()).clone();
-    install_index(&mut state, fetched.clone());
-    let state = Arc::new(state);
-    store.replace_snapshot_for_test(Arc::clone(&state));
-    set_history_view_state_for_tests(cx, &view, state);
-    wait_until(cx, "the fetched history to show", |cx| {
-        sync_view_with_store(cx, &view);
-        cx.update(|_window, app| {
-            history_view(&view, app)
-                .read(app)
-                .indexed
-                .presentation
-                .as_ref()
-                .is_some_and(|shown| Arc::ptr_eq(&shown.graph.projection.index, &fetched))
-        }) && store_find(&store)
-            .index
-            .is_some_and(|index| index.ptr_eq(&Arc::downgrade(&fetched)))
-    });
+    show_index(cx, &view, &store, &fetched);
 
     // Every old row moved down by one under the new commit.
     let moved: Vec<usize> = all_fix_visible().iter().map(|row| row + 1).collect();

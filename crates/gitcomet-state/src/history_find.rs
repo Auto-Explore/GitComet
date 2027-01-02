@@ -1,13 +1,16 @@
 //! Find-in-history over every row of an indexed history, not only the rows
 //! whose text the viewport has loaded.
 use crate::model::RepoId;
+use gitcomet_core::error::Error;
 use gitcomet_core::history_find::HistoryFindQuery;
 use gitcomet_core::history_index::{HistoryIndex, HistoryIndexHandle, HistoryProjection};
 use gitcomet_core::services::{CancellationToken, Result};
 use std::sync::{Arc, Mutex, Weak};
 
 mod cache;
-use cache::HistoryFindCache;
+mod changed_lines;
+pub(crate) use cache::HistoryFindCache;
+use changed_lines::ChangedLinesCache;
 
 /// Thread-name prefix of the scan worker, so its reads are identifiable.
 pub const HISTORY_FIND_THREAD: &str = "gitcomet-history-find";
@@ -25,12 +28,17 @@ pub struct HistoryFindState {
     pub matches: Arc<Vec<Arc<[u32]>>>,
     /// Same matches in the list's coordinates, excluding stash helpers.
     pub visible: Arc<HistoryMatchRows>,
+    /// Every visible row before this one was searched.
+    pub searched_to: usize,
     pub done: bool,
-    pub error: Option<String>,
+    pub error: Option<Error>,
     pub rev: u64,
     pub(crate) seq: u64,
     pub(crate) cancellation: CancellationToken,
     pub(crate) cache: Option<Arc<Mutex<HistoryFindCache>>>,
+    /// Apart from `cache`: a cancelled scan can hold its cache a little
+    /// longer, and freeing the other must not wait for it.
+    pub(crate) changed_lines: Option<Arc<Mutex<ChangedLinesCache>>>,
 }
 
 impl HistoryFindState {
@@ -41,26 +49,35 @@ impl HistoryFindState {
     pub(crate) fn interrupt(&mut self) {
         self.cancellation.cancel();
         if self.query.is_some() && !self.done && self.error.is_none() {
-            *self = Self {
-                seq: self.seq.wrapping_add(1),
-                rev: self.rev.wrapping_add(1),
-                cache: self.cache.take(),
-                ..Self::default()
-            };
+            self.stop();
         }
     }
 
-    /// The find bar closed: stop searching and free the commit text.
-    pub(crate) fn close(&mut self) {
-        if self.query.is_none() && self.cache.is_none() {
-            return;
-        }
+    /// Clears the results but keeps what the next query can reuse.
+    pub(crate) fn stop(&mut self) {
         self.cancellation.cancel();
         *self = Self {
             seq: self.seq.wrapping_add(1),
             rev: self.rev.wrapping_add(1),
+            cache: self.cache.take(),
+            changed_lines: self.changed_lines.take(),
             ..Self::default()
         };
+    }
+
+    /// Another repository is searched: stop and free the commit text. The
+    /// changed-line answers are small and slow to find again, so they stay.
+    pub(crate) fn release_text(&mut self) {
+        if self.query.is_some() || self.cache.is_some() {
+            self.stop();
+            self.cache = None;
+        }
+    }
+
+    /// The find bar closed: stop searching and free everything.
+    pub(crate) fn close(&mut self) {
+        self.release_text();
+        self.changed_lines = None;
     }
 
     /// Identifies one search; its `matches` only grow while it lasts.
@@ -143,6 +160,8 @@ pub struct HistoryFindChunk {
     /// Index rows fit in `u32` (see `HistoryIndexBuilder::push`).
     pub matches: Arc<[u32]>,
     pub(crate) visible: Arc<[u32]>,
+    /// The visible rows searched so far: every one before this.
+    pub(crate) searched_to: usize,
     pub done: bool,
 }
 
@@ -166,11 +185,24 @@ impl HistoryFindChunk {
                 })
                 .collect()
         };
+        let searched_to = if done {
+            projection.len()
+        } else {
+            visible.last().map_or(0, |&row| row as usize + 1)
+        };
         Self {
             matches,
             visible,
+            searched_to,
             done,
         }
+    }
+
+    /// For a scan that goes on past its last match: every index row before
+    /// `row` was searched.
+    pub fn searched_before(mut self, row: usize, projection: &HistoryProjection) -> Self {
+        self.searched_to = projection.visible_position_at_or_after(row);
+        self
     }
 }
 
@@ -209,7 +241,14 @@ pub struct HistoryFindEffect {
     pub seq: u64,
     pub request: HistoryFindRequest,
     pub cancellation: CancellationToken,
-    pub(crate) cache: Arc<Mutex<HistoryFindCache>>,
+    pub(crate) cache: FindCache,
+}
+
+/// What a search reuses and fills, by what it matches.
+#[derive(Clone, Debug)]
+pub(crate) enum FindCache {
+    Commits(Arc<Mutex<HistoryFindCache>>),
+    ChangedLines(Arc<Mutex<ChangedLinesCache>>),
 }
 
 impl HistoryFindEffect {
