@@ -300,6 +300,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_clone_that_kept_its_repository_leads_with_what_happened_and_what_to_do() {
+        let text = ErrorText::parse(
+            "Repository cloned, but its files could not be checked out\n\n\
+             It is open without its files. Fix what Git reports, then use Reset hard on its latest commit.\n\n\
+             \x20   git clone https://example.com/team/example.git /tmp/example\n\n\
+             \x20   Cloning into 'example'...\n\
+             \x20   fatal: a.bin: smudge filter lfs failed\n\
+             \x20   warning: Clone succeeded, but checkout failed.",
+        );
+
+        assert_eq!(
+            text.summary,
+            "Repository cloned, but its files could not be checked out"
+        );
+        assert_eq!(
+            text.preview(),
+            Some(
+                "It is open without its files. Fix what Git reports, then use Reset hard on its latest commit."
+            )
+        );
+        assert_eq!(
+            text.command.as_deref(),
+            Some("git clone https://example.com/team/example.git /tmp/example")
+        );
+        assert!(
+            text.details.as_deref().is_some_and(
+                |details| details.ends_with("warning: Clone succeeded, but checkout failed.")
+            ),
+            "{:?}",
+            text.details
+        );
+    }
+
+    #[test]
     fn a_failed_git_command_splits_into_summary_command_and_output() {
         let text = ErrorText::parse(
             "Push failed:\n\n    git push origin main\n\n     ! [rejected] main -> main (fetch first)\n    error: failed to push some refs",

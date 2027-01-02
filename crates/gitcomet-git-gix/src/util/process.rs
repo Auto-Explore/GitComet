@@ -155,25 +155,18 @@ pub(super) fn command_may_require_auth(cmd: &Command) -> bool {
     // which also obtains its passphrase through askpass. Git LFS and git-annex
     // reach their servers through Git's credentials.
     git_subcommand(cmd, false).is_some_and(|(subcommand, _)| {
-        matches!(
-            subcommand,
-            "clone"
-                | "fetch"
-                | "pull"
-                | "push"
-                | "submodule"
-                | "ls-remote"
-                | "commit"
-                | "commit-tree"
-                | "tag"
-                | "merge"
-                | "rebase"
-                | "cherry-pick"
-                | "revert"
-                | "am"
-                | "lfs"
-                | "annex"
-        )
+        subcommand_reaches_a_server(subcommand)
+            || matches!(
+                subcommand,
+                "commit"
+                    | "commit-tree"
+                    | "tag"
+                    | "merge"
+                    | "rebase"
+                    | "cherry-pick"
+                    | "revert"
+                    | "am"
+            )
     })
 }
 
@@ -791,36 +784,70 @@ pub(super) fn run_command_with_timeout_auth(
     )
 }
 
-/// The askpass helper and staged auth for a command that may prompt.
-struct AskpassContext {
-    script: gitcomet_core::auth::askpass::AskPassScript,
-    auth: Option<PromptAuth>,
+/// The askpass helper and staged auth for a command that may prompt, and
+/// the credentials an extension provided for it.
+struct CommandCredentials {
+    prompt: Option<(
+        gitcomet_core::auth::askpass::AskPassScript,
+        Option<PromptAuth>,
+    )>,
+    provided: Option<ProvidedGitCredentials>,
 }
 
-impl AskpassContext {
-    fn configure(cmd: &mut Command, allow_auth: bool) -> Result<Option<Self>> {
-        if !command_may_require_auth(cmd) {
-            return Ok(None);
-        }
-        let auth = if allow_auth { command_git_auth() } else { None };
-        let script = create_askpass_script()
-            .map_err(|error| Error::from(error).with_context("create Git askpass helper", None))?;
-        configure_git_auth_prompt(cmd, auth.as_ref(), &script);
-        Ok(Some(Self { script, auth }))
+impl CommandCredentials {
+    fn configure(
+        cmd: &mut Command,
+        allow_auth: bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Self>> {
+        let workdir = git_invocation(cmd, false)
+            .and_then(|invocation| invocation.directory.map(Path::to_path_buf));
+        let credentials = git_credential_source(cmd, || {
+            workdir.as_deref().is_some_and(crate::repository_uses_lfs)
+        });
+        let prompt = if command_may_require_auth(cmd) {
+            let auth = if allow_auth { command_git_auth() } else { None };
+            let script = create_askpass_script().map_err(|error| {
+                Error::from(error).with_context("create Git askpass helper", None)
+            })?;
+            configure_git_auth_prompt(cmd, auth.as_ref(), &script);
+            Some((script, auth))
+        } else {
+            None
+        };
+        let provided = match (credentials, workdir.as_deref()) {
+            (Some(credentials), Some(workdir)) => credentials.provide(
+                cmd,
+                &GitCredentialRequest::new(GitCredentialTarget::Repository(workdir), cancelled),
+                prompt.as_ref().and_then(|(_, auth)| auth.as_ref()),
+            )?,
+            _ => None,
+        };
+        Ok((prompt.is_some() || provided.is_some()).then_some(Self { prompt, provided }))
     }
 
     /// The command's auth outcome; appends the host prompt git saw and, when
     /// a passphrase was asked for, its trailer to `stderr`.
-    fn finish(&self, stderr: &mut Vec<u8>, success: bool) -> AuthOutcome {
-        let outcome = resolve_auth_outcome(self.auth.as_ref(), &self.script, stderr, success);
-        append_host_prompt_to_stderr(stderr, &self.script);
+    fn finish(&self, stdout: &[u8], stderr: &mut Vec<u8>, success: bool) -> AuthOutcome {
+        let Some((script, auth)) = &self.prompt else {
+            if let Some(provided) = &self.provided {
+                provided.note_failure(stdout, stderr, success);
+            }
+            return AuthOutcome::NotRequested;
+        };
+        let outcome = resolve_auth_outcome(auth.as_ref(), script, stderr, success);
+        let outcome = match &self.provided {
+            Some(provided) => provided.finish(outcome, stdout, stderr, success),
+            None => outcome,
+        };
+        append_host_prompt_to_stderr(stderr, script);
         // On a failure with another cause, such as a pull refused for local
         // changes, a passphrase trailer would mislead.
         if matches!(
             outcome,
             AuthOutcome::NeedsInput(_) | AuthOutcome::Rejected(_)
         ) {
-            append_passphrase_prompt_to_stderr(stderr, &self.script);
+            append_passphrase_prompt_to_stderr(stderr, script);
         }
         outcome
     }
@@ -856,7 +883,12 @@ fn run_command_with_timeout_auth_activity(
     };
     let trace2 = Trace2Monitor::start(&mut cmd, activity, &liveness);
     let lfs_progress = LfsProgressMonitor::start(&mut cmd, activity, &liveness);
-    let askpass_context = AskpassContext::configure(&mut cmd, allow_auth)?;
+    let command_credentials = CommandCredentials::configure(&mut cmd, allow_auth, &|| {
+        command_cancellation_requested(
+            cancellation,
+            operation.as_ref().map(GitOperationContext::cancellation),
+        )
+    })?;
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     // Meters stream to the operation's progress; the captured stderr reads as
     // it would without them.
@@ -912,10 +944,10 @@ fn run_command_with_timeout_auth_activity(
     drop(lfs_progress);
     timing.stage("trace-finish");
 
-    let auth_outcome = askpass_context
+    let auth_outcome = command_credentials
         .as_ref()
         .map_or(AuthOutcome::NotRequested, |context| {
-            context.finish(&mut stderr, status.success())
+            context.finish(&stdout, &mut stderr, status.success())
         });
 
     if cancelled {
@@ -1182,7 +1214,12 @@ where
     )?;
     let liveness = LivenessClock::new();
     let trace2 = Trace2Monitor::start(&mut cmd, operation.as_ref(), &liveness);
-    let askpass_context = AskpassContext::configure(&mut cmd, true)?;
+    let command_credentials = CommandCredentials::configure(&mut cmd, true, &|| {
+        command_cancellation_requested(
+            cancellation,
+            operation.as_ref().map(GitOperationContext::cancellation),
+        )
+    })?;
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
     timing.stage("prepare");
@@ -1234,10 +1271,10 @@ where
     }
     timing.stage("trace-finish");
 
-    let auth_outcome = askpass_context
+    let auth_outcome = command_credentials
         .as_ref()
         .map_or(AuthOutcome::NotRequested, |context| {
-            context.finish(&mut stderr, status.success())
+            context.finish(b"", &mut stderr, status.success())
         });
 
     if cancelled {
