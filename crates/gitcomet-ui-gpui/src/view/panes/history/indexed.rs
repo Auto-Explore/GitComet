@@ -280,6 +280,7 @@ fn viewport_blocks(
     projection: &gitcomet_core::history_index::HistoryProjection,
     rows: std::ops::Range<usize>,
     logical: &super::scroll::LogicalViewport,
+    body_previews: bool,
 ) -> HistoryViewport {
     let screen = logical.visible_range().len().max(1);
     let (ahead, behind) = if logical.down { (2, 1) } else { (1, 2) };
@@ -298,6 +299,7 @@ fn viewport_blocks(
     HistoryViewport {
         blocks,
         visible_count,
+        body_previews,
     }
 }
 
@@ -343,18 +345,35 @@ fn window_commit_range(
     (first, last)
 }
 
-/// Commit text already in memory, for rows whose blocks have yet to load.
+/// Commit text already in memory, for rows whose blocks have yet to load. A row
+/// keeps the preview the old window painted, so previews do not blank while a
+/// new snapshot's blocks load. The old window goes last so its preview wins over
+/// a page's copy of the same commit.
 fn text_in_memory(
     window: Option<&WindowCache>,
     pages: &[Option<Arc<LogPage>>],
-) -> FxHashMap<CommitId, Commit> {
-    window
-        .into_iter()
-        .flat_map(|window| window.cache.page.commits.iter().zip(&window.loaded))
-        .filter(|(_, loaded)| **loaded)
-        .map(|(commit, _)| commit)
-        .chain(pages.iter().flatten().flat_map(|page| &page.commits))
-        .map(|commit| (commit.id.clone(), commit.clone()))
+) -> FxHashMap<CommitId, (Commit, Option<SharedString>)> {
+    let painted = window.into_iter().flat_map(|window| {
+        window
+            .cache
+            .page
+            .commits
+            .iter()
+            .zip(&window.loaded)
+            .zip(&window.cache.base.row_vms)
+            .filter(|((_, loaded), _)| **loaded)
+            .map(|((commit, _), row)| {
+                let preview = row.body_preview.as_ref().map(|vm| vm.shared().clone());
+                (commit, preview)
+            })
+    });
+    pages
+        .iter()
+        .flatten()
+        .flat_map(|page| &page.commits)
+        .map(|commit| (commit, None))
+        .chain(painted)
+        .map(|(commit, preview)| (commit.id.clone(), (commit.clone(), preview)))
         .collect()
 }
 
@@ -849,7 +868,12 @@ impl HistoryView {
             }
         }
         let (first, last) = window_commit_range(&shown, &plan, &logical);
-        let viewport = viewport_blocks(&shown.graph.projection, first..last, &logical);
+        let viewport = viewport_blocks(
+            &shown.graph.projection,
+            first..last,
+            &logical,
+            self.history_show_message_body,
+        );
         let snapshot = shown.graph.projection.index.snapshot.clone();
         if self
             .indexed
@@ -989,6 +1013,7 @@ impl HistoryView {
                     );
                     let mut loaded = Vec::with_capacity(context.len());
                     let mut commits = Vec::with_capacity(context.len());
+                    let mut previews = Vec::with_capacity(context.len());
                     for row in context.clone() {
                         cancellation.check_cancelled()?;
                         let raw = shown.graph.projection.raw_position(row).unwrap();
@@ -999,15 +1024,28 @@ impl HistoryView {
                                 shown.graph.projection.index.commit_id(raw).unwrap()
                             })
                         };
-                        let commit = (range_snapshot.as_ref() == Some(&snapshot))
-                            .then(|| {
-                                ranges
-                                    .get(&block)
-                                    .and_then(|range| range.commits.get(raw - block))
-                            })
+                        let seeded = || {
+                            seed.get(id())
+                                .map(|(commit, preview)| (commit, preview.clone()))
+                        };
+                        let from_range = (range_snapshot.as_ref() == Some(&snapshot))
+                            .then(|| ranges.get(&block))
                             .flatten()
-                            .or_else(|| seed.get(id()));
+                            .and_then(|range| {
+                                let commit = range.commits.get(raw - block)?;
+                                let preview = match &range.body_previews {
+                                    Some(previews) => {
+                                        previews[raw - block].clone().map(SharedString::from)
+                                    }
+                                    None => seeded().and_then(|(_, preview)| preview),
+                                };
+                                Some((commit, preview))
+                            });
+                        let (commit, preview) = from_range
+                            .or_else(seeded)
+                            .map_or((None, None), |(commit, preview)| (Some(commit), preview));
                         loaded.push(commit.is_some());
+                        previews.push(preview);
                         commits.push(commit.cloned().unwrap_or_else(|| Commit {
                             id: id().clone(),
                             parent_ids: Default::default(),
@@ -1018,6 +1056,8 @@ impl HistoryView {
                     }
                     let after = commits.split_off(window_rows.end);
                     let before = commits.drain(..window_rows.start).collect::<Vec<_>>();
+                    previews.truncate(window_rows.end);
+                    previews.drain(..window_rows.start);
                     let loaded = loaded[window_rows.clone()].to_vec();
                     let page = Arc::new(LogPage {
                         commits,
@@ -1039,7 +1079,8 @@ impl HistoryView {
                         .commits
                         .iter()
                         .enumerate()
-                        .map(|(ix, commit)| {
+                        .zip(previews)
+                        .map(|((ix, commit), preview)| {
                             if let Some(old) = &old_window
                                 && old.cache.base.request.repo_id == shown.key.repo_id
                                 && old.cache.base.request.branches_rev == shown.key.branches_rev
@@ -1051,6 +1092,11 @@ impl HistoryView {
                                 && let Some(&old_ix) =
                                     old.cache.base.visible_ix_by_commit.get(&commit.id)
                                 && old.cache.page.commits.get(old_ix) == Some(commit)
+                                && old.cache.base.row_vms[old_ix]
+                                    .body_preview
+                                    .as_ref()
+                                    .map(HistoryTextVm::shared)
+                                    == preview.as_ref()
                             {
                                 return old.cache.base.row_vms[old_ix].clone();
                             }
@@ -1077,6 +1123,7 @@ impl HistoryView {
                                         SharedString::new(summary)
                                     },
                                 ),
+                                body_preview: preview.filter(|_| !is_stash).map(HistoryTextVm::new),
                                 when: HistoryWhenVm::deferred(commit.time),
                                 short_sha: HistoryShortShaVm::new(commit.id.as_ref()),
                                 is_head: shown.head.as_deref() == Some(commit.id.as_ref()),
@@ -1267,6 +1314,7 @@ impl HistoryView {
                 || HistoryViewport {
                     blocks: block.into_iter().collect(),
                     visible_count: usize::from(block.is_some()),
+                    body_previews: self.history_show_message_body,
                 },
                 |(_, viewport)| viewport.clone(),
             );
@@ -1607,9 +1655,9 @@ mod cache_regressions {
         let mut logical =
             super::super::scroll::LogicalViewport::new(projection.len(), 1.0, (screen - 1) as f64);
         logical.set_position((HISTORY_BLOCK_SIZE - screen) as f64);
-        let before = viewport_blocks(&projection, logical.visible_range(), &logical);
+        let before = viewport_blocks(&projection, logical.visible_range(), &logical, false);
         logical.set_position(logical.position() + 1.0);
-        let after = viewport_blocks(&projection, logical.visible_range(), &logical);
+        let after = viewport_blocks(&projection, logical.visible_range(), &logical, false);
         assert_eq!(before.blocks, [0, HISTORY_BLOCK_SIZE]);
         assert_eq!(before.blocks, after.blocks);
         assert_eq!((before.visible_count, after.visible_count), (1, 2));
@@ -1883,6 +1931,29 @@ mod cancellation_tests {
             scroll_request(&history, cx, beyond).expect("smaller context releases extra block");
             cx.run_until_parked();
             assert_eq!(current(cx).loaded.len(), B);
+        }
+    }
+
+    /// Blocks are read with message previews only while rows show them, and
+    /// changing the setting asks again for the blocks already on screen.
+    #[gpui::test]
+    fn the_message_body_setting_decides_what_visible_blocks_are_read_with(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (history, cx) = indexed_history(cx, 2 * HISTORY_BLOCK_SIZE);
+        for shown in [true, false, true] {
+            cx.update(|_, app| {
+                history.update(app, |history, cx| {
+                    history.set_history_show_message_body(shown, cx);
+                })
+            });
+            cx.run_until_parked();
+            cx.update(|_, app| {
+                let requested = &history.read(app).indexed.requested_blocks;
+                let (_, viewport) = requested.as_ref().expect("requested blocks");
+                assert_eq!(viewport.body_previews, shown);
+                assert_eq!(viewport.blocks.first(), Some(&0));
+            });
         }
     }
 

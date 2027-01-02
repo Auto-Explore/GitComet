@@ -86,6 +86,7 @@ fn history_under_load() {
             viewport: HistoryViewport {
                 blocks: vec![block],
                 visible_count: 1,
+                body_previews: false,
             },
             retry: false,
         }));

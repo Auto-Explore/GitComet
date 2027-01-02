@@ -93,6 +93,7 @@ impl PreferenceChange {
             }
             Self::HistoryHighlightCommitChain(v) => patch.history_highlight_commit_chain = Some(*v),
             Self::HistoryShowGraphGradient(v) => patch.history_show_graph_gradient = Some(*v),
+            Self::HistoryShowMessageBody(v) => patch.history_show_message_body = Some(*v),
             Self::FilesFollowSelectedCommit(v) => {
                 patch.file_browser_follow_selected_commit = Some(*v)
             }

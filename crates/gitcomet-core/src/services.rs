@@ -844,6 +844,7 @@ pub trait GitRepository: Send + Sync {
 
     /// Share immutable decoded blocks across consumers. Existing backends keep
     /// their value-returning implementation; indexed delivery retains this Arc.
+    /// A block has message previews only if a reader that wants them left it.
     fn read_history_range_shared(
         &self,
         index: &crate::history_index::HistoryIndexHandle,
@@ -852,6 +853,23 @@ pub trait GitRepository: Send + Sync {
     ) -> Result<Arc<crate::history_index::HistoryRange>> {
         self.read_history_range(index, range, cancellation)
             .map(Arc::new)
+    }
+
+    /// The same blocks with every commit's message preview, for History rows
+    /// that show them. The slots are always there: a block without them would
+    /// be asked for again.
+    fn read_history_range_with_previews(
+        &self,
+        index: &crate::history_index::HistoryIndexHandle,
+        range: std::ops::Range<usize>,
+        cancellation: &CancellationToken,
+    ) -> Result<Arc<crate::history_index::HistoryRange>> {
+        let mut block = self.read_history_range_shared(index, range, cancellation)?;
+        if block.body_previews.is_none() {
+            let block = Arc::make_mut(&mut block);
+            block.body_previews = Some(vec![None; block.commits.len()].into());
+        }
+        Ok(block)
     }
 
     /// Read or refresh a history snapshot. Backends without snapshot support

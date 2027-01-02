@@ -76,6 +76,7 @@ pub(super) fn schedule(
                     seq,
                     index,
                     start,
+                    body_previews,
                     cancellation,
                     ..
                 } => {
@@ -84,7 +85,11 @@ pub(super) fn schedule(
                         return;
                     }
                     let end = (start + HISTORY_BLOCK_SIZE).min(index.len());
-                    let result = repo.read_history_range_shared(&index, start..end, &cancellation);
+                    let result = if body_previews {
+                        repo.read_history_range_with_previews(&index, start..end, &cancellation)
+                    } else {
+                        repo.read_history_range_shared(&index, start..end, &cancellation)
+                    };
                     if cancellation.is_cancelled() {
                         return;
                     }

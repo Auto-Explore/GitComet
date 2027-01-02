@@ -10,6 +10,8 @@ pub struct HistoryViewport {
     pub blocks: Vec<usize>,
     /// The leading blocks that intersect the viewport. Remaining blocks are prefetch.
     pub visible_count: usize,
+    /// Whether the rows show message previews, so that their blocks need them.
+    pub body_previews: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,6 +25,7 @@ pub(crate) struct PendingRange {
     pub(crate) seq: u64,
     pub(crate) cancellation: CancellationToken,
     pub(crate) priority: HistoryReadPriority,
+    pub(crate) body_previews: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -162,6 +165,7 @@ pub enum IndexedHistoryEffect {
         index: HistoryIndexHandle,
         start: usize,
         priority: HistoryReadPriority,
+        body_previews: bool,
         cancellation: CancellationToken,
     },
 }

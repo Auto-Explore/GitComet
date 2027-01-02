@@ -711,3 +711,53 @@ fn a_reused_repository_reloads_packed_refs_rewritten_without_a_newer_mtime() {
         "the new packed tip must reach the next history read"
     );
 }
+
+#[test]
+fn message_previews_are_read_only_for_rows_that_show_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    run_git(path, &["init", "-q", "-b", "main"]);
+    run_git(path, &["config", "user.name", "You"]);
+    run_git(path, &["config", "user.email", "you@example.com"]);
+    commit_file_at(path, "a.txt", "a", "subject only", 1);
+    commit_file_at(
+        path,
+        "b.txt",
+        "b",
+        "subject\n\nWhy it changed.\n\nSigned-off-by: A <a@example.com>",
+        2,
+    );
+    let repo = GixBackend.open(path).unwrap();
+    let index = index(repo.as_ref(), HistoryMode::FullReachable, None);
+    let cancel = CancellationToken::new();
+
+    let rows = 0..index.len();
+    let plain = repo
+        .read_history_range_shared(&index, rows.clone(), &cancel)
+        .unwrap();
+    assert_eq!(plain.body_previews, None);
+
+    // Previews are turned on while the block is still shared.
+    let shown = repo
+        .read_history_range_with_previews(&index, rows.clone(), &cancel)
+        .unwrap();
+    let previews: Vec<Option<&str>> = shown
+        .body_previews
+        .as_deref()
+        .expect("a slot per commit")
+        .iter()
+        .map(Option::as_deref)
+        .collect();
+    assert_eq!(previews, [Some("Why it changed."), None]);
+    assert_eq!(plain.commits, shown.commits);
+
+    // Turned off again, the block with previews serves as well.
+    drop(plain);
+    let reused = repo
+        .read_history_range_shared(&index, rows.clone(), &cancel)
+        .unwrap();
+    assert!(Arc::ptr_eq(&shown, &reused));
+
+    let found = repo.read_history_range(&index, rows, &cancel).unwrap();
+    assert_eq!(found.body_previews, None, "find's read skips the messages");
+}

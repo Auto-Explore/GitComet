@@ -177,6 +177,7 @@ pub(super) fn reduce(inputs: &ReducerInputs, state: &mut AppState, event: Event)
             let viewport = HistoryViewport {
                 visible_count: blocks.len(),
                 blocks,
+                body_previews: false,
             };
             update_viewport(&mut repo.history_state.indexed, snapshot, viewport, retry);
         }
@@ -200,18 +201,22 @@ pub(super) fn reduce(inputs: &ReducerInputs, state: &mut AppState, event: Event)
                 .range_index
                 .as_ref()
                 .is_none_or(|index| index.snapshot != snapshot)
-                || history
-                    .pending
-                    .get(&start)
-                    .is_none_or(|pending| pending.seq != seq)
             {
                 return Vec::new();
             }
+            let body_previews = match history.pending.get(&start) {
+                Some(pending) if pending.seq == seq => pending.body_previews,
+                _ => return Vec::new(),
+            };
             history.pending.remove(&start);
             match result {
                 Ok(range)
                     if range.snapshot == snapshot
                         && range.start == start
+                        && match &range.body_previews {
+                            Some(previews) => previews.len() == range.commits.len(),
+                            None => !body_previews,
+                        }
                         && history.range_index.as_ref().is_some_and(|index| {
                             range.commits.len()
                                 == HISTORY_BLOCK_SIZE.min(index.len().saturating_sub(start))
@@ -299,7 +304,10 @@ fn update_viewport(
         history.range_index = Some(index.clone());
         history.rev = history.rev.wrapping_add(1);
     }
-    let mut desired = HistoryViewport::default();
+    let mut desired = HistoryViewport {
+        body_previews: viewport.body_previews,
+        ..HistoryViewport::default()
+    };
     for (position, block) in viewport
         .blocks
         .into_iter()
@@ -337,13 +345,20 @@ fn schedule_ranges(history: &mut IndexedHistoryState, repo_id: RepoId) -> Vec<Ef
     let Some(index) = history.range_index.clone() else {
         return Vec::new();
     };
+    let body_previews = history.desired.body_previews;
     let next: smallvec::SmallVec<_, 2> = history
         .desired
         .blocks
         .iter()
         .enumerate()
         .filter(|(_, start)| {
-            !history.ranges.contains_key(*start) && !history.range_errors.contains_key(*start)
+            // A block read while previews were off is shown until its
+            // replacement arrives.
+            history
+                .ranges
+                .get(*start)
+                .is_none_or(|range| body_previews && range.body_previews.is_none())
+                && !history.range_errors.contains_key(*start)
         })
         .take(2)
         .map(|(position, &start)| {
@@ -356,7 +371,8 @@ fn schedule_ranges(history: &mut IndexedHistoryState, repo_id: RepoId) -> Vec<Ef
         })
         .collect();
     history.pending.retain(|start, pending| {
-        let keep = next.contains(&(*start, pending.priority));
+        let keep =
+            next.contains(&(*start, pending.priority)) && pending.body_previews == body_previews;
         if !keep {
             pending.cancellation.cancel();
         }
@@ -375,6 +391,7 @@ fn schedule_ranges(history: &mut IndexedHistoryState, repo_id: RepoId) -> Vec<Ef
                 seq: history.range_seq,
                 cancellation: cancellation.clone(),
                 priority,
+                body_previews,
             },
         );
         effects.push(Effect::IndexedHistory(Work::Range {
@@ -383,6 +400,7 @@ fn schedule_ranges(history: &mut IndexedHistoryState, repo_id: RepoId) -> Vec<Ef
             index: index.clone(),
             start,
             priority,
+            body_previews,
             cancellation,
         }));
     }
