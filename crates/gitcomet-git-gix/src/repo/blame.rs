@@ -9,17 +9,20 @@ use crate::util::{
     bytes_to_text_preserving_utf8, git_command_timeout, path_buf_from_git_bytes,
     push_literal_paths, run_git_parsed_stdout, run_git_with_output, run_git_with_stdin_capture,
 };
-use gitcomet_core::domain::{DiffArea, is_uncommitted_commit_id};
+use gitcomet_core::domain::{CommitId, DiffArea, is_uncommitted_commit_id};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::process::GitVersion;
-use gitcomet_core::services::{BlameLine, CommandOutput, ConflictSide, Result};
+use gitcomet_core::services::{BlameLine, BlameRevision, CommandOutput, ConflictSide, Result};
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod buffer;
 pub(super) mod cache;
+#[cfg(test)]
+mod navigation_tests;
 
 struct BlameCommitMetadata {
     commit_id_text: Arc<str>,
@@ -27,44 +30,39 @@ struct BlameCommitMetadata {
     author_time_unix: Option<i64>,
     summary: Arc<str>,
     body: Option<Arc<str>>,
-    prior_exists: bool,
 }
 
-/// Whether `path` exists in the tree of `commit`'s first parent. Returns
-/// `false` for root commits (no parent) or when the path is absent there,
-/// which is exactly when navigating to the parent revision is a dead end.
-fn file_exists_at_first_parent(
+/// Resolve the logical commit through GitComet's ref adapter when gix's
+/// file-backed replacement map cannot represent the repository's history.
+fn blame_object(
     repo: &gix::Repository,
-    commit: &gix::Commit<'_>,
+    id: gix::ObjectId,
+    git_history: bool,
+) -> Result<gix::ObjectId> {
+    if git_history {
+        crate::refs::resolve_replacement(
+            repo,
+            id,
+            &gitcomet_core::services::CancellationToken::new(),
+        )
+    } else {
+        Ok(id)
+    }
+}
+
+struct HeadFile<'r> {
+    commit: gix::ObjectId,
+    entry: gix::object::tree::Entry<'r>,
+}
+
+fn file_at_head<'r>(
+    repo: &'r gix::Repository,
+    commit: gix::ObjectId,
     path: &Path,
-) -> bool {
-    let Some(parent_id) = commit.parent_ids().next() else {
-        return false;
-    };
-    tree_contains_path(repo, parent_id.detach(), path)
-}
-
-/// Whether `path` resolves to an entry in the tree of object `id`. Returns
-/// `false` if the object can't be found, isn't tree-ish, or lacks the path.
-fn tree_contains_path(repo: &gix::Repository, id: gix::ObjectId, path: &Path) -> bool {
-    let Ok(object) = repo.find_object(id) else {
-        return false;
-    };
-    let Ok(tree) = object.peel_to_tree() else {
-        return false;
-    };
-    matches!(tree.lookup_entry_by_path(path), Ok(Some(entry)) if !entry.mode().is_tree())
-}
-
-/// Whether `path` exists in the tree of the current `HEAD`. Returns `false`
-/// when there is no `HEAD` (unborn branch) or the path is absent there — exactly
-/// when `git blame` would fail with "no such path ... in HEAD" because the file
-/// has no committed history and all of its lines are local changes.
-fn path_exists_at_head(repo: &gix::Repository, path: &Path) -> Result<bool> {
-    let Some(id) = crate::refs::head_oid(repo)? else {
-        return Ok(false);
-    };
-    Ok(tree_contains_path(repo, id, path))
+) -> Option<HeadFile<'r>> {
+    let tree = repo.find_object(commit).ok()?.peel_to_tree().ok()?;
+    let entry = tree.lookup_entry_by_path(path).ok()??;
+    (!entry.mode().is_tree()).then_some(HeadFile { commit, entry })
 }
 
 /// Read the staged (index) content for `path` to blame. This is normally the
@@ -105,6 +103,7 @@ fn synthesize_uncommitted_blame(contents: &[u8], null_id: gix::ObjectId) -> Vec<
             source_path: None,
             // The file has no committed base, so there is no parent to open.
             prior_commit: None,
+            previous_revision: None,
         })
         .collect()
 }
@@ -155,25 +154,19 @@ fn configured_rewrites(repo: &gix::Repository) -> Option<gix::diff::Rewrites> {
 
 fn blame_commit_metadata<'a>(
     repo: &gix::Repository,
-    cache: &'a mut FxHashMap<(gix::ObjectId, Option<PathBuf>), BlameCommitMetadata>,
+    cache: &'a mut FxHashMap<gix::ObjectId, BlameCommitMetadata>,
     commit_id: gix::ObjectId,
-    source_path: Option<&Path>,
-    blamed_path: &Path,
+    git_history: bool,
 ) -> Result<&'a BlameCommitMetadata> {
-    match cache.entry((commit_id, source_path.map(Path::to_path_buf))) {
+    match cache.entry(commit_id) {
         Entry::Occupied(entry) => Ok(entry.into_mut()),
         Entry::Vacant(entry) => {
-            let commit = repo.find_commit(commit_id).map_err(|e| {
+            let object = blame_object(repo, commit_id, git_history)?;
+            let commit = repo.find_commit(object).map_err(|e| {
                 Error::new(ErrorKind::Backend(format!(
                     "gix find_commit {commit_id}: {e}"
                 )))
             })?;
-
-            // For a renamed file we must check whether the *historical* path (the
-            // file's name at this commit) existed in the first parent, not the
-            // current name which may not exist in that older tree.
-            let prior_exists =
-                file_exists_at_first_parent(repo, &commit, source_path.unwrap_or(blamed_path));
 
             let (author, author_time_unix) = match commit.author() {
                 Ok(signature) => (
@@ -209,7 +202,6 @@ fn blame_commit_metadata<'a>(
                 author_time_unix,
                 summary,
                 body,
-                prior_exists,
             }))
         }
     }
@@ -277,8 +269,43 @@ struct PorcelainCommit {
 struct PorcelainOrigin {
     prior_exists: bool,
     prior_commit: Option<Arc<str>>,
+    previous_revision: Option<Arc<BlameRevision>>,
     /// Set only when the name differs from the blamed path.
     source_path: Option<PathBuf>,
+}
+
+// With core.quotePath=false Git still C-quotes names containing control
+// characters, quotes or backslashes. Both origin records use the same format.
+fn porcelain_path(raw: &[u8]) -> Option<PathBuf> {
+    let name = gix::quote::ansi_c::undo(raw.into()).ok();
+    let bytes = name
+        .as_ref()
+        .map_or(raw, |(name, _)| name.as_ref().as_ref());
+    path_buf_from_git_bytes(bytes, "git blame filename").ok()
+}
+
+impl PorcelainOrigin {
+    fn previous(&mut self, rest: &[u8], local: bool) {
+        let mut parts = rest.splitn(2, |&byte| byte == b' ');
+        let Some(id) = parts
+            .next()
+            .and_then(|id| std::str::from_utf8(id).ok())
+            .filter(|id| is_hex_object_id(id))
+        else {
+            return;
+        };
+        if local {
+            self.prior_commit = Some(id.into());
+        } else {
+            self.prior_exists = true;
+            self.previous_revision = parts.next().and_then(porcelain_path).map(|path| {
+                Arc::new(BlameRevision {
+                    commit_id: CommitId(id.into()),
+                    path: path.into(),
+                })
+            });
+        }
+    }
 }
 
 /// Reads `git blame --porcelain` output into per-line blame entries, one line
@@ -343,14 +370,13 @@ impl<'a> PorcelainParser<'a> {
                     prior_exists: false,
                     source_path: None,
                     prior_commit: None,
+                    previous_revision: None,
                 });
                 return;
             };
             // An uncommitted line has no history: its `previous` is the base
-            // revision to open for "view file at parent commit", and a
-            // `filename` that differs says nothing about a rename. A committed
-            // line resolves its parent from `commit_id`; a differing `filename`
-            // is the name to navigate with at that commit.
+            // revision to open. Committed lines can have two distinct names,
+            // one at the blamed commit and another at its parent.
             self.lines.push(if is_uncommitted_commit_id(&commit.id) {
                 BlameLine {
                     commit_id: commit.id.clone(),
@@ -362,6 +388,7 @@ impl<'a> PorcelainParser<'a> {
                     prior_exists: false,
                     source_path: None,
                     prior_commit: commit.origin.prior_commit.clone(),
+                    previous_revision: None,
                 }
             } else {
                 BlameLine {
@@ -374,6 +401,7 @@ impl<'a> PorcelainParser<'a> {
                     prior_exists: commit.origin.prior_exists,
                     source_path: commit.origin.source_path.clone(),
                     prior_commit: None,
+                    previous_revision: commit.origin.previous_revision.clone(),
                 }
             });
             return;
@@ -398,26 +426,12 @@ impl<'a> PorcelainParser<'a> {
                 self.origin_started = true;
             }
             if is_filename {
-                // `core.quotePath=false` leaves bytes outside ASCII as they are; a
-                // name with a quote, a backslash or a control character is still
-                // C-quoted, and read raw it never equals the blamed path.
-                let name: Vec<u8> = match gix::quote::ansi_c::undo(rest.into()) {
-                    Ok((name, _)) => name.into_owned().into(),
-                    Err(_) => rest.to_vec(),
-                };
-                commit.origin.source_path = path_buf_from_git_bytes(&name, "git blame filename")
-                    .ok()
-                    .filter(|path| path.as_path() != self.blamed_path);
+                commit.origin.source_path =
+                    porcelain_path(rest).filter(|path| path.as_path() != self.blamed_path);
             } else {
-                commit.origin.prior_exists = true;
-                // `previous <sha> <path>`: keep the sha so an uncommitted line
-                // can navigate to the revision it was edited from.
-                commit.origin.prior_commit = rest
-                    .split(|byte| *byte == b' ')
-                    .next()
-                    .and_then(|sha| std::str::from_utf8(sha).ok())
-                    .filter(|sha| is_hex_object_id(sha))
-                    .map(Arc::from);
+                commit
+                    .origin
+                    .previous(rest, is_uncommitted_commit_id(&commit.id));
             }
             return;
         }
@@ -610,7 +624,8 @@ impl GixRepo {
         // Git reads its configuration anew for every blame, so a snapshot from
         // when the repository was opened would key the cache by settings that
         // no longer hold.
-        let repo = self.repo_with_current_config()?;
+        let repo = self.repo_with_current_replacements()?;
+        let git_history = crate::refs::requires_git_history(&repo, None)?;
         let generation = self.store_generation();
         let spec = rev.unwrap_or("HEAD");
         let suspect = crate::refs::resolve_required(&repo, spec)
@@ -628,7 +643,12 @@ impl GixRepo {
             rewrites: configured_rewrites(&repo),
         };
         let ignore_lists = IgnoreLists::read(&repo, &self.spec.workdir);
-        let key = || cache::Key::read(&repo, generation, suspect, path, options, &ignore_lists);
+        let key = || {
+            if git_history {
+                return None;
+            }
+            cache::Key::read(&repo, generation, suspect, path, options, &ignore_lists)
+        };
         let before = key();
         if let Some(key) = &before {
             let cached = self
@@ -640,11 +660,13 @@ impl GixRepo {
                 return Ok((*lines).clone());
             }
         }
-        let by_git = || self.committed_blame_lines(&repo, path, suspect, options, &ignore_lists);
+        let by_git = || {
+            self.committed_blame_lines(&repo, path, suspect, options, &ignore_lists, git_history)
+        };
         let by_gix = || Self::committed_blame_lines_by_gix(&repo, path, suspect, options);
         let mut repeatable = true;
         // gix reads no list, so it is asked only where Git has none either.
-        let gix_may_answer = !ignore_lists.any_exists();
+        let gix_may_answer = !git_history && !ignore_lists.any_exists();
         let lines = if matches!(ignore_lists.for_git(), ListsForGit::Refused) {
             // This Git cannot be made to pass over the missing list. Where
             // gix's lines are not the whole file, or it fails, or another
@@ -698,6 +720,7 @@ impl GixRepo {
         suspect: gix::ObjectId,
         options: cache::WholeFileOptions,
         ignore_lists: &IgnoreLists,
+        git_history: bool,
     ) -> Result<Vec<BlameLine>> {
         let mut cmd = self.blame_porcelain_cmd(ignore_lists);
         if options.rewrites.is_none() {
@@ -707,26 +730,17 @@ impl GixRepo {
         cmd.arg(suspect.to_string()).arg("--").arg(path);
         let mut lines = run_blame_porcelain(cmd, path)?;
         let mut metadata_cache = FxHashMap::default();
-        for group in lines.chunk_by_mut(|line, next| {
-            line.commit_id == next.commit_id && line.source_path == next.source_path
-        }) {
+        for group in lines.chunk_by_mut(|line, next| line.commit_id == next.commit_id) {
             let commit_id = gix::ObjectId::from_hex(group[0].commit_id.as_bytes())
                 .map_err(|e| Error::new(ErrorKind::Backend(format!("git blame: {e}"))))?;
-            let source_path = group[0].source_path.clone();
-            let metadata = blame_commit_metadata(
-                repo,
-                &mut metadata_cache,
-                commit_id,
-                source_path.as_deref(),
-                path,
-            )?;
+            let metadata =
+                blame_commit_metadata(repo, &mut metadata_cache, commit_id, git_history)?;
             for line in group {
                 line.commit_id = metadata.commit_id_text.clone();
                 line.author = metadata.author.clone();
                 line.author_time_unix = metadata.author_time_unix;
                 line.summary = metadata.summary.clone();
                 line.body = metadata.body.clone();
-                line.prior_exists = metadata.prior_exists;
             }
         }
         Ok(lines)
@@ -765,8 +779,9 @@ impl GixRepo {
         let git_path = gix::path::os_str_into_bstr(path.as_os_str())
             .map(gix::path::to_unix_separators_on_windows)
             .map_err(|_| Error::new(ErrorKind::Unsupported("path is not valid UTF-8")))?;
+        let start = gix::blame::Start::Commit(suspect);
         // Built with debug assertions, gix panics where it would lose a line.
-        let blame = || repo.blame_file(git_path.as_ref(), suspect, options.gix());
+        let blame = || repo.blame_file(git_path.as_ref(), start, options.gix());
         let Ok(outcome) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(blame)) else {
             return Ok(None);
         };
@@ -796,13 +811,18 @@ impl GixRepo {
                 })
                 .transpose()?
                 .filter(|source| source.as_path() != path);
-            let metadata = blame_commit_metadata(
-                repo,
-                &mut metadata_cache,
-                entry.commit_id,
-                source_path.as_deref(),
-                path,
-            )?;
+            let previous_revision = outcome
+                .previous_revision(entry)
+                .map(|prior| -> Result<_> {
+                    let path = path_buf_from_git_bytes(&prior.path, "gix blame previous path")?;
+                    Ok(Arc::new(BlameRevision {
+                        commit_id: CommitId(oid_to_arc_str(&prior.commit_id)),
+                        path: path.into(),
+                    }))
+                })
+                .transpose()?;
+            let metadata =
+                blame_commit_metadata(repo, &mut metadata_cache, entry.commit_id, false)?;
             for _ in 0..entry.len.get() {
                 let Some(line) = blob_lines.next() else {
                     return Ok(None);
@@ -814,10 +834,10 @@ impl GixRepo {
                     summary: metadata.summary.clone(),
                     body: metadata.body.clone(),
                     line: blame_line_text(line),
-                    prior_exists: metadata.prior_exists,
+                    prior_exists: previous_revision.is_some(),
                     source_path: source_path.clone(),
-                    // Committed lines resolve their parent from `commit_id`.
                     prior_commit: None,
+                    previous_revision: previous_revision.clone(),
                 });
             }
         }
@@ -825,27 +845,40 @@ impl GixRepo {
         Ok(blob_lines.next().is_none().then_some(lines))
     }
 
-    /// Blame the working-tree content shown on the new side of a staged/unstaged
-    /// diff via `git blame --porcelain`. Staged blobs and files renamed in the
-    /// index use `--contents -` against their path in HEAD. Lines outside
-    /// committed history come back as "Not Committed Yet" entries.
+    /// Attribute the staged or working-tree buffer against HEAD. Git handles
+    /// the complete request when the last edit cannot be attributed separately.
+    /// For an index rename, `--contents -` uses the name in HEAD.
     pub(super) fn blame_worktree_file_impl(
         &self,
         path: &Path,
         area: DiffArea,
     ) -> Result<Vec<BlameLine>> {
-        let repo = self.repo_with_current_config()?;
-        let at_head = path_exists_at_head(&repo, path)?;
-
+        let repo = self.repo_with_current_replacements()?;
+        let git_history = crate::refs::requires_git_history(&repo, None)?;
+        let head = crate::refs::head_oid(&repo)?;
+        let object = head
+            .map(|id| blame_object(&repo, id, git_history))
+            .transpose()?;
+        let file = object.and_then(|id| file_at_head(&repo, id, path));
+        let at_head = file.is_some();
         let ignore_lists = IgnoreLists::read(&repo, &self.spec.workdir);
+        let staged = (area == DiffArea::Staged)
+            .then(|| staged_blob_for_blame(&repo, path))
+            .transpose()?;
+        if let Some(file) = file.as_ref().filter(|_| !git_history)
+            && let Some(lines) =
+                self.buffer_blame(&repo, file, path, staged.as_deref(), &ignore_lists)
+        {
+            return Ok(lines);
+        }
         let mut cmd = self.blame_porcelain_cmd(&ignore_lists);
         if area == DiffArea::Unstaged && at_head {
             cmd.arg("--").arg(path);
             return run_blame_porcelain(cmd, path);
         }
-        let contents = match area {
-            DiffArea::Staged => staged_blob_for_blame(&repo, path)?,
-            DiffArea::Unstaged => {
+        let contents = match staged {
+            Some(bytes) => bytes,
+            None => {
                 let abs_path = self.spec.workdir.join(path);
                 fs::read(&abs_path).map_err(|error| {
                     Error::from(error).with_context("read worktree blame content", Some(&abs_path))
@@ -1053,7 +1086,13 @@ mod tests {
         assert!(committed.prior_exists);
         // `filename` equals the blamed path, so there is no distinct historical path.
         assert_eq!(committed.source_path, None);
-        // Committed lines navigate to their parent via `commit_id`, not `prior_commit`.
+        assert_eq!(
+            committed.previous_revision.as_deref(),
+            Some(&BlameRevision {
+                commit_id: CommitId("0000000000000000000000000000000000000001".into()),
+                path: Path::new("src/lib.rs").into(),
+            })
+        );
         assert_eq!(committed.prior_commit, None);
 
         let uncommitted = &lines[1];
@@ -1125,6 +1164,12 @@ mod tests {
             lines[0].prior_exists,
             "the committed line has a prior revision"
         );
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let previous = lines[0].previous_revision.as_ref().unwrap();
+            assert_eq!(previous.path.as_os_str().as_bytes(), b"docs/\xff-old.md");
+        }
         assert_eq!(
             lines[1].prior_commit.as_deref(),
             Some("2222222222222222222222222222222222222222"),

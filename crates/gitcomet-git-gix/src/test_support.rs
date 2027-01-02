@@ -182,8 +182,24 @@ pub(crate) fn git_expect_failure(workdir: &Path, args: &[&str]) -> Output {
 
 #[cfg(test)]
 pub(crate) fn init_test_repo(workdir: &Path) {
-    let _ = ensure_isolated_git_test_env();
     git_success(workdir, &["init"]);
+    configure_test_repo(workdir);
+}
+
+#[cfg(test)]
+pub(crate) fn init_reftable_test_repo(workdir: &Path) {
+    // A second plain init can switch a reftable repository back to files
+    // on Git 2.56.1, leaving its placeholder HEAD unusable.
+    git_success(workdir, &["init", "--ref-format=reftable", "-b", "main"]);
+    configure_test_repo(workdir);
+    assert_eq!(
+        git_stdout(workdir, &["rev-parse", "--show-ref-format"]),
+        "reftable"
+    );
+}
+
+#[cfg(test)]
+fn configure_test_repo(workdir: &Path) {
     gitcomet_core::test_support::git_fixture::append_config(
         workdir,
         &[
@@ -232,4 +248,33 @@ pub(crate) fn open_gix(workdir: &Path) -> gix::Repository {
 pub(crate) fn open_repo(workdir: &Path) -> crate::repo::GixRepo {
     crate::repo::GixRepo::new(workdir.to_path_buf(), open_gix(workdir).into_sync())
         .expect("open native repository topology")
+}
+
+/// Small, reproducible input generator for differential tests.
+#[cfg(test)]
+pub(crate) struct TestRng(pub(crate) u64);
+
+#[cfg(test)]
+impl TestRng {
+    pub(crate) fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 as usize) % limit
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn git_reftable_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let available = git_output(dir.path(), &["init", "--ref-format=reftable"])
+            .status
+            .success();
+        if !available {
+            eprintln!("skipping Git cross-check: reftable is unavailable");
+        }
+        available
+    })
 }

@@ -41,19 +41,27 @@ pub(crate) fn open_worktree_repo_with_options(
 ) -> gix::Result<gix::Repository> {
     let mut repo = gix::open_opts(git_dir_for_workdir(workdir), options)?;
     crate::refs::reload_conditional_includes(&mut repo)?;
-    read_index_without_its_checksum(&mut repo)?;
+    configure_reads(&mut repo)?;
     Ok(repo)
 }
 
-/// Git checks an index's trailing checksum in `git fsck` alone. gix checks
-/// it on every read, unless configured as for an index written without one,
-/// and hashing a large index takes twice as long as decoding it. Nothing
-/// here writes an index through gix, which the setting would also change.
-fn read_index_without_its_checksum(repo: &mut gix::Repository) -> gix::Result<()> {
+fn configure_reads(repo: &mut gix::Repository) -> gix::Result<()> {
+    use gix::config::tree::{Index, gitoxide::Objects};
+
     let mut config = repo.config_snapshot_mut();
+    // Git checks an index's trailing checksum in `git fsck` alone. Hashing a
+    // large index on every read takes twice as long as decoding it. Nothing
+    // here writes an index through gix, which the setting would also change.
     config
-        .set_raw_value(gix::config::tree::Index::SKIP_HASH, "true")
+        .set_raw_value(Index::SKIP_HASH, "true")
         .map_err(gix::Error::from_error)?;
+    // Shared handles must see packs written by Git immediately after a miss.
+    // gix otherwise throttles rescans for a second, even across operations.
+    if config.string(Objects::REFRESH_AFTER).is_none() {
+        config
+            .set_raw_value(Objects::REFRESH_AFTER, "0")
+            .map_err(gix::Error::from_error)?;
+    }
     config.commit()?;
     Ok(())
 }

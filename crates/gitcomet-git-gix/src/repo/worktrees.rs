@@ -70,9 +70,8 @@ impl GixRepo {
     fn may_be_sole_primary_worktree(&self) -> bool {
         let common_dir = {
             let store = self.store.read().expect("repo store");
-            let git_dir = store.repo.git_dir();
-            let common_dir = store.repo.common_dir.as_deref().unwrap_or(git_dir);
-            if git_dir != common_dir {
+            let common_dir = store.repo.common_dir();
+            if store.repo.git_dir() != common_dir {
                 return false;
             }
             common_dir.to_path_buf()

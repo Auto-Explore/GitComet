@@ -376,6 +376,7 @@ fn editor_blame_lines() -> Vec<gitcomet_core::services::BlameLine> {
             prior_exists: true,
             source_path: None,
             prior_commit: None,
+            previous_revision: None,
         },
         gitcomet_core::services::BlameLine {
             commit_id: std::sync::Arc::from("abcdef2"),
@@ -387,6 +388,7 @@ fn editor_blame_lines() -> Vec<gitcomet_core::services::BlameLine> {
             prior_exists: true,
             source_path: None,
             prior_commit: None,
+            previous_revision: None,
         },
     ]
 }

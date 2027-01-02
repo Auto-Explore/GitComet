@@ -19,6 +19,7 @@ pub(crate) fn reload_conditional_includes(repo: &mut gix::Repository) -> gix::Re
 
     let branch = head_name(repo).map_err(gix::Error::from_error)?;
     let git_dir = repo.git_dir().to_path_buf();
+    let current_dir = repo.current_dir().to_path_buf();
     let home =
         gix::path::env::home_dir().and_then(|home| options.permissions.env.home.check_opt(home));
     let executable = std::env::current_exe().ok();
@@ -31,7 +32,9 @@ pub(crate) fn reload_conditional_includes(repo: &mut gix::Repository) -> gix::Re
             },
             gix::config::file::includes::conditional::Context {
                 git_dir: Some(&git_dir),
+                current_dir: Some(&current_dir),
                 branch_name: branch.as_ref().map(|name| name.as_ref()),
+                hostname: Some(&gix::config::file::includes::conditional::hostname),
             },
         ),
         // open_worktree_repo_with keeps gix's lenient default.

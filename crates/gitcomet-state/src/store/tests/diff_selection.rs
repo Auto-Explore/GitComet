@@ -160,6 +160,7 @@ fn state_with_loaded_diff_and_blame(
         prior_exists: true,
         source_path: None,
         prior_commit: None,
+        previous_revision: None,
     }]);
     repo_state.diff_state.blame_path = Some(PathBuf::from("src/lib.rs"));
     repo_state.diff_state.blame_source = Some(gitcomet_core::domain::BlameSource::WorkingTree(

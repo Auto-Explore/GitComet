@@ -1469,6 +1469,7 @@ fn state_with_blamed_unstaged_diff() -> (AppState, RepoId) {
             prior_exists: true,
             source_path: None,
             prior_commit: None,
+            previous_revision: None,
         },
     ]));
     (state, repo_id)

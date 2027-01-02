@@ -909,8 +909,13 @@ fn preview_blob_streams_when_gix_refuses_the_allocation() {
     let bytes = vec![b'x'; 4097];
     let id = stage_blob(tmp.path(), "notes.txt", &bytes);
     git_success(tmp.path(), &["commit", "-qm", "add"]);
-    git_success(tmp.path(), &["config", "gitoxide.objects.allocLimit", "4k"]);
     let repo = open_repo(tmp.path());
+    assert!(read_preview_blob(&repo, id, &bytes).is_empty());
+    // Refreshing config must not reuse the store opened without the limit.
+    git_success(
+        tmp.path(),
+        &["config", "gitoxide.objects.maxDecodeWorkspaceBytes", "4k"],
+    );
     assert_eq!(read_preview_blob(&repo, id, &bytes), ["git cat-file"]);
     let target = DiffTarget::commit(CommitId("HEAD".into()), "notes.txt".into());
     let patch = repo.diff_unified(&target).unwrap();

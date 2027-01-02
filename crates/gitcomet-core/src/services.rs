@@ -522,6 +522,14 @@ pub enum SubmoduleTrustDecision {
     Prompt { sources: Vec<SubmoduleTrustTarget> },
 }
 
+/// The version of a file immediately before a blamed change. Both the
+/// parent and the name can differ from a first-parent lookup by current name.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct BlameRevision {
+    pub commit_id: CommitId,
+    pub path: Arc<Path>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BlameLine {
     pub commit_id: Arc<str>,
@@ -530,22 +538,20 @@ pub struct BlameLine {
     pub summary: Arc<str>,
     pub body: Option<Arc<str>>,
     pub line: String,
-    /// Whether the blamed file existed in the first parent of `commit_id`.
-    /// When `false`, "view file at parent commit" is a dead end (this commit
-    /// introduced the file), so the UI hides that affordance.
+    /// Whether the committed line has an earlier version of its file.
     pub prior_exists: bool,
     /// The file's path at `commit_id`, when it differs from the blamed path
     /// because the file was renamed at/after that commit. `None` means the path
-    /// is the same as the blamed path. Used so "view file at this commit" and
-    /// "prior revision" navigate using the historical name rather than the
-    /// current one (which may not exist in that older tree).
+    /// is the same as the blamed path.
     pub source_path: Option<PathBuf>,
     /// For uncommitted ("Not Committed Yet") lines, the commit the working-tree
     /// change is based on (git blame porcelain `previous`), i.e. the revision to
-    /// open for "view file at parent commit". `None` for committed lines (which
-    /// resolve their parent from `commit_id`) and for uncommitted lines with no
-    /// base (newly added files).
+    /// open for "view file at parent commit". `None` for committed lines and
+    /// for uncommitted lines with no base (newly added files).
     pub prior_commit: Option<Arc<str>>,
+    /// For committed lines, the precise parent and path supplied by blame.
+    /// When unavailable, `prior_exists` allows a first-parent fallback.
+    pub previous_revision: Option<Arc<BlameRevision>>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

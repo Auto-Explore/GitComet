@@ -74,7 +74,8 @@ fn commits_the_remote_has(
     } else {
         commits.extend(resolve(format!("refs/remotes/{remote}/HEAD").as_bytes()));
     }
-    commits.retain(|id| repo.has_object(*id));
+    // Only hide confirmed tips. A failed lookup must not narrow the LFS scan.
+    commits.retain(|id| repo.has_object(*id).unwrap_or(false));
     Ok(commits)
 }
 

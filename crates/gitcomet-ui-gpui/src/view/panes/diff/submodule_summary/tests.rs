@@ -8,6 +8,7 @@ fn summary(count: usize) -> SubmoduleDiffSummary {
         path: PathBuf::from("vendor/large"),
         mode: SubmoduleDiffSummaryMode::Worktree,
         status: Some(SubmoduleStatus::HeadMismatch),
+        remote_branch: Some("upstream/main".into()),
         checkout_available: true,
         commit_id: None,
         parent_commit_id: None,
@@ -156,6 +157,7 @@ fn large_submodule_summaries_render_a_bounded_window_and_reuse_their_rows(
                 .unwrap()
                 .contains(&icon.center())
         );
+        assert!(cx.debug_bounds("submodule_update_branch").is_some());
         assert!(cx.debug_bounds("submodule_change_2").is_some());
         assert!(cx.debug_bounds(last_selector).is_none());
         let built = cx.update(|_window, app| {

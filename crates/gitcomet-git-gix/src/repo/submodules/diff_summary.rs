@@ -48,6 +48,27 @@ pub(super) fn index_gitlink_at_path(
     result
 }
 
+/// A label for the remote update target. A detached superproject cannot
+/// supply an inherited branch, but its submodule diff is still useful.
+fn remote_branch_name(repo: &gix::Repository, module: &gix::Submodule<'_>) -> Option<String> {
+    use gix::bstr::ByteSlice as _;
+    let name = if crate::refs::backend(repo).ok()? == crate::refs::RefBackend::Reftable
+        && matches!(
+            module.branch().ok()?,
+            Some(gix::submodule::config::Branch::CurrentInSuperproject)
+        ) {
+        // gix's HEAD lookup doesn't see refs from the reftable adapter.
+        let name = crate::refs::head_name(repo).ok()??;
+        if name.category() != Some(gix::refs::Category::LocalBranch) {
+            return None;
+        }
+        name
+    } else {
+        module.resolved_branch().ok()?
+    };
+    Some(name.shorten().to_str_lossy().into_owned())
+}
+
 pub(super) fn submodule_worktree_diff_summary(
     repo: &gix::Repository,
     path: &Path,
@@ -78,6 +99,7 @@ pub(super) fn submodule_worktree_diff_summary(
     }
     let mut submodule = None;
     let mut configured_repo = None;
+    let mut remote_branch = None;
     if let Some(gitlink) = gitlink {
         if let Some(configured) = crate::refs::submodules(repo).map_err(|e| {
             Error::new(ErrorKind::Backend(format!("gix submodules: {e}"))).with_source(e)
@@ -88,6 +110,7 @@ pub(super) fn submodule_worktree_diff_summary(
                     Error::new(ErrorKind::Backend(format!("gix submodule path: {e}")))
                 })?;
                 if pathbuf_from_gix_path(candidate_path.as_ref())? == path {
+                    remote_branch = remote_branch_name(repo, &candidate);
                     let (row, opened) =
                         configured_submodule_row(repo, candidate, path.to_path_buf(), gitlink)?;
                     submodule = Some(row);
@@ -168,6 +191,7 @@ pub(super) fn submodule_worktree_diff_summary(
         path: summary_path,
         mode: SubmoduleDiffSummaryMode::Worktree,
         status,
+        remote_branch,
         checkout_available: nested_repo.is_some(),
         commit_id: None,
         parent_commit_id: None,
@@ -216,6 +240,7 @@ pub(super) fn submodule_commit_diff_summary(
         path: path.to_path_buf(),
         mode: SubmoduleDiffSummaryMode::CommitHistory,
         status: None,
+        remote_branch: None,
         checkout_available: nested_repo.is_some(),
         commit_id: Some(commit_id.clone()),
         parent_commit_id,

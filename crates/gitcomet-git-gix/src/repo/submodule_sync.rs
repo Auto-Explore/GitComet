@@ -3,6 +3,8 @@
 //! far each checkout drifted, and moving checkouts to the recorded commit
 //! without losing work in them.
 
+mod containment;
+
 use super::GixRepo;
 use crate::util::{
     git_index_write_cmd_for, git_workdir_cmd_for, path_buf_from_git_bytes, push_literal_paths,
@@ -685,6 +687,14 @@ fn stash_tip(workdir: &Path) -> Option<String> {
 
 /// Whether a branch, remote-tracking branch or tag holds `commit`.
 fn commit_is_referenced(workdir: &Path, commit: &CommitId) -> Result<bool> {
+    if let Some(matches) = containment::find(
+        workdir,
+        commit,
+        &[containment::HEADS, containment::REMOTES, containment::TAGS],
+        false,
+    )? {
+        return Ok(!matches.is_empty());
+    }
     let mut cmd = git_workdir_cmd_for(workdir);
     cmd.arg("for-each-ref")
         .arg("--count=1")
@@ -824,25 +834,18 @@ fn commit_drift(
     if recorded == checked_out {
         return Ok(Some(SubmoduleDrift::default()));
     }
-    let mut cmd = git_workdir_cmd_for(submodule_workdir);
-    cmd.arg("rev-list")
-        .arg("--left-right")
-        .arg("--count")
-        .arg(format!("{}...{}", checked_out.as_ref(), recorded.as_ref()))
-        .arg("--");
-    let output = run_git_background_output(cmd, "git rev-list --left-right --count", cancellation)?;
-    if !output.status.success() {
-        return Ok(None);
-    }
-    Ok(parse_left_right_counts(&output.stdout))
-}
-
-fn parse_left_right_counts(stdout: &[u8]) -> Option<SubmoduleDrift> {
-    let text = std::str::from_utf8(stdout).ok()?;
-    let mut counts = text.split_ascii_whitespace();
-    let ahead = counts.next()?.parse().ok()?;
-    let behind = counts.next()?.parse().ok()?;
-    Some(SubmoduleDrift { ahead, behind })
+    Ok(super::divergence::uncapped_counts(
+        submodule_workdir,
+        checked_out.as_ref(),
+        recorded.as_ref(),
+        cancellation,
+    )?
+    .and_then(|counts| {
+        Some(SubmoduleDrift {
+            ahead: counts.ahead.try_into().ok()?,
+            behind: counts.behind.try_into().ok()?,
+        })
+    }))
 }
 
 /// A gitlink path stays inside the parent's working tree.
@@ -897,10 +900,25 @@ fn parse_raw_gitlinks(stdout: &[u8]) -> Vec<SubmodulePointer> {
 /// contains it, or a tag containing it is on a remote at the same object. A
 /// local tag alone may never have been pushed.
 fn commit_on_remote(workdir: &Path, commit: &CommitId) -> Result<bool> {
-    if !refs_containing(workdir, commit, "refs/remotes")?.is_empty() {
-        return Ok(true);
-    }
-    let tags = refs_containing(workdir, commit, "refs/tags")?;
+    let tags = if let Some(matches) = containment::find(
+        workdir,
+        commit,
+        &[containment::REMOTES, containment::TAGS],
+        true,
+    )? {
+        if matches
+            .first()
+            .is_some_and(|(name, _)| name.starts_with("refs/remotes/"))
+        {
+            return Ok(true);
+        }
+        matches
+    } else {
+        if !refs_containing(workdir, commit, "refs/remotes")?.is_empty() {
+            return Ok(true);
+        }
+        refs_containing(workdir, commit, "refs/tags")?
+    };
     if tags.is_empty() {
         return Ok(false);
     }
@@ -1093,17 +1111,5 @@ mod tests {
             parse_submodule_record(plain_file, ORDINARY_PATH_FIELD),
             None
         );
-    }
-
-    #[test]
-    fn left_right_counts_read_ahead_then_behind() {
-        assert_eq!(
-            parse_left_right_counts(b"2\t1\n"),
-            Some(SubmoduleDrift {
-                ahead: 2,
-                behind: 1
-            })
-        );
-        assert_eq!(parse_left_right_counts(b"garbage"), None);
     }
 }

@@ -17,6 +17,7 @@ fn summary_with_live_halves(
         path: PathBuf::from("vendor/lib"),
         mode,
         status: None,
+        remote_branch: None,
         checkout_available: true,
         commit_id: None,
         parent_commit_id: None,
@@ -500,6 +501,7 @@ fn app_state_clone_shares_heavy_repo_fields_via_arc() {
         prior_exists: true,
         source_path: None,
         prior_commit: None,
+        previous_revision: None,
     }]));
     repo.history_state.commit_details = Loadable::Ready(Arc::new(CommitDetails {
         id: CommitId("c1".into()),

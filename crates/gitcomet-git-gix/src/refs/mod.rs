@@ -615,6 +615,35 @@ pub(crate) fn head_name(repo: &gix::Repository) -> Result<Option<gix::refs::Full
     view(repo)?.head_name()
 }
 
+pub(crate) fn replacement_prefix(repo: &gix::Repository) -> Vec<u8> {
+    // Git only honors GIT_REPLACE_REF_BASE, which gix maps to this key.
+    repo.config_snapshot()
+        .plumbing()
+        .string_filter("gitoxide.objects.replaceRefBase", |meta| {
+            meta.source == gix::config::Source::EnvOverride
+        })
+        .map(|base| base.to_vec())
+        .unwrap_or_else(|| b"refs/replace/".to_vec())
+}
+
+/// The gix object store reads file-backed replacement refs. It cannot see
+/// GitComet's reftable adapter or Git's legacy graft file.
+pub(crate) fn requires_git_history(
+    repo: &gix::Repository,
+    cancellation: Option<&CancellationToken>,
+) -> Result<bool> {
+    if repo.common_dir().join("info/grafts").try_exists()? {
+        return Ok(true);
+    }
+    if backend(repo)? != RefBackend::Reftable
+        || repo.config_snapshot().boolean("core.useReplaceRefs") == Some(false)
+    {
+        return Ok(false);
+    }
+    let refs = view_cancellable(repo, cancellation.unwrap_or(&CancellationToken::new()))?;
+    Ok(refs.prefixed(&replacement_prefix(repo))?.next().is_some())
+}
+
 pub(crate) fn resolve_replacement(
     repo: &gix::Repository,
     mut id: gix::ObjectId,
@@ -626,14 +655,7 @@ pub(crate) fn resolve_replacement(
         return Ok(id);
     }
     let refs = view_cancellable(repo, cancellation)?;
-    // Git only honors GIT_REPLACE_REF_BASE, which gix maps to this key.
-    let mut name = config
-        .plumbing()
-        .string_filter("gitoxide.objects.replaceRefBase", |meta| {
-            meta.source == gix::config::Source::EnvOverride
-        })
-        .map(|base| base.to_vec())
-        .unwrap_or_else(|| b"refs/replace/".to_vec());
+    let mut name = replacement_prefix(repo);
     let prefix_len = name.len();
     for _ in 0..GIT_MAX_REPLACE_DEPTH {
         name.truncate(prefix_len);

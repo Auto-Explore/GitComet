@@ -72,6 +72,7 @@ fn ready_working_tree_blame() -> Loadable<std::sync::Arc<Vec<gitcomet_core::serv
             prior_exists: true,
             source_path: None,
             prior_commit: None,
+            previous_revision: None,
         },
     ]))
 }

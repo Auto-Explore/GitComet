@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::git_reftable_available;
 use gitcomet_core::services::CancellationToken;
 use std::path::Path;
 
@@ -18,21 +19,6 @@ fn git(path: &Path, args: &[&str]) -> Vec<u8> {
         String::from_utf8_lossy(&output.stderr)
     );
     output.stdout
-}
-
-fn git_reftable_available() -> bool {
-    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *AVAILABLE.get_or_init(|| {
-        let dir = tempfile::tempdir().unwrap();
-        let available =
-            crate::test_support::git_output(dir.path(), &["init", "--ref-format=reftable"])
-                .status
-                .success();
-        if !available {
-            eprintln!("skipping Git cross-check: reftable is unavailable");
-        }
-        available
-    })
 }
 
 fn fixture(hash: &str, block: &str) -> tempfile::TempDir {
@@ -637,13 +623,10 @@ fn storage_detection_uses_only_top_level_repository_configuration() {
         .unwrap()
         .replace("refstorage = reftable", "refstorage = future");
     std::fs::write(config, contents).unwrap();
-    let repo = crate::open::open_worktree_repo(dir.path()).unwrap();
-    assert!(
-        super::super::backend(&repo)
-            .unwrap_err()
-            .to_string()
-            .contains("future")
-    );
+    // gix validates the top-level storage extension before returning a handle.
+    let error = crate::open::open_worktree_repo(dir.path()).unwrap_err();
+    assert!(error.is_unsupported(), "{error:#}");
+    assert!(format!("{error:#}").contains("future"), "{error:#}");
 }
 
 #[cfg(unix)]
@@ -958,5 +941,50 @@ fn prefix_compression_cannot_amplify_a_small_table_into_gigabytes_of_names() {
     assert!(
         parsed.is_err(),
         "a {table_len}-byte table decoded to {decoded} bytes of ref names"
+    );
+}
+
+#[test]
+fn reftable_replacement_invalidates_cached_divergence_without_moving_either_tip() {
+    use gitcomet_core::{
+        domain::{CommitId, UpstreamDivergence},
+        services::GitRepository as _,
+    };
+    if !git_reftable_available() {
+        return;
+    }
+    let dir = fixture("sha1", "512");
+    let root = dir.path();
+    let head = || CommitId(crate::test_support::git_stdout(root, &["rev-parse", "HEAD"]).into());
+    let first = head();
+    git(root, &["commit", "--allow-empty", "-m", "next"]);
+    let second = head();
+    let repo = crate::test_support::open_repo(root);
+    let read = || {
+        repo.ref_divergence(&second, &first, &CancellationToken::new())
+            .unwrap()
+    };
+    assert_eq!(
+        read(),
+        UpstreamDivergence {
+            ahead: 1,
+            behind: 0
+        }
+    );
+    git(root, &["replace", "--graft", "HEAD"]);
+    assert_eq!(
+        read(),
+        UpstreamDivergence {
+            ahead: 1,
+            behind: 1
+        }
+    );
+    git(root, &["replace", "-d", "HEAD"]);
+    assert_eq!(
+        read(),
+        UpstreamDivergence {
+            ahead: 1,
+            behind: 0
+        }
     );
 }

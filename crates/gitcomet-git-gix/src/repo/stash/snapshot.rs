@@ -61,7 +61,7 @@ pub(super) fn worktree_blob(
                 &mut file,
                 meta.len(),
                 &mut gix::progress::Discard,
-                &Default::default(),
+                || false,
             ),
         )
     } else {

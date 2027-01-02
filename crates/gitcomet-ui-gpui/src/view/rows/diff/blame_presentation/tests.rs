@@ -11,6 +11,7 @@ fn uncommitted_blame_line() -> gitcomet_core::services::BlameLine {
         prior_exists: false,
         source_path: None,
         prior_commit: None,
+        previous_revision: None,
     }
 }
 
@@ -25,6 +26,7 @@ fn committed_blame_line(sha: &str) -> gitcomet_core::services::BlameLine {
         prior_exists: true,
         source_path: None,
         prior_commit: None,
+        previous_revision: None,
     }
 }
 
@@ -203,4 +205,27 @@ fn removal_rows_get_a_local_bar_only_in_working_tree_blame() {
     // Revision blame has no staged/unstaged concept, so removals get no bar.
     let mut ctx_rev = blame_ctx(Vec::new(), None);
     assert!(build_row_blame_paint(&mut ctx_rev, false, Some(5), None, theme).is_none());
+}
+
+#[test]
+fn prior_navigation_uses_the_parent_name_while_browse_keeps_the_committed_name() {
+    use crate::view::pane_store::BlameNavigation;
+    use gitcomet_core::{domain::CommitId, services::BlameRevision};
+    use std::{path::Path, sync::Arc};
+    let mut line = committed_blame_line("1111111111111111111111111111111111111111");
+    line.source_path = Some("middle.rs".into());
+    let previous = Arc::new(BlameRevision {
+        commit_id: CommitId("2222222222222222222222222222222222222222".into()),
+        path: Path::new("old.rs").into(),
+    });
+    line.previous_revision = Some(previous.clone());
+    let mut ctx = blame_ctx(vec![line], None);
+    let paint =
+        build_row_blame_paint(&mut ctx, true, Some(1), Some(1), AppTheme::gitcomet_dark()).unwrap();
+    assert_eq!(paint.source_path.as_deref(), Some(Path::new("middle.rs")));
+    let BlameNavigation::File(commit, path) = paint.prior_navigation() else {
+        panic!("expected direct navigation to the parent");
+    };
+    assert_eq!(commit, previous.commit_id);
+    assert_eq!(path, previous.path);
 }

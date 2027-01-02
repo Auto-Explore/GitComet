@@ -1,9 +1,9 @@
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{Result, WorktreeIgnoreMatcher, WorktreePathKind};
 use gix::index::entry::Mode as GitIndexMode;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-fn normalize(path: &Path) -> std::path::PathBuf {
+fn normalize(path: &Path) -> PathBuf {
     gitcomet_core::path_utils::strip_windows_verbatim_prefix(
         path.canonicalize().unwrap_or_else(|_| path.to_path_buf()),
     )
@@ -80,6 +80,26 @@ fn discover_git_namespaces(info: &mut gitcomet_core::services::RepositoryWatchIn
     }
 }
 
+/// Include config roots, missing optional pattern files and the fallbacks
+/// gix reads until those files exist.
+fn watch_config_inputs(repo: &gix::Repository, inputs: &mut Vec<PathBuf>) -> Result<()> {
+    let dependencies = repo
+        .notification_dependencies()
+        .map_err(|error| Error::new(ErrorKind::Backend(format!("watch configuration: {error}"))))?;
+    let local_attributes = repo.common_dir().join("info/attributes");
+    for dependency in dependencies {
+        // The monitor checks info/attributes as Git metadata. Changes to
+        // that file alone don't need to rebuild the ignore matcher.
+        if dependency.kind == gix::notify::DependencyKind::Attributes
+            && dependency.path == local_attributes
+        {
+            continue;
+        }
+        inputs.push(dependency.path);
+    }
+    Ok(())
+}
+
 pub(crate) fn repository_watch_info(
     workdir: &Path,
 ) -> Result<gitcomet_core::services::RepositoryWatchInfo> {
@@ -87,16 +107,6 @@ pub(crate) fn repository_watch_info(
         .map_err(|error| crate::open::map_open_error(error, "watch metadata", workdir))?;
     let mut info = gitcomet_core::services::RepositoryWatchInfo::default();
     let home = gix::path::env::home_dir();
-    if let Some(global) = std::env::var_os("GIT_CONFIG_GLOBAL") {
-        info.ignore_inputs.push(global.into());
-    } else {
-        if let Some(home) = &home {
-            info.ignore_inputs.push(home.join(".gitconfig"));
-        }
-        if let Some(path) = gix::path::env::xdg_config("config", &mut |key| std::env::var_os(key)) {
-            info.ignore_inputs.push(path);
-        }
-    }
     let mut pending = vec![repo];
     let mut visited = std::collections::HashSet::new();
     while let Some(repo) = pending.pop() {
@@ -184,6 +194,9 @@ pub(crate) fn repository_watch_info(
                     .map(|name| storage.join(name)),
             );
         }
+        watch_config_inputs(&repo, &mut info.ignore_inputs)?;
+        // Reftable can change which onbranch includes apply after gix opens
+        // the repository. Keep watching the resolved sections and include targets.
         for section in config.plumbing().sections() {
             if let Some(path) = &section.meta().path {
                 // Keep the configured spelling too: replacing a config symlink
@@ -227,25 +240,6 @@ pub(crate) fn repository_watch_info(
                 }
             }
         }
-        if let Some(path) = config
-            .trusted_path("core.excludesFile")
-            .map_err(|error| Error::new(ErrorKind::Backend(format!("watch excludes: {error}"))))?
-        {
-            info.ignore_inputs.push(if path.is_absolute() {
-                path
-            } else {
-                workdir.join(path)
-            });
-        } else if let Some(path) =
-            gix::path::env::xdg_config("ignore", &mut |key| std::env::var_os(key))
-        {
-            info.ignore_inputs.push(path);
-        }
-        // The installation, system and user files gix's attribute stack reads.
-        info.ignore_inputs
-            .extend(repo.attribute_global_paths().map_err(|error| {
-                Error::new(ErrorKind::Backend(format!("watch attributes: {error}")))
-            })?);
         if let Some(submodules) = crate::refs::submodules(&repo).map_err(|error| {
             Error::new(ErrorKind::Backend(format!("watch submodules: {error}"))).with_source(error)
         })? {
@@ -375,6 +369,44 @@ mod tests {
     use crate::test_support::{git_success, init_test_repo};
 
     #[test]
+    fn watch_info_tracks_optional_patterns_and_their_active_fallbacks() {
+        let dir = tempfile::tempdir().unwrap();
+        let workdir = gitcomet_core::path_utils::canonicalize_or_original(dir.path().to_path_buf());
+        init_test_repo(&workdir);
+        git_success(
+            &workdir,
+            &["config", "core.excludesFile", ":(optional)extra-ignore"],
+        );
+        git_success(
+            &workdir,
+            &[
+                "config",
+                "core.attributesFile",
+                ":(optional)extra-attributes",
+            ],
+        );
+        let inputs = || {
+            super::repository_watch_info(&workdir)
+                .unwrap()
+                .ignore_inputs
+        };
+        let missing = inputs();
+        std::fs::write(workdir.join("extra-ignore"), "generated/\n").unwrap();
+        std::fs::write(workdir.join("extra-attributes"), "*.txt text\n").unwrap();
+        let present = inputs();
+        for name in ["ignore", "attributes"] {
+            let configured = workdir.join(format!("extra-{name}"));
+            assert!(missing.contains(&configured), "{configured:?}");
+            assert!(present.contains(&configured), "{configured:?}");
+            if let Some(path) = gix::path::env::xdg_config(name, &mut gix::path::env::var) {
+                let fallback = workdir.join(path);
+                assert!(missing.contains(&fallback), "{fallback:?}");
+                assert!(!present.contains(&fallback), "{fallback:?}");
+            }
+        }
+    }
+
+    #[test]
     fn watch_info_includes_every_global_attributes_file() {
         let dir = tempfile::tempdir().unwrap();
         let workdir = gitcomet_core::path_utils::canonicalize_or_original(dir.path().to_path_buf());
@@ -390,6 +422,11 @@ mod tests {
         );
         let info = super::repository_watch_info(&workdir).unwrap();
         assert!(info.ignore_inputs.contains(&configured));
+        assert!(
+            !info
+                .ignore_inputs
+                .contains(&workdir.join(".git/info/attributes"))
+        );
         // Status also reads the system file, so editing it must refresh.
         if let Some(system) =
             gix::attrs::Source::System.storage_location(&mut |name| std::env::var_os(name))

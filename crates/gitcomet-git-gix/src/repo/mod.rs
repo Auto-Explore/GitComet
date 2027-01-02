@@ -68,6 +68,7 @@ mod conflict_stages;
 mod diff;
 mod difftool;
 mod discard;
+mod divergence;
 mod file_browser;
 mod git_flow;
 mod git_flow_preflight;
@@ -217,9 +218,8 @@ impl ShallowSnapshot {
 const OBJECT_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
 /// A clone of `repo` with gix's decoded-object cache enabled, for an operation
-/// that reads the same objects more than once (the ahead/behind divergence
-/// walks cover the same commits twice). Cloning a handle is cheap; the cache
-/// allocates lazily.
+/// that reads the same objects more than once. Cloning a handle is cheap
+/// and the cache allocates lazily.
 pub(super) fn with_object_cache(repo: &gix::Repository) -> gix::Repository {
     let mut cached = repo.clone();
     cached.object_cache_size_if_unset(OBJECT_CACHE_BYTES);
@@ -299,12 +299,12 @@ pub(crate) fn tab_tracking(
 }
 
 /// Commits on no remote branch for the tips the last branch listing asked
-/// about, valid for the remote tips and shallow boundary they were counted
-/// against. Replaced on every listing, so it never outgrows the branch list.
+/// about, valid for the remote tips, replacement refs and shallow boundary
+/// they were counted against. Each listing replaces the previous entries.
 type UnpushedCache = std::sync::Mutex<Option<git_ops::UnpushedCounts>>;
 
-/// Each branch tip's committer date. A commit never changes, so an entry stays
-/// right; replaced on every listing with the tips it asked about.
+/// Each branch tip's committer date keyed by the effective commit after
+/// replacement. Each listing replaces the previous entries.
 type TipTimeCache = std::sync::Mutex<rustc_hash::FxHashMap<gix::ObjectId, i64>>;
 
 /// Each tag's creation time, by the object its ref names: the tag object, or
@@ -973,11 +973,7 @@ impl GitRepository for GixRepo {
 
     fn is_linked_worktree(&self) -> bool {
         let store = self.store.read().expect("repo store");
-        store
-            .repo
-            .common_dir
-            .as_deref()
-            .is_some_and(|common| common != store.repo.git_dir())
+        store.repo.common_dir() != store.repo.git_dir()
     }
 
     fn maintenance_needed(&self) -> Result<bool> {
@@ -1419,7 +1415,7 @@ impl GitRepository for GixRepo {
         let _operation = self.operation_lease()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::RefEnumerate);
         cancellation.check_cancelled()?;
-        let branches = self.list_branches_impl()?;
+        let branches = self.list_branches_impl(cancellation)?;
         cancellation.check_cancelled()?;
         Ok(branches)
     }
