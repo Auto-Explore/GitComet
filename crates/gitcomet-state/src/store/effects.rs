@@ -2,6 +2,7 @@ mod bare_conversion;
 mod clone;
 mod commit_details;
 mod conflict_load;
+mod containing_refs;
 mod control;
 mod diff_session;
 mod file_history;
@@ -379,6 +380,13 @@ pub(super) fn schedule_effect(
                 repo_load_context(thread_state, repos, msg_tx, work.repo_id)
             {
                 history_authors::schedule(repos, msg_tx, work, cancellation);
+            }
+        }
+        Effect::ContainingRefs(work) => {
+            if let Some((msg_tx, cancellation)) =
+                repo_load_context(thread_state, repos, msg_tx, work.repo_id)
+            {
+                containing_refs::schedule(repos, msg_tx, work, cancellation);
             }
         }
         Effect::HistoryFind(work) => {

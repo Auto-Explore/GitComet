@@ -89,6 +89,7 @@ fn test_signature(
     }
 }
 
+mod commit_containing;
 mod commit_details;
 mod commit_form;
 mod file_lists;
