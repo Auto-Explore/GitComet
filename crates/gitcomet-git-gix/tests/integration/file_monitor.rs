@@ -67,7 +67,23 @@ fn git_started_by_a_clean_filter_inherits_the_read_guard() {
                     "GIT_CONFIG_PARAMETERS",
                     "'example.value'='inherited setting'",
                 )
-                .env("GIT_OPTIONAL_LOCKS", "1");
+                .env("GIT_OPTIONAL_LOCKS", "1")
+                // Status skips a filter that the repository names, so this
+                // one is the user's. It must see its path, and the guard must
+                // apply to the second command in the script as well as the
+                // first.
+                .env("GIT_CONFIG_COUNT", "2")
+                .env("GIT_CONFIG_KEY_0", "filter.probe.clean")
+                .env(
+                    "GIT_CONFIG_VALUE_0",
+                    concat!(
+                        "test %f = file.txt && git ls-files --stage > .git/filtered && ",
+                        "git config example.value >> .git/filtered && ",
+                        r#"echo "$GIT_OPTIONAL_LOCKS" >> .git/filtered && cat"#,
+                    ),
+                )
+                .env("GIT_CONFIG_KEY_1", "filter.probe.required")
+                .env("GIT_CONFIG_VALUE_1", "true");
         },
     ) {
         return;
@@ -77,21 +93,6 @@ fn git_started_by_a_clean_filter_inherits_the_read_guard() {
     let marker = configure_file_monitor_marker(&repo);
     let file = Path::new("file.txt");
     fs::write(repo.join(".git/info/attributes"), "file.txt filter=probe\n").unwrap();
-    // The filter must see its path, and the guard must apply to the
-    // second command in the script as well as the first.
-    git_stdout(
-        &repo,
-        &[
-            "config",
-            "filter.probe.clean",
-            concat!(
-                "test %f = file.txt && git ls-files --stage > .git/filtered && ",
-                "git config example.value >> .git/filtered && ",
-                r#"echo "$GIT_OPTIONAL_LOCKS" >> .git/filtered && cat"#,
-            ),
-        ],
-    );
-    git_stdout(&repo, &["config", "filter.probe.required", "true"]);
     fs::write(repo.join(file), "two\n").unwrap();
     let opened = GixBackend.open(&repo).unwrap();
     let cancel = CancellationToken::new();

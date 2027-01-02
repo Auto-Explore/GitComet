@@ -29,7 +29,7 @@ GitComet also passes the setting to clean and process filters it starts for stat
 
 Git can still run other programs named in the repository's config.
 
-- **Filters** during status and diffs, and **text conversion** when a diff opens. See [Encrypted and filtered files](filtered-files.md#commands-and-temporary-files).
+- **Filters and text conversion** when a diff opens, and filters for Blame of the working file, staging and checkouts. The file list skips these filters. See [Encrypted and filtered files](filtered-files.md#commands-and-temporary-files).
 - **Hooks** during commits, checkouts, merges, rebases and pushes.
 - **The SSH command and credential helpers** when Git contacts a remote.
 

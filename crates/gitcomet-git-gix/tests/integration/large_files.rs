@@ -70,6 +70,23 @@ fn lfs_status_and_text_diff_do_not_start_the_file_monitor() {
     if !git_lfs_available() {
         return;
     }
+    // Status runs the filters of the user's settings, where `git lfs install`
+    // puts them, and not those of the repository's.
+    if !gitcomet_core::test_support::child_test::in_child(
+        "GITCOMET_TEST_USER_LFS",
+        module_path!(),
+        "lfs_status_and_text_diff_do_not_start_the_file_monitor",
+        |child| {
+            child.env("GIT_CONFIG_COUNT", LFS_FILTERS.len().to_string());
+            for (number, (key, value)) in LFS_FILTERS.into_iter().enumerate() {
+                child
+                    .env(format!("GIT_CONFIG_KEY_{number}"), key)
+                    .env(format!("GIT_CONFIG_VALUE_{number}"), value);
+            }
+        },
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     init_lfs_repo(repo);
@@ -1022,13 +1039,15 @@ fn lfs_textconv_recipe_keeps_the_large_file_view() {
     );
 }
 
+const LFS_FILTERS: [(&str, &str); 4] = [
+    ("filter.lfs.process", "git-lfs filter-process"),
+    ("filter.lfs.clean", "git-lfs clean -- %f"),
+    ("filter.lfs.smudge", "git-lfs smudge -- %f"),
+    ("filter.lfs.required", "true"),
+];
+
 fn configure_lfs_filters(repo: &Path) {
-    for (key, value) in [
-        ("filter.lfs.process", "git-lfs filter-process"),
-        ("filter.lfs.clean", "git-lfs clean -- %f"),
-        ("filter.lfs.smudge", "git-lfs smudge -- %f"),
-        ("filter.lfs.required", "true"),
-    ] {
+    for (key, value) in LFS_FILTERS {
         run_git(repo, &["config", key, value]);
     }
 }
