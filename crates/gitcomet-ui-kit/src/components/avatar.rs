@@ -140,9 +140,7 @@ pub(super) fn paint_fitted_initials(
     let shaped = fit_author_initials(initials, font_size, limit, &style, window);
     let baseline_offset = if shaped.text.is_ascii() {
         shaped.runs.first().map_or(font_size * 0.7, |run| {
-            window
-                .text_system()
-                .cap_height(run.font_id, shaped.font_size)
+            crate::text_layout::cap_height(window.text_system(), run.font_id, shaped.font_size)
         }) * 0.5
     } else {
         (shaped.ascent - shaped.descent) * 0.5
