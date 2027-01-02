@@ -245,6 +245,17 @@ pub(super) fn editable_path<'a>(
     (!is_picture(path)).then_some(path)
 }
 
+pub(super) const CHOOSE_ENCODING: &str =
+    "Choose another encoding under “Save with encoding” in the encoding menu.";
+
+pub(super) fn refused_save_report(repo_id: RepoId, path: &Path, reason: &str) -> ErrorReport {
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    ErrorReport::message(Some(repo_id), format!("Couldn't save {name}\n\n{reason}"))
+}
+
 /// The error the user sees for a save that wrote nothing. With `editor`, the
 /// dialog offers to save as UTF-8 and to go to the character.
 pub(in crate::view) fn save_error_report(
@@ -253,16 +264,7 @@ pub(in crate::view) fn save_error_report(
     error: &SaveEncodeError,
     editor: bool,
 ) -> ErrorReport {
-    let name = path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let mut report = ErrorReport::message(
-        Some(repo_id),
-        format!(
-            "Couldn't save {name}\n\n{error} Choose another encoding under “Save with encoding” in the encoding menu."
-        ),
-    );
+    let mut report = refused_save_report(repo_id, path, &format!("{error} {CHOOSE_ENCODING}"));
     if editor {
         report = report.with_action(ErrorAction::SaveEditorAs {
             repo_id,

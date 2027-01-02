@@ -183,22 +183,70 @@ impl DiffRenderer {
         }
     }
 
-    /// The resolved output, with CRLF where Git checked the conflicted file
-    /// at `path` out with CRLF.
+    /// The resolved output, with CRLF where the conflicted file at `path` has
+    /// CRLF, or the local side when there is no such file yet. An output in no
+    /// repository, which has a format of its own by then, gets the local
+    /// side's LF too.
     pub(in crate::view) fn conflict_output_text_for_save(
         &self,
         repo_id: RepoId,
         path: &std::path::Path,
         text: String,
     ) -> String {
-        match self
+        use gitcomet_core::text_format::{with_crlf_of, with_line_endings_of};
+
+        let Some(file) = self
             .conflict_resolver
             .cached_loaded_file_for_target(repo_id, path)
-            .and_then(|file| file.current.as_deref())
-        {
-            Some(current) => gitcomet_core::text_format::with_crlf_of(text, current),
-            None => text,
+        else {
+            return text;
+        };
+        match (&file.current, &file.ours) {
+            (Some(current), _) => with_crlf_of(text, current),
+            (None, Some(ours)) if self.conflict_edits.source_format.is_some() => {
+                with_line_endings_of(text, ours)
+            }
+            (None, Some(ours)) => with_crlf_of(text, ours),
+            (None, None) => text,
         }
+    }
+
+    /// Why an output without bytes of its own cannot be written: the first
+    /// side with the problem its format reports.
+    fn unreadable_side_reason(&self, repo_id: RepoId, path: &std::path::Path) -> Option<String> {
+        let format = self
+            .conflict_output_text_format()
+            .filter(|format| !format.is_writable())?;
+        let file = self
+            .conflict_resolver
+            .cached_loaded_file_for_target(repo_id, path)
+            .filter(|file| file.current.is_none() && file.current_bytes.is_none())?;
+        let (side, ..) = [
+            ("Base", &file.base_bytes, &file.base),
+            ("Local", &file.ours_bytes, &file.ours),
+            ("Remote", &file.theirs_bytes, &file.theirs),
+        ]
+        .into_iter()
+        .find(|(_, bytes, text)| {
+            let (Some(bytes), Some(text)) = (bytes, text) else {
+                return false;
+            };
+            let decoded = gitcomet_core::text_format::decode_in_format(bytes, format);
+            !decoded.format.is_writable()
+                && decoded.format.malformed == format.malformed
+                && decoded.text == **text
+        })?;
+        let encoding = format.format.encoding;
+        Some(if format.malformed {
+            format!(
+                "The {side} side isn't valid {encoding}, so saving would lose bytes. Close without saving."
+            )
+        } else {
+            format!(
+                "The {side} side can't be written in {encoding} without changing bytes it has. {}",
+                super::file_editor::CHOOSE_ENCODING
+            )
+        })
     }
 
     /// The resolved output as bytes in the conflicted file's encoding, or
@@ -220,7 +268,14 @@ impl DiffRenderer {
                 );
                 let report = match (repo_id, path) {
                     (Some(repo_id), Some(path)) => {
-                        super::file_editor::save_error_report(repo_id, &path, &error, false)
+                        match self.unreadable_side_reason(repo_id, &path) {
+                            Some(reason) => {
+                                super::file_editor::refused_save_report(repo_id, &path, &reason)
+                            }
+                            None => {
+                                super::file_editor::save_error_report(repo_id, &path, &error, false)
+                            }
+                        }
                     }
                     _ => ErrorReport::message(self.active_repo_id(), error.to_string()),
                 };
