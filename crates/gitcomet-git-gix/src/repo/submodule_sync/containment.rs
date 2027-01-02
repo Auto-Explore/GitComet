@@ -32,6 +32,13 @@ pub(super) fn find(
     Ok(found)
 }
 
+fn open_for_containment(workdir: &Path) -> gix::Result<gix::Repository> {
+    // The superproject is canonicalized at open. Its child may itself
+    // be a link. Resolve it once, before enumerating loose references.
+    let path = gitcomet_core::path_utils::canonicalize_or_original(workdir.to_owned());
+    crate::open::open_worktree_repo(&path)
+}
+
 fn try_find(
     workdir: &Path,
     commit: &CommitId,
@@ -39,7 +46,7 @@ fn try_find(
     collect_tags: bool,
     cancellation: &CancellationToken,
 ) -> Option<RefNames> {
-    let repo = crate::open::open_worktree_repo(workdir).ok()?;
+    let repo = open_for_containment(workdir).ok()?;
     let target = super::super::object_id_from_commit_id(commit, repo.object_hash())?;
     if refs::requires_git_history(&repo, Some(cancellation)).ok()? {
         return None;
@@ -372,6 +379,48 @@ mod tests {
             seen.is_empty(),
             "the corrected date rules out the tip before traversing any edge"
         );
+    }
+
+    #[cfg(unix)]
+    fn check_linked_directory(link_parent: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let top = dir.path();
+        let root = top.join("project/child");
+        std::fs::create_dir_all(&root).unwrap();
+        init_test_repo(&root);
+        git_success(&root, &["commit", "--allow-empty", "-m", "published"]);
+        git_success(&root, &["tag", "release"]);
+        let id = git_stdout(&root, &["rev-parse", "HEAD"]);
+        let link = top.join("link");
+        let workdir = if link_parent {
+            std::os::unix::fs::symlink(top.join("project"), &link).unwrap();
+            link.join("child")
+        } else {
+            std::os::unix::fs::symlink(&root, &link).unwrap();
+            link
+        };
+        let repo = open_for_containment(&workdir).unwrap();
+        assert_eq!(
+            repo.git_dir(),
+            root.join(".git").canonicalize().unwrap(),
+            "a loose ref lookup must not traverse the symlink for every tag"
+        );
+        let matches = find(&workdir, &CommitId(id.clone().into()), &[TAGS], true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(matches, [("refs/tags/release".to_owned(), id)]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loose_tag_lookups_resolve_a_linked_child_once() {
+        check_linked_directory(false);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loose_tag_lookups_resolve_a_linked_ancestor_once() {
+        check_linked_directory(true);
     }
 
     #[test]
