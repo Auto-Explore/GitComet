@@ -1,5 +1,6 @@
 use super::super::super::*;
 use crate::kit::interaction as controls;
+use gitcomet_core::domain::HistoryAuthorFilter;
 use gitcomet_state::model::{DefaultRowState, SelectedWorkingTree};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -1162,11 +1163,7 @@ impl HistoryView {
         let scope_anchor_bounds_for_click = Rc::clone(&scope_anchor_bounds);
         let scope_active =
             self.active_context_menu_invoker.as_deref() == Some(scope_invoker.as_ref());
-        let author_label: SharedString = self
-            .active_repo()
-            .and_then(|r| r.history_state.history_author_filter.clone())
-            .unwrap_or_else(|| "Author".to_string())
-            .into();
+        let (author_label, author_tooltip) = author_filter_header(self.active_repo());
         let author_invoker: SharedString = "history_author_filter_header".into();
         let author_anchor_bounds: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::new(RefCell::new(None));
         let author_anchor_bounds_for_prepaint = Rc::clone(&author_anchor_bounds);
@@ -1183,12 +1180,6 @@ impl HistoryView {
         let chip_reason = scope_repo_id
             .is_none()
             .then_some(SharedString::from(OPEN_REPO_REASON));
-        let author_tooltip: SharedString = self
-            .active_repo()
-            .and_then(|r| r.history_state.history_author_filter.clone())
-            .map(|name| format!("Author filter: {name}"))
-            .unwrap_or_else(|| "Filter history by author".to_string())
-            .into();
 
         let ui_scale_percent = self.ui_scale_percent;
         let active_col_resize = self.history_col_resize;
@@ -1461,7 +1452,9 @@ impl HistoryView {
                         .whitespace_nowrap()
                         .overflow_hidden()
                         .child(
+                            // Shrinks, so a long author keeps the chevron.
                             div()
+                                .min_w(px(0.0))
                                 .on_children_prepainted(move |children_bounds, _w, _cx| {
                                     if let Some(bounds) = children_bounds.first() {
                                         *author_anchor_bounds_for_prepaint.borrow_mut() =
@@ -1494,9 +1487,12 @@ impl HistoryView {
                                         )
                                         .child(
                                             div()
+                                                .debug_selector({
+                                                    let label = author_label.clone();
+                                                    move || format!("history_author_filter_label:{label}")
+                                                })
                                                 .min_w(px(0.0))
-                                                .line_clamp(1)
-                                                .whitespace_nowrap()
+                                                .truncate()
                                                 .when(author_filter_active, |d| {
                                                     d.text_color(header_chip.color(theme.colors.accent.foreground, author_chip_state))
                                                 })
@@ -1626,6 +1622,28 @@ impl HistoryView {
         }
 
         header_with_handles
+    }
+}
+
+/// The author header's label and tooltip. An email says so in words only while
+/// it is still the user's own, which a remembered one need not be.
+fn author_filter_header(repo: Option<&RepoState>) -> (SharedString, SharedString) {
+    let filter = repo.and_then(|repo| repo.history_state.history_author_filter.as_ref());
+    match filter {
+        None => ("Author".into(), "Filter history by author".into()),
+        Some(HistoryAuthorFilter::Name(name)) => {
+            (name.clone().into(), format!("Author filter: {name}").into())
+        }
+        Some(HistoryAuthorFilter::Email(email)) => {
+            let mine = repo
+                .and_then(RepoState::user_email)
+                .is_some_and(|user| user.eq_ignore_ascii_case(email));
+            let label = if mine { "My commits" } else { email };
+            (
+                label.to_owned().into(),
+                format!("Author filter: {email}").into(),
+            )
+        }
     }
 }
 

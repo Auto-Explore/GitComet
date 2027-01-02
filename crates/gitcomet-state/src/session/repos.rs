@@ -30,7 +30,10 @@ pub(crate) fn load_repo_session_preferences_from_path(
             .into_iter()
             .map(|(k, v)| (k, v.into()))
             .collect(),
-        repo_history_author_filters: file.repo_history_author_filters.unwrap_or_default(),
+        repo_history_author_filters: history_mode::author_filters(
+            file.repo_history_author_filters,
+            file.repo_history_author_emails,
+        ),
         repo_history_focus: file
             .repo_history_focus
             .unwrap_or_default()

@@ -42,7 +42,7 @@ fn author_catalog_includes_unloaded_history_and_reuses_unchanged_inputs() {
         assert!(names.iter().any(|name| name.as_ref() == "Older author"));
         repo.log_history_mode_page_filtered(
             HistoryMode::FullReachable,
-            Some("Recent author"),
+            Some(&super::by_name("Recent author")),
             200,
             None,
             &gitcomet_core::services::CancellationToken::new(),
@@ -141,5 +141,39 @@ fn author_catalog_handles_empty_repositories() {
                 .unwrap()
                 .is_empty()
         );
+    }
+}
+
+/// One person under two names is found by one address, ignoring ASCII case.
+/// Another person with the same name, and an address that only contains the
+/// email, are not.
+#[test]
+fn an_email_filter_matches_the_whole_address() {
+    let dir = tempfile::tempdir().unwrap();
+    run_git(dir.path(), &["init", "-q", "-b", "master"]);
+    fast_import_linear_history_with_authors(dir.path(), 600, |row| match row % 5 {
+        0 => "Dev <dev@example.com>",
+        1 => "D. Eveloper <DEV@Example.com>",
+        2 => "Dev <other@example.com>",
+        3 => "dev@example.com <someone@example.com>",
+        _ => "Dev <my-dev@example.com.invalid>",
+    });
+    let repo = GixBackend.open(dir.path()).unwrap();
+    let cancel = CancellationToken::new();
+    let mode = HistoryMode::FullReachable;
+    for email in ["dev@example.com", "Dev@EXAMPLE.com"] {
+        let filter = HistoryAuthorFilter::Email(email.to_owned());
+        let mut names: Vec<_> = repo
+            .log_history_mode_page_filtered(mode, Some(&filter), 600, None, &cancel)
+            .unwrap()
+            .commits
+            .iter()
+            .map(|commit| commit.author.to_string())
+            .collect();
+        assert_eq!(names.len(), 240);
+        names.sort();
+        names.dedup();
+        assert_eq!(names, ["D. Eveloper", "Dev"]);
+        super::snapshot_refresh::assert_index_matches(repo.as_ref(), mode, Some(&filter));
     }
 }

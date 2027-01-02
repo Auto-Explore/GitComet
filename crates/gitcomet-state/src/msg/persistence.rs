@@ -1,5 +1,5 @@
 use crate::model::RepoId;
-use gitcomet_core::domain::{HistoryFocusSet, HistoryMode};
+use gitcomet_core::domain::{HistoryAuthorFilter, HistoryFocusSet, HistoryMode};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, strum::IntoStaticStr)]
@@ -33,7 +33,7 @@ pub enum PersistenceEffect {
     PersistRepoHistoryAuthorFilter {
         repo_id: Option<RepoId>,
         workdir: PathBuf,
-        author: Option<String>,
+        author: Option<HistoryAuthorFilter>,
         action: &'static str,
     },
     PersistRepoHistoryFocus {

@@ -29,7 +29,7 @@ impl GixRepo {
     pub(in super::super) fn build_history_index_impl(
         &self,
         walk: &HistoryWalk,
-        author: Option<&str>,
+        author: Option<&HistoryAuthorFilter>,
         focus: &HistoryFocusSet,
         cancellation: &CancellationToken,
         on_progress: &mut dyn FnMut(HistoryIndexProgress),
@@ -56,7 +56,7 @@ impl GixRepo {
         generation: u64,
         common: u64,
         walk: &HistoryWalk,
-        author: Option<&str>,
+        author: Option<&HistoryAuthorFilter>,
         focus: &HistoryFocusSet,
         cancellation: &CancellationToken,
     ) -> Result<HistoryQuery> {
@@ -171,7 +171,7 @@ impl GixRepo {
                 if !commit
                     .author()
                     .ok()
-                    .is_some_and(|signature| author.matches(signature.name.as_ref()))
+                    .is_some_and(|signature| author.matches(&signature))
                 {
                     continue;
                 }

@@ -930,13 +930,10 @@ impl PopoverHost {
                         else {
                             return;
                         };
-                        // Author discovery runs in the background, and the
-                        // backend accepts case-insensitive substring matches,
-                        // so a query absent from the list is still useful.
                         let target = match payload {
                             Some(target) => target,
                             None if !query.is_empty() => {
-                                author_filter::AuthorTarget::Author(query.into())
+                                Some(author_filter::typed_target(this, repo_id, &query))
                             }
                             None => return,
                         };

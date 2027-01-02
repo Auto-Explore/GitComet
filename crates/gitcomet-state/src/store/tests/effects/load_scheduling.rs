@@ -1645,7 +1645,9 @@ fn log_effect_streams_only_while_replacing_a_loading_page() {
                 repo_id,
                 seq: crate::model::LogLoadSeq(1),
                 walk: LogScope::NoMerges.into(),
-                author: Some("alice".into()),
+                author: Some(gitcomet_core::domain::HistoryAuthorFilter::Name(
+                    "alice".into(),
+                )),
                 limit: 800,
                 cursor: None,
             },
@@ -1663,7 +1665,7 @@ fn log_effect_streams_only_while_replacing_a_loading_page() {
         }
         assert_eq!(chunks, usize::from(loading));
         assert!(calls.lock().unwrap().contains(&format!(
-            "{} Some(\"alice\")",
+            "{} Some(Name(\"alice\"))",
             if loading { "stream" } else { "filtered" }
         )));
     }

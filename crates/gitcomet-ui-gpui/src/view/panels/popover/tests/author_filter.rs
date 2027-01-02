@@ -3,7 +3,8 @@ use super::*;
 // module rather than the popover panel it exercises.
 use crate::view::panels::popover::author_filter;
 use crate::view::panels::tests::{app_state_with_repo, push_test_state};
-use gitcomet_core::domain::{Commit, CommitId, CommitParentIds, LogPage};
+use gitcomet_core::commit_identity::{CommitAuthors, CommitIdentity, CommitIdentityState};
+use gitcomet_core::domain::{Commit, CommitId, CommitParentIds, HistoryAuthorFilter, LogPage};
 
 fn repo_with_authors(repo_id: RepoId, log_rev: u64, authors: &[&str]) -> RepoState {
     let workdir = std::env::temp_dir().join(format!(
@@ -32,6 +33,28 @@ fn repo_with_authors(repo_id: RepoId, log_rev: u64, authors: &[&str]) -> RepoSta
     repo.history_state.log = page;
     repo.history_state.log_rev = log_rev;
     repo
+}
+
+fn by_name(name: &str) -> HistoryAuthorFilter {
+    HistoryAuthorFilter::Name(name.to_owned())
+}
+
+/// Git's answer to who the user is.
+fn set_user(repo: &mut RepoState, user: CommitIdentityState) {
+    repo.commit_authors = Some(Arc::new(CommitAuthors {
+        author: user.clone(),
+        committer: user,
+        picked: None,
+        amended: None,
+    }));
+    repo.commit_authors_rev += 1;
+}
+
+fn user(email: &str) -> CommitIdentityState {
+    CommitIdentityState::Known(CommitIdentity {
+        name: "Alice".into(),
+        email: email.into(),
+    })
 }
 
 fn suggestion_names(authors: &[SharedString]) -> Vec<String> {
@@ -117,7 +140,7 @@ fn author_suggestions_survive_an_applied_filter(cx: &mut gpui::TestAppContext) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             let mut repo = repo_with_authors(repo_id, 2, &["Alice"]);
-            repo.history_state.history_author_filter = Some("Alice".into());
+            repo.history_state.history_author_filter = Some(by_name("Alice"));
             push_test_state(this, app_state_with_repo(repo, repo_id), cx);
         });
     });
@@ -140,7 +163,7 @@ fn completed_author_catalog_replaces_bootstrap_suggestions_without_a_log_change(
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(9003);
     let mut repo = repo_with_authors(repo_id, 1, &["Recent author"]);
-    repo.history_state.history_author_filter = Some("Recent author".into());
+    repo.history_state.history_author_filter = Some(by_name("Recent author"));
     cx.update(|_, app| {
         view.update(app, |this, cx| {
             push_test_state(this, app_state_with_repo(repo.clone(), repo_id), cx)
@@ -295,7 +318,7 @@ fn author_rows_are_reused_until_their_data_changes(cx: &mut gpui::TestAppContext
             cx.update(|_window, app| {
                 view.update(app, |this, cx| {
                     let mut repo = repo_with_authors(repo_id, log_rev, authors);
-                    repo.history_state.history_author_filter = filter.map(str::to_owned);
+                    repo.history_state.history_author_filter = filter.map(by_name);
                     push_test_state(this, app_state_with_repo(repo, repo_id), cx);
                 });
             });
@@ -329,7 +352,7 @@ fn author_rows_are_reused_until_their_data_changes(cx: &mut gpui::TestAppContext
     // Every other input of the author list keys the rows as well. The bumps
     // add up, so each push differs from the last by one input.
     let mut repo = repo_with_authors(repo_id, 2, &["Bob", "Alice", "Carol"]);
-    repo.history_state.history_author_filter = Some("Bob".to_owned());
+    repo.history_state.history_author_filter = Some(by_name("Bob"));
     let mut previous = filtered;
     for (label, bump) in [
         (
@@ -350,4 +373,68 @@ fn author_rows_are_reused_until_their_data_changes(cx: &mut gpui::TestAppContext
         assert!(!std::rc::Rc::ptr_eq(&previous, &rebuilt), "{label}");
         previous = rebuilt;
     }
+}
+
+/// Git can answer while the menu is open, and the answer can change.
+#[gpui::test]
+fn only_my_commits_appears_while_the_menu_is_open(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store.clone(), events);
+    let repo_id = RepoId(9007);
+    let mut repo = repo_with_authors(repo_id, 1, &["Alice", "Bob"]);
+    let push = |cx: &mut gpui::VisualTestContext, repo: &RepoState| {
+        let state = app_state_with_repo(repo.clone(), repo_id);
+        store.replace_snapshot_for_test(state.clone());
+        cx.update(|_, app| {
+            view.update(app, |this, cx| push_test_state(this, state, cx));
+        });
+        cx.run_until_parked();
+    };
+    push(cx, &repo);
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                host.open_popover_at(
+                    PopoverKind::HistoryAuthorFilter { repo_id },
+                    gpui::point(px(72.0), px(72.0)),
+                    window,
+                    cx,
+                );
+            });
+        });
+    });
+    cx.run_until_parked();
+    const FOURTH_ROW: &str = "picker_prompt_item_3";
+    assert!(cx.debug_bounds(FOURTH_ROW).is_none());
+
+    for (state, shown) in [
+        (user("alice@example.com"), true),
+        (user(""), false),
+        (user("new@example.com"), true),
+        (
+            CommitIdentityState::Missing {
+                reason: "no email was given".into(),
+            },
+            false,
+        ),
+    ] {
+        set_user(&mut repo, state.clone());
+        push(cx, &repo);
+        assert_eq!(cx.debug_bounds(FOURTH_ROW).is_some(), shown, "{state:?}");
+    }
+
+    set_user(&mut repo, user("alice@example.com"));
+    push(cx, &repo);
+    let row = cx.debug_bounds("picker_prompt_item_1").expect("the row");
+    cx.simulate_click(row.center(), gpui::Modifiers::default());
+    store
+        .barrier_for_test()
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(
+        store.snapshot().repos[0]
+            .history_state
+            .history_author_filter,
+        Some(HistoryAuthorFilter::Email("alice@example.com".into()))
+    );
 }

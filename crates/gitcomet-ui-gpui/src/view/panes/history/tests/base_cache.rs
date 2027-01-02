@@ -33,7 +33,9 @@ fn a_focused_walk_does_not_infer_detached_head_from_its_first_commit() {
     assert_eq!(resolve(&repo).as_deref(), Some("actual-head"));
     repo.detached_head_commit = None;
     repo.history_state.history_focus = HistoryFocusSet::default();
-    repo.history_state.history_author_filter = Some("author".to_string());
+    repo.history_state.history_author_filter = Some(
+        gitcomet_core::domain::HistoryAuthorFilter::Name("author".into()),
+    );
     assert_eq!(resolve(&repo), None);
     repo.history_state.history_author_filter = None;
     assert_eq!(resolve(&repo).as_deref(), Some("feature"));

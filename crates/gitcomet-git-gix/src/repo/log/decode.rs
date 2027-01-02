@@ -30,23 +30,37 @@ pub(crate) fn reference_commit_id(
 /// with `eq_ignore_ascii_case` cannot match its own name back, because a
 /// Unicode-lowercased 'Á' never equals the 'Á' it came from.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct AuthorFilter(String);
+pub(crate) struct AuthorFilter(HistoryAuthorFilter);
 
 impl AuthorFilter {
-    /// `None` for "every author" — which an all-whitespace filter also means.
-    pub(crate) fn new(author: Option<&str>) -> Option<Self> {
-        let author = author?.trim();
-        (!author.is_empty()).then(|| Self(author.to_ascii_lowercase()))
+    /// `None` for "every author" — which an all-whitespace name also means.
+    pub(crate) fn new(author: Option<&HistoryAuthorFilter>) -> Option<Self> {
+        Some(Self(match author? {
+            HistoryAuthorFilter::Name(name) if name.trim().is_empty() => return None,
+            HistoryAuthorFilter::Name(name) => {
+                HistoryAuthorFilter::Name(name.trim().to_ascii_lowercase())
+            }
+            HistoryAuthorFilter::Email(email) => {
+                HistoryAuthorFilter::Email(email.to_ascii_lowercase())
+            }
+        }))
     }
 
-    /// Case-insensitive substring match against an author name. Allocation-free,
+    /// Case-insensitive: part of the name, or the whole email. Allocation-free,
     /// because this runs once per visited commit.
-    pub(crate) fn matches(&self, name: &[u8]) -> bool {
-        let needle = self.0.as_bytes();
-        name.len() >= needle.len()
-            && name
-                .windows(needle.len())
-                .any(|window| window.eq_ignore_ascii_case(needle))
+    pub(crate) fn matches(&self, author: &gix::actor::SignatureRef<'_>) -> bool {
+        match &self.0 {
+            HistoryAuthorFilter::Name(needle) => {
+                let needle = needle.as_bytes();
+                author
+                    .name
+                    .windows(needle.len())
+                    .any(|window| window.eq_ignore_ascii_case(needle))
+            }
+            HistoryAuthorFilter::Email(email) => {
+                author.email.eq_ignore_ascii_case(email.as_bytes())
+            }
+        }
     }
 }
 
@@ -104,9 +118,9 @@ pub(crate) fn commit_from_decoded<'a>(
     next_commit_id_cache: &mut NextCommitIdCache,
     author_filter: Option<&AuthorFilter>,
 ) -> Result<Option<Commit>> {
-    let author_name = commit.author().map(|author| author.name).ok();
+    let author = commit.author().ok();
     if let Some(filter) = author_filter
-        && !author_name.is_some_and(|name| filter.matches(name.as_ref()))
+        && !author.as_ref().is_some_and(|author| filter.matches(author))
     {
         return Ok(None);
     }
@@ -114,8 +128,8 @@ pub(crate) fn commit_from_decoded<'a>(
     let summary_bytes = commit.message.lines().next().unwrap_or_default();
     let summary = bstr_to_arc_str(summary_bytes);
 
-    let author = match author_name {
-        Some(name) => author_cache.intern(name.as_ref()),
+    let author = match author {
+        Some(author) => author_cache.intern(author.name.as_ref()),
         None => Arc::from("unknown"),
     };
 
@@ -268,7 +282,7 @@ mod tests {
             &[parent],
             Some(1600000001),
             &mut CommitDecodeState::default(),
-            AuthorFilter::new(Some("alice")).as_ref(),
+            AuthorFilter::new(Some(&HistoryAuthorFilter::Name("alice".into()))).as_ref(),
         )
         .unwrap()
         .unwrap();

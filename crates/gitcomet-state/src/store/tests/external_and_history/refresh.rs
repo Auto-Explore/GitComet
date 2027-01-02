@@ -38,7 +38,7 @@ fn an_author_filtered_log_never_supplies_a_detached_head_in_either_load_order() 
             let mut state = complete_state(1);
             let repo = &mut state.repos[0];
             repo.history_state.history_scope = scope;
-            repo.history_state.history_author_filter = Some("Alice".to_string());
+            repo.history_state.history_author_filter = Some(by_name("Alice"));
             repo.set_log(Loadable::Loading);
             let seq = expect_log_reply(repo, scope, Some("Alice"), None);
             let repo_id = repo.id;

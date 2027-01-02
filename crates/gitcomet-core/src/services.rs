@@ -821,7 +821,7 @@ pub trait GitRepository: Send + Sync {
     fn build_history_index(
         &self,
         _walk: &HistoryWalk,
-        _author: Option<&str>,
+        _author: Option<&HistoryAuthorFilter>,
         _focus: &HistoryFocusSet,
         cancellation: &CancellationToken,
         _on_progress: &mut dyn FnMut(crate::history_index::HistoryIndexProgress),
@@ -864,7 +864,7 @@ pub trait GitRepository: Send + Sync {
     fn read_history(
         &self,
         walk: &HistoryWalk,
-        author: Option<&str>,
+        author: Option<&HistoryAuthorFilter>,
         focus: &HistoryFocusSet,
         request: &HistoryReadRequest,
         cancellation: &CancellationToken,
@@ -929,9 +929,8 @@ pub trait GitRepository: Send + Sync {
     }
 
     /// Like [`Self::log_history_mode_page`], but restricted to commits whose
-    /// author matches `author` (case-insensitive substring match against the
-    /// author name shown in the UI), cancellable, and reporting the page as it
-    /// is built.
+    /// author matches `author`, cancellable, and reporting the page as it is
+    /// built.
     ///
     /// An author filter has to walk history until it has found `limit` matching
     /// commits, which for a rare author means walking all of it — over ten
@@ -947,7 +946,7 @@ pub trait GitRepository: Send + Sync {
     fn log_history_mode_page_streaming(
         &self,
         mode: HistoryMode,
-        author: Option<&str>,
+        author: Option<&HistoryAuthorFilter>,
         limit: usize,
         cursor: Option<&LogCursor>,
         cancellation: &CancellationToken,
@@ -965,7 +964,7 @@ pub trait GitRepository: Send + Sync {
     fn log_history_mode_page_filtered(
         &self,
         mode: HistoryMode,
-        author: Option<&str>,
+        author: Option<&HistoryAuthorFilter>,
         limit: usize,
         cursor: Option<&LogCursor>,
         cancellation: &CancellationToken,

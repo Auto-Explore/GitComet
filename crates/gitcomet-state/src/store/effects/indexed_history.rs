@@ -51,7 +51,7 @@ pub(super) fn schedule(
                     let cancellation = cancellation.with_parent(parent);
                     let result = repo.build_history_index(
                         &walk,
-                        author.as_deref(),
+                        author.as_ref(),
                         &focus,
                         &cancellation,
                         &mut |progress| {

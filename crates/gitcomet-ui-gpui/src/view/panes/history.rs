@@ -321,7 +321,7 @@ struct PendingCommitStep {
     repo_id: RepoId,
     epoch: gitcomet_state::model::RepoLoadEpoch,
     walk: gitcomet_core::services::HistoryWalk,
-    author: Option<String>,
+    author: Option<HistoryAuthorFilter>,
     focus: gitcomet_core::domain::HistoryFocusSet,
     from: HistoryPrimarySelection,
     page: Arc<LogPage>,
@@ -1026,6 +1026,9 @@ impl HistoryView {
             != next_repo.map(|repo| &repo.navigation.comparison_mark);
         let worktrees_changed = previous_repo.map(|repo| repo.worktrees_rev)
             != next_repo.map(|repo| repo.worktrees_rev);
+        // The author filter's header says whether the filter is the user.
+        let commit_authors_changed = previous_repo.map(|repo| repo.commit_authors_rev)
+            != next_repo.map(|repo| repo.commit_authors_rev);
         let index_status_changed = previous_repo.map(|repo| repo.history_state.indexed.status_rev)
             != next_repo.map(|repo| repo.history_state.indexed.status_rev);
         let find_changed = self.history_find_is_open()
@@ -1131,6 +1134,7 @@ impl HistoryView {
             || find_changed
             || selection_ack_changed
             || index_status_changed
+            || commit_authors_changed
         {
             cx.notify();
         }
@@ -2275,7 +2279,7 @@ impl HistoryView {
 
 // --- History cache methods ---
 
-use gitcomet_core::domain::{LogPage, LogScope, RemoteBranch, StashEntry};
+use gitcomet_core::domain::{HistoryAuthorFilter, LogPage, LogScope, RemoteBranch, StashEntry};
 
 impl HistoryView {
     fn guess_unpublished_lane(&self, cx: &mut gpui::Context<Self>) {

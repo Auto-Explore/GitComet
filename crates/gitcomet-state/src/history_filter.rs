@@ -3,7 +3,7 @@
 
 use crate::model::RepoId;
 use crate::msg::Msg;
-use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet, LogScope};
+use gitcomet_core::domain::{HistoryAuthorFilter, HistoryFocus, HistoryFocusSet, LogScope};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum HistoryFilterMsg {
@@ -11,11 +11,11 @@ pub enum HistoryFilterMsg {
         repo_id: RepoId,
         scope: LogScope,
     },
-    /// Restricts the history to commits authored by `author` (case-insensitive
-    /// match on the author name). `None` clears the filter.
+    /// Restricts the history to commits `author` matches. `None` clears the
+    /// filter.
     SetAuthorFilter {
         repo_id: RepoId,
-        author: Option<String>,
+        author: Option<HistoryAuthorFilter>,
     },
     /// Focuses the history on a set of refs: the walk is reseeded from them, so
     /// only the commits they reach remain. An empty set clears the focus.

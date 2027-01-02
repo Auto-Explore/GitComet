@@ -572,7 +572,7 @@ fn log_request(scope: LogScope, author: Option<&str>, cursor: Option<LogCursor>)
     PendingLogLoad {
         focus: Default::default(),
         walk: scope.into(),
-        author: author.map(str::to_owned),
+        author: author.map(|name| HistoryAuthorFilter::Name(name.to_owned())),
         limit: 20,
         cursor,
     }

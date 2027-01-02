@@ -760,7 +760,9 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
     });
     first.dispatch(HistoryFilterMsg::SetAuthorFilter {
         repo_id: linked_id,
-        author: Some("local filter".into()),
+        author: Some(gitcomet_core::domain::HistoryAuthorFilter::Name(
+            "local filter".into(),
+        )),
     });
     wait_until("worktree filter applied", || {
         first
@@ -771,8 +773,9 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
             .unwrap()
             .history_state
             .history_author_filter
-            .as_deref()
-            == Some("local filter")
+            == Some(gitcomet_core::domain::HistoryAuthorFilter::Name(
+                "local filter".into(),
+            ))
     });
     assert_eq!(
         second
@@ -919,7 +922,9 @@ fn stale_preference_broadcasts_cannot_reset_navigation_or_newer_values() {
     );
     let key = RepositoryKey::CommonDir(PathBuf::from("/repo/.git"));
     repo.common_dir = Some(PathBuf::from("/repo/.git").into());
-    repo.history_state.history_author_filter = Some("mine".into());
+    repo.history_state.history_author_filter = Some(
+        gitcomet_core::domain::HistoryAuthorFilter::Name("mine".into()),
+    );
     repo.history_state.selected_commit = Some(CommitId("selected".into()));
     let current = RepositoryPreferencesSnapshot {
         key,
@@ -949,11 +954,10 @@ fn stale_preference_broadcasts_cannot_reset_navigation_or_newer_values() {
         HistoryMode::FirstParent
     );
     assert_eq!(
-        state.repos[0]
-            .history_state
-            .history_author_filter
-            .as_deref(),
-        Some("mine")
+        state.repos[0].history_state.history_author_filter,
+        Some(gitcomet_core::domain::HistoryAuthorFilter::Name(
+            "mine".into()
+        ))
     );
     assert_eq!(
         state.repos[0].history_state.selected_commit,
