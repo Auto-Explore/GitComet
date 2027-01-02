@@ -291,6 +291,24 @@ const LANGUAGE_BASELINES: &[(DiffSyntaxLanguage, &str, &[SyntaxTokenKind])] = {
             &[K::Comment, K::String, K::Number, K::Keyword],
         ),
         (
+            DiffSyntaxLanguage::Blood,
+            "// c\nfn size() -> u64 {\n    let label = \"item\"\n    label.len() + 1\n}\n",
+            &[
+                K::Comment,
+                K::String,
+                K::Number,
+                K::Keyword,
+                K::Function,
+                K::TypeBuiltin,
+                K::PunctuationBracket,
+            ],
+        ),
+        (
+            DiffSyntaxLanguage::Blood,
+            "Package { name: \"sample\" }\n",
+            &[K::Constructor, K::Property, K::String],
+        ),
+        (
             DiffSyntaxLanguage::Sql,
             "-- c\nSELECT id, name FROM t WHERE n = 1 AND s = 'x';\n",
             &[K::Comment, K::String, K::Number, K::Keyword],

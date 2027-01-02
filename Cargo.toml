@@ -281,6 +281,9 @@ tree-sitter-ada = "0.9.2"
 tree-sitter-asm = { path = "vendor/tree-sitter-asm" }
 tree-sitter-bash = "0.25.1"
 tree-sitter-bicep = "1.1.0"
+# Rust bindings for Anomaly's Blood grammar. The crates.io parser targets an
+# older preview and lacks trait and impl items.
+tree-sitter-blood = { git = "https://github.com/githits-com/tree-sitter-blood", rev = "0aeb44e8d5607f64d6f17bfc427166a0329aa426" }
 tree-sitter-c = "0.24.2"
 tree-sitter-c-sharp = { path = "vendor/tree-sitter-c-sharp" }
 tree-sitter-razor-modern = { path = "vendor/tree-sitter-razor-modern" }

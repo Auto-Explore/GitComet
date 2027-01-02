@@ -34,6 +34,7 @@ language_registry! {
     DiffSyntaxLanguage::Css => ["css", "less", "sass", "scss", "postcss", "pcss"],
     DiffSyntaxLanguage::Hcl => ["hcl", "tf", "tfvars"],
     DiffSyntaxLanguage::Bicep => ["bicep"],
+    DiffSyntaxLanguage::Blood => ["blood"],
     DiffSyntaxLanguage::Lua => ["lua"],
     DiffSyntaxLanguage::Nix => ["nix"],
     DiffSyntaxLanguage::Makefile => ["mk", "make", "makefile", "gnumakefile"],
@@ -410,12 +411,12 @@ pub(super) fn tree_sitter_grammar(
             tree_sitter_css::LANGUAGE.into(),
             TreesitterQueryAsset::highlights(CSS_HIGHLIGHTS_QUERY),
         )),
-        DiffSyntaxLanguage::Bicep => Some((
-            tree_sitter_bicep::LANGUAGE.into(),
-            TreesitterQueryAsset::with_injections(
-                tree_sitter_bicep::HIGHLIGHTS_QUERY,
-                tree_sitter_bicep::INJECTIONS_QUERY,
-            ),
+        DiffSyntaxLanguage::Bicep => Some((tree_sitter_bicep::LANGUAGE.into(), BICEP_QUERIES)),
+        // The Rust binding exports only the grammar. Our query also colours
+        // service names and the types listed in `needs` and `fails` clauses.
+        DiffSyntaxLanguage::Blood => Some((
+            tree_sitter_blood::LANGUAGE.into(),
+            TreesitterQueryAsset::highlights(BLOOD_HIGHLIGHTS_QUERY),
         )),
         DiffSyntaxLanguage::Nix => Some((
             tree_sitter_nix::LANGUAGE.into(),
@@ -991,6 +992,7 @@ pub(super) fn tree_sitter_highlight_spec(
         DiffSyntaxLanguage::JinjaText => highlight_spec_entry!(JinjaText),
         DiffSyntaxLanguage::Css => highlight_spec_entry!(Css),
         DiffSyntaxLanguage::Bicep => highlight_spec_entry!(Bicep),
+        DiffSyntaxLanguage::Blood => highlight_spec_entry!(Blood),
         DiffSyntaxLanguage::Lua => highlight_spec_entry!(Lua),
         DiffSyntaxLanguage::Nix => highlight_spec_entry!(Nix),
         DiffSyntaxLanguage::JavaProperties => highlight_spec_entry!(JavaProperties),

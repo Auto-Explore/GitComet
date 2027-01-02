@@ -1,6 +1,113 @@
 use super::*;
 
 #[test]
+fn blood_files_and_fences_highlight_effects() {
+    use SyntaxTokenKind as K;
+    assert_eq!(
+        diff_syntax_language_for_path("src/main.blood"),
+        Some(DiffSyntaxLanguage::Blood)
+    );
+    let line = "fn read() -> str needs { Store } fails { Missing } { Store.get() }";
+    let doc = prepare_markdown_document(&["```blood", line, "```"]);
+    for (fragment, kind) in [
+        ("read", K::Function),
+        ("str", K::TypeBuiltin),
+        ("needs", K::Keyword),
+        ("Store", K::Type),
+        ("fails", K::Keyword),
+        ("Missing", K::Type),
+        ("get", K::FunctionMethod),
+    ] {
+        assert_eq!(
+            token_kinds_for_line_fragment(doc, 1, line, fragment),
+            [kind],
+            "{fragment}"
+        );
+    }
+}
+
+#[test]
+fn blood_distinguishes_declarations_and_interpolated_strings() {
+    use SyntaxTokenKind as K;
+    let lines = [
+        "/// Format a label.",
+        "trait Label { fn label(self: Self) -> str }",
+        "impl Label for Item { fn label(self: Self) -> str { self.name } }",
+        "service Store { fn fetch(id: u64) -> str }",
+        "layer Store.Local: Store {",
+        "    fn fetch(id: u64) -> str { \"id=$id\" }",
+        "}",
+        "fn Item.example() -> str { r#\"id=$id\"# }",
+    ];
+    let doc = prepare_test_document(DiffSyntaxLanguage::Blood, &lines.join("\n"));
+    for (line, fragment, kind) in [
+        (0, "Format", K::CommentDoc),
+        (1, "Label", K::TypeInterface),
+        (2, "impl", K::Keyword),
+        (2, "Item", K::Type),
+        (3, "Store", K::TypeInterface),
+        (4, "Local", K::Type),
+        (5, "$id", K::StringSpecial),
+        (7, "example", K::Function),
+        (7, "$id", K::String),
+    ] {
+        assert_eq!(
+            token_kinds_for_line_fragment(doc, line, lines[line], fragment),
+            [kind],
+            "{fragment} on line {line}"
+        );
+    }
+}
+
+#[test]
+fn blood_patch_lines_parse_statements_and_declarations() {
+    use SyntaxTokenKind as K;
+    for (line, kind, fragment) in [
+        ("    let label = \"item $id\"", K::StringSpecial, "$id"),
+        ("    Store.get(id)", K::FunctionMethod, "get"),
+        ("    needs { std.sys.Fs }", K::Keyword, "needs"),
+        ("    fails { Missing }", K::Type, "Missing"),
+        (
+            "    fn read() -> str needs { Store } {",
+            K::Keyword,
+            "needs",
+        ),
+        ("Package { name: \"sample\" }", K::Constructor, "Package"),
+    ] {
+        let tokens = syntax_tokens_for_line(line, DiffSyntaxLanguage::Blood, DiffSyntaxMode::Auto);
+        assert!(
+            has_token_kind_and_text(line, &tokens, kind, fragment),
+            "{line}: {tokens:?}"
+        );
+        assert_token_ranges_are_utf8_safe(line, &tokens);
+    }
+}
+
+#[test]
+fn blood_fallback_distinguishes_keywords_strings_and_line_comments() {
+    use SyntaxTokenKind as K;
+    let line = "let label = \"// needs\" // provide";
+    let language = DiffSyntaxLanguage::Blood;
+    let tokens = heuristic_tokens(line, language);
+    assert!(has_token_kind_and_text(
+        line,
+        &tokens,
+        K::String,
+        "\"// needs\""
+    ));
+    assert!(has_token_kind_and_text(
+        line,
+        &tokens,
+        K::Comment,
+        "// provide"
+    ));
+    assert_eq!(
+        heuristic_keywords("fn load() needs { Store } fails { Missing }", language),
+        ["fn", "needs", "fails"]
+    );
+}
+
+#[test]
 fn gitcommit_prepared_document_captures_path_symbol_and_trailer_tokens() {
     let text = [
         "Subject",

@@ -57,7 +57,7 @@ const FILE_SUFFIXES_BY_ICON_KEY: &[(&str, &[&str])] = &[
         "code",
         &[
             "gradle", "groovy", "gsh", "gvy", "gy", "pas", "dpr", "pl", "pm", "proto", "ron",
-            "ebnf", "dhall",
+            "ebnf", "dhall", "blood",
         ],
     ),
     // Jsonnet is JSON with functions, and `json` is already the generic code
@@ -697,6 +697,7 @@ mod tests {
             "script.pl",
             "unit.pas",
             "main.bicep",
+            "main.blood",
             "app.cr",
             "schema.cue",
             "App.csproj",

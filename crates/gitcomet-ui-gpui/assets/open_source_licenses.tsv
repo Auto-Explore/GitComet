@@ -754,6 +754,7 @@ tree-sitter-ada	0.9.2	MIT
 tree-sitter-asm	0.24.0	MIT
 tree-sitter-bash	0.25.1	MIT
 tree-sitter-bicep	1.1.0	MIT
+tree-sitter-blood	0.1.0	MIT
 tree-sitter-build	0.1.0	MIT
 tree-sitter-c	0.24.2	MIT
 tree-sitter-c-sharp	0.23.5	MIT

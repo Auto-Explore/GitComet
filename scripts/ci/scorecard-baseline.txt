@@ -55,7 +55,7 @@ fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::repo_monitor_t
 fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::setup 179 -
 fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::summarize 207 -
 fn-lines crates/gitcomet-syntax/src/heuristic.rs::advance_streamed_heuristic_open_state_ascii 181 -
-fn-lines crates/gitcomet-syntax/src/heuristic.rs::heuristic_comment_config 188 -
+fn-lines crates/gitcomet-syntax/src/heuristic.rs::heuristic_comment_config 179 -
 fn-lines crates/gitcomet-syntax/src/heuristic.rs::syntax_tokens_for_line_heuristic_into 227 -
 fn-lines crates/gitcomet-syntax/src/heuristic/keywords.rs::is_keyword 2307 one match over a keyword table
 fn-lines crates/gitcomet-syntax/src/language.rs::tree_sitter_grammar 471 -
