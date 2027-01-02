@@ -309,8 +309,6 @@ pub struct MergetoolResult {
     pub tool_name: String,
     /// Whether the tool reported success (exit code 0 or trust-exit-code semantics).
     pub success: bool,
-    /// The merged file contents read back after the tool exited, if available.
-    pub merged_contents: Option<Vec<u8>>,
     /// Combined stdout/stderr from the tool invocation for diagnostics.
     pub output: CommandOutput,
 }
@@ -334,24 +332,9 @@ pub struct ConflictTextValidation {
 /// or closing marker left on its own. A separator outside a block does not:
 /// that is how a Markdown heading is underlined.
 pub fn validate_conflict_resolution_text(text: &str) -> ConflictTextValidation {
-    use crate::conflict_session::{
-        ParsedConflictSegmentRanges, conflict_marker_run, parse_conflict_marker_ranges,
-    };
-    let stray_marker = |line: &&str| {
-        b"<>".iter().any(|&marker| {
-            conflict_marker_run(line.as_bytes(), marker)
-                .is_some_and(|size| size >= crate::merge::DEFAULT_MARKER_SIZE)
-        })
-    };
-    let marker_lines = parse_conflict_marker_ranges(text)
-        .into_iter()
-        .map(|segment| match segment {
-            ParsedConflictSegmentRanges::Conflict(block) => 3 + usize::from(block.base.is_some()),
-            ParsedConflictSegmentRanges::Text(range) => {
-                text[range].lines().filter(stray_marker).count()
-            }
-        })
-        .sum();
+    let mut scan = crate::conflict_session::ConflictMarkerScan::default();
+    scan.feed(text.as_bytes());
+    let marker_lines = scan.finish();
 
     ConflictTextValidation {
         has_conflict_markers: marker_lines > 0,

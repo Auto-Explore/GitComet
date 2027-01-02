@@ -1577,33 +1577,64 @@ impl DiffPreviewTextFile {
     }
 }
 
-/// What a text conversion produced for one side, kept for as long as a diff
-/// holds the side. Two sides are equal only when they share the lease.
+/// What one side reads from, kept for as long as a diff holds the side. Two
+/// converted sides are equal only when they share the lease.
 #[derive(Clone, Debug)]
-pub struct SideLease(Arc<ConvertedSide>);
+pub struct SideLease(Arc<LeasedSide>);
 
 #[derive(Debug)]
-enum ConvertedSide {
+enum LeasedSide {
     /// The converted text, deleted with the last lease.
-    File(tempfile::TempPath),
+    File {
+        _in_use: FileInUse,
+        path: tempfile::TempPath,
+    },
     /// Conversion left the stored bytes as they were.
     Unchanged,
+    /// A saved preview, which stays on disk after the last lease.
+    Saved { _in_use: FileInUse, path: PathBuf },
+}
+
+/// An open file under a shared lock, which keeps it from being pruned. The lock
+/// ends here even while a child process that is starting has a copy of the
+/// descriptor.
+#[derive(Debug)]
+struct FileInUse(std::fs::File);
+
+impl Drop for FileInUse {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 impl SideLease {
     pub fn file(file: tempfile::NamedTempFile) -> Self {
-        Self(Arc::new(ConvertedSide::File(file.into_temp_path())))
+        let (file, path) = file.into_parts();
+        // Without locks nothing is pruned either.
+        let _ = file.try_lock_shared();
+        Self(Arc::new(LeasedSide::File {
+            _in_use: FileInUse(file),
+            path,
+        }))
     }
 
     pub fn unchanged() -> Self {
-        Self(Arc::new(ConvertedSide::Unchanged))
+        Self(Arc::new(LeasedSide::Unchanged))
+    }
+
+    /// The saved preview at `path`; `locked` is that file under a shared lock.
+    pub fn saved(path: PathBuf, locked: std::fs::File) -> Self {
+        Self(Arc::new(LeasedSide::Saved {
+            _in_use: FileInUse(locked),
+            path,
+        }))
     }
 
     /// The converted text, when conversion changed the side.
     pub fn path(&self) -> Option<&std::path::Path> {
         match &*self.0 {
-            ConvertedSide::File(path) => Some(path),
-            ConvertedSide::Unchanged => None,
+            LeasedSide::File { path, .. } => Some(path),
+            LeasedSide::Unchanged | LeasedSide::Saved { .. } => None,
         }
     }
 
@@ -1614,14 +1645,20 @@ impl SideLease {
 
 impl PartialEq for SideLease {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        match (&*self.0, &*other.0) {
+            // Named by content, and each read takes a lease of its own.
+            (LeasedSide::Saved { path, .. }, LeasedSide::Saved { path: other, .. }) => {
+                path == other
+            }
+            _ => Arc::ptr_eq(&self.0, &other.0),
+        }
     }
 }
 impl Eq for SideLease {}
 
 /// A [`SideLease`] that does not keep its side alive.
 #[derive(Clone, Debug)]
-pub struct WeakSideLease(std::sync::Weak<ConvertedSide>);
+pub struct WeakSideLease(std::sync::Weak<LeasedSide>);
 
 impl WeakSideLease {
     pub fn upgrade(&self) -> Option<SideLease> {
@@ -1925,6 +1962,12 @@ impl FileDiffTextSource {
     /// and whatever the side holds.
     pub fn transcoded_at(mut self, path: PathBuf, identity: impl Into<Arc<str>>) -> Self {
         self.raw_path = Some(std::mem::replace(&mut self.path, path));
+        self.identity = identity.into();
+        self
+    }
+
+    /// The same content under another identity.
+    pub fn identified_as(mut self, identity: impl Into<Arc<str>>) -> Self {
         self.identity = identity.into();
         self
     }
