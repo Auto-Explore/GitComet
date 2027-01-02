@@ -2,8 +2,10 @@
 //! background fetch, and Direct overrides a proxy in the user's Git config.
 
 use crate::git_cli::git_stdout;
+use gitcomet_core::auth::provided::GitCredentialAnswer;
 use gitcomet_core::git_network::{ProxyPolicy, RemoteConnectionTest, set_repository_proxy};
 use gitcomet_core::services::{CancellationToken, GitBackend};
+use gitcomet_core::test_support::git_credentials;
 use gitcomet_git_gix::GixBackend;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -198,5 +200,29 @@ fn the_connection_test_reports_an_unreachable_proxy_and_a_missing_http_remote() 
         opened
             .test_remote_connection(&ProxyPolicy::Direct, &cancelled)
             .is_err()
+    );
+}
+
+#[test]
+fn a_failed_connection_test_names_gits_cause_and_not_an_extensions_missing_login() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("signed-out");
+    repository(&repo);
+    let url = format!("{}/repo.git", offline_proxy());
+    git_stdout(&repo, &["remote", "set-url", "origin", &url]);
+    let _installed = git_credentials::install(Some(Arc::new(|_| {
+        GitCredentialAnswer::default()
+            .with_unavailable(vec!["The test connection has expired.".to_owned()])
+    })));
+
+    let test = GixBackend
+        .open(&repo)
+        .unwrap()
+        .test_remote_connection(&ProxyPolicy::Direct, &CancellationToken::new())
+        .unwrap();
+
+    assert!(
+        matches!(&test, RemoteConnectionTest::RemoteFailed { detail, .. } if detail.contains(&url)),
+        "{test:?}"
     );
 }

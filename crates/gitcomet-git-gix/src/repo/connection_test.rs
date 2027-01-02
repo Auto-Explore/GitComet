@@ -54,10 +54,10 @@ impl GixRepo {
                     elapsed: started.elapsed(),
                 });
             }
-            Ok(output) => last_line(&bytes_to_text_preserving_utf8(&output.stderr)),
+            Ok(output) => cause(&bytes_to_text_preserving_utf8(&output.stderr)),
             Err(error) => {
                 cancellation.check_cancelled()?;
-                last_line(&error.to_string())
+                cause(&error.to_string())
             }
         };
         // Git needed the proxy only on this route: is that what failed?
@@ -94,12 +94,14 @@ impl GixRepo {
     }
 }
 
-/// Git's last message line names the cause, such as `Could not resolve proxy`.
-fn last_line(text: &str) -> String {
-    let line = text
-        .lines()
-        .map(str::trim)
-        .rfind(|line| !line.is_empty())
-        .unwrap_or("Git failed without a message");
-    line.strip_prefix("fatal: ").unwrap_or(line).to_owned()
+/// Git's last `fatal:` line names the cause, such as `Could not resolve proxy`.
+/// After it can come what an extension says about a login it provides.
+fn cause(text: &str) -> String {
+    let lines = || text.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines()
+        .filter_map(|line| line.strip_prefix("fatal: "))
+        .next_back()
+        .or_else(|| lines().next_back())
+        .unwrap_or("Git failed without a message")
+        .to_owned()
 }
