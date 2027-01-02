@@ -232,6 +232,29 @@ pub fn settings_table_mark(icon: &'static str, theme: AppTheme, scale: UiScale) 
     )
 }
 
+/// Text in a field column that is not editable, lined up with the text of the
+/// fields around it.
+pub fn settings_table_text(
+    id: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    theme: AppTheme,
+    scale: UiScale,
+) -> Stateful<Div> {
+    let id = id.into();
+    let debug = id.to_string();
+    let text = text.into();
+    div()
+        .id(id)
+        .debug_selector(move || debug.clone())
+        .w_full()
+        .min_w(px(0.0))
+        .px(scale.px(TEXT_INPUT_FIELD_TEXT_INSET_PX))
+        .text_size(theme.ui_text(13.0))
+        .truncate()
+        .child(text.clone())
+        .gitcomet_tooltip(theme, text)
+}
+
 /// The footer action that adds an entry; the caller attaches the click.
 pub fn settings_table_add_button(
     id: impl Into<SharedString>,

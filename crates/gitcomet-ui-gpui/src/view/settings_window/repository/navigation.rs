@@ -7,10 +7,11 @@ use gpui::{ClickEvent, Stateful, Window};
 pub(in crate::view::settings_window) enum RepositorySection {
     General,
     GitFlow,
+    Links,
 }
 
 impl RepositorySection {
-    pub(super) const ALL: [Self; 2] = [Self::General, Self::GitFlow];
+    pub(super) const ALL: [Self; 3] = [Self::General, Self::GitFlow, Self::Links];
 
     pub(super) fn matches(self, query: &str) -> bool {
         let terms = match self {
@@ -19,6 +20,9 @@ impl RepositorySection {
             }
             Self::GitFlow => {
                 "git flow git-flow gitflow .gitflow setup presets classic github gitlab base branches branch types feature release hotfix support prefix parent merge strategy squash rebase worktree tag team settings"
+            }
+            Self::Links => {
+                "links issue tracker ticket jira number id prefix address url commit message pull request"
             }
         };
         query.split_whitespace().all(|word| terms.contains(word))
@@ -35,6 +39,7 @@ impl RepositorySection {
                 "icons/git_flow.svg",
                 "Git Flow",
             ),
+            Self::Links => ("settings_window_nav_links", "icons/link.svg", "Links"),
         }
     }
 }
@@ -50,6 +55,7 @@ impl RepositoryWindow {
         match section {
             RepositorySection::General => window.focus(&self.input.read(cx).focus_handle(), cx),
             RepositorySection::GitFlow => window.blur(cx),
+            RepositorySection::Links => self.links.focus(window, cx),
         }
     }
 

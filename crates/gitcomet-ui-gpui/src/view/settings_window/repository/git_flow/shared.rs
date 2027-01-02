@@ -92,7 +92,7 @@ pub(super) fn section(
         );
     let framed = |section: gpui::Stateful<gpui::Div>| {
         div()
-            .px(scale.px(super::table::SECTION_INSET_PX))
+            .px(scale.px(crate::view::settings_window::repository::SECTION_INSET_PX))
             .child(section)
     };
     let Some(shared) = shared.filter(|_| differs) else {

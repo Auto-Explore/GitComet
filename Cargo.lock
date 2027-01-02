@@ -2569,6 +2569,7 @@ dependencies = [
  "strsim",
  "tempfile",
  "thiserror 2.0.27",
+ "url",
  "uuid",
 ]
 

@@ -29,6 +29,7 @@ pub mod gitignore;
 pub mod hex;
 pub mod history_find;
 pub mod history_index;
+pub mod issue_links;
 pub mod large_file_tools;
 pub mod large_files;
 pub mod lfs;

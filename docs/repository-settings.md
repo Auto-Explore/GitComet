@@ -6,7 +6,7 @@ To edit a different checkout, open **Global Settings → Workspaces**, select a 
 
 Repository Settings opens in a separate window. Its title shows the full path of the checkout you’re editing. You can edit settings for checkouts in saved workspaces without opening them. If a checkout is unavailable, restore access to the folder and return to **Global Settings → Workspaces** to refresh the list.
 
-Use the sidebar to switch between **General** and **Git Flow**. Searching or switching sections keeps your drafts. Each section saves its own changes.
+Use the sidebar to switch between **General**, **Git Flow** and **Links**. Searching or switching sections keeps your drafts. Each section saves its own changes.
 
 ## General
 
@@ -27,3 +27,15 @@ After the first commit, choose a preset, review the base branches and branch typ
 Git Flow writes the clone’s Git configuration. Linked worktrees share these settings. **Use the team's settings** and **Save to .gitflow** use the file in the checkout shown in the window title. Save or revert your edits before using either action. If GitComet can’t read the file, you can still edit the clone’s settings. Fix the file and reopen the Git Flow section to share settings again.
 
 See [Git Flow setup](git-flow.md#set-up-and-settings) for presets, branch creation and [trusting paths in .gitflow](git-flow.md#gitflow-and-trust).
+
+## Links
+
+Issue numbers in commit messages already open on the site that hosts the repository, as [Links in commit messages](appearance-and-push.md#links-in-commit-messages) describes. Add a link here for a tracker somewhere else, such as Jira:
+
+1. In **Prefix**, enter what your messages write before the number, such as `ABC-`. Capitals and spaces count.
+2. In **Address**, enter the issue’s web address with `{id}` where the number goes, such as `https://example.com/browse/ABC-{id}`.
+3. Press Enter or click **Add**. The link is saved right away.
+
+To remove a link, hover over its row and click the cross. To change one, remove it and add it again.
+
+A link for `#` or `!` replaces the hosting site’s address for that sign. GitComet stores the links on your computer. All workspaces and linked worktrees that use the clone share them.

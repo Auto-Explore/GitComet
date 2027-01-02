@@ -11,6 +11,7 @@
 use super::*;
 use crate::view::caches::HistoryNodeWorktree;
 use crate::view::commit_message_text::commit_message_highlights;
+use gitcomet_core::issue_links::IssueLinker;
 
 /// Longer than the other hover affordances in the app (the refs hover opens at
 /// 160ms, the SHA menu at 300ms): this card covers the row under the pointer, so
@@ -73,6 +74,8 @@ struct CommitMessageHoverBody {
     /// opens on the subject line alone and swaps to the body once loaded, and
     /// that is the only content transition it has.
     loaded: bool,
+    /// Changes when the repository's remotes or the user's links do.
+    issues: Arc<IssueLinker>,
     message: SharedString,
     highlights: crate::view::commit_message_text::TextHighlights,
 }
@@ -329,13 +332,16 @@ impl Render for CommitMessageHoverHost {
             self.body = None;
         }
         let ui_scale = ui_scale::UiScale::current(cx);
-        let loaded = self
-            .ui_model
-            .read(cx)
+        let ui_model = self.ui_model.read(cx);
+        let repo = ui_model
             .state
             .repos
             .iter()
-            .find(|repo| repo.id == state.repo_id)
+            .find(|repo| repo.id == state.repo_id);
+        let issues = repo
+            .map(|repo| ui_model.issue_linkers.get(repo))
+            .unwrap_or_default();
+        let loaded = repo
             .and_then(|repo| repo.hover_commit_message.as_ref())
             .and_then(|(id, message)| match message {
                 Loadable::Ready(message) if *id == state.commit_id => Some(Arc::clone(message)),
@@ -344,9 +350,11 @@ impl Render for CommitMessageHoverHost {
 
         // Copying the body and scanning it for links is proportional to the
         // message length and the card re-renders on every root render, so it is
-        // done once per (commit, loaded) rather than once per frame.
+        // done once per (commit, loaded, issues) rather than once per frame.
         if self.body.as_ref().is_some_and(|body| {
-            body.commit_id != state.commit_id || body.loaded != loaded.is_some()
+            body.commit_id != state.commit_id
+                || body.loaded != loaded.is_some()
+                || !Arc::ptr_eq(&body.issues, &issues)
         }) {
             self.body = None;
         }
@@ -355,11 +363,16 @@ impl Render for CommitMessageHoverHost {
         // unwrap and no panic path through `render`.
         let body = self.body.get_or_insert_with(|| {
             let message = hover_card_message(&state, loaded.as_ref());
-            let highlights =
-                commit_message_highlights(message.as_ref(), theme, state.commit_id.as_ref().len());
+            let highlights = commit_message_highlights(
+                message.as_ref(),
+                theme,
+                state.commit_id.as_ref().len(),
+                &issues,
+            );
             CommitMessageHoverBody {
                 commit_id: state.commit_id.clone(),
                 loaded: loaded.is_some(),
+                issues,
                 message,
                 highlights,
             }
@@ -590,6 +603,58 @@ mod tests {
                 assert!(!host.is_open(), "a stale open timer must not reopen it");
             })
         });
+    }
+
+    /// The remotes can load while the card is open.
+    #[gpui::test]
+    fn the_card_marks_issue_numbers_once_the_forge_is_known(cx: &mut gpui::TestAppContext) {
+        let (store, _events) = AppStore::new_test(Arc::new(NoopBackend));
+        let store = Arc::new(store);
+        let (host, cx) = cx.add_window_view(|_, cx| {
+            let ui_model =
+                cx.new(|cx| AppUiModel::new(store.snapshot(), Arc::downgrade(&store), cx));
+            CommitMessageHoverHost::new(store.clone(), ui_model)
+        });
+        let mut repo = RepoState::new_opening(
+            RepoId(1),
+            gitcomet_core::domain::RepoSpec {
+                workdir: "/tmp/repo-hover-issue".into(),
+            },
+        );
+        let mut marked_after = |url: Option<&str>, cx: &mut gpui::VisualTestContext| {
+            repo.remotes = Loadable::Ready(Arc::new(
+                url.map(|url| gitcomet_core::domain::Remote {
+                    name: "origin".into(),
+                    url: Some(url.into()),
+                    default_branch: None,
+                })
+                .into_iter()
+                .collect(),
+            ));
+            repo.remotes_rev += 1;
+            let next = Arc::new(AppState {
+                active_repo: Some(RepoId(1)),
+                repos: vec![repo.clone()],
+                ..AppState::test_default()
+            });
+            cx.update(|window, app| {
+                host.update(app, |host, cx| {
+                    host.ui_model
+                        .update(cx, |model, cx| model.set_state(next, cx));
+                    host.show(state("Fix #12"), on_row(), cx);
+                    cx.notify();
+                });
+                let _ = window.draw(app);
+            });
+            host.read_with(cx, |host, _| {
+                let body = host.body.as_ref().expect("the card is drawn");
+                body.highlights
+                    .iter()
+                    .any(|(range, _)| &body.message[range.clone()] == "#12")
+            })
+        };
+        assert!(!marked_after(None, cx));
+        assert!(marked_after(Some("https://github.com/o/r"), cx));
     }
 
     /// Nothing tells the host about a theme: it paints, and rebuilds its

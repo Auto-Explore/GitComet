@@ -38,6 +38,7 @@ smallvec = { workspace = true }
 strsim = { workspace = true, optional = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
+url = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"] }

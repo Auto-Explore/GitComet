@@ -1183,3 +1183,164 @@ fn only_ssh_remotes_consult_the_ssh_config() {
         assert_eq!(remote_web_url(url, &ssh).as_deref(), page, "{url}");
     }
 }
+
+/// Every reference in `text` with its address.
+fn references(remotes: &[(&str, &str)], ssh: &SshConfig, text: &str) -> Vec<(String, String)> {
+    let remotes: Vec<_> = remotes
+        .iter()
+        .map(|(name, url)| remote(name, url))
+        .collect();
+    crate::issue_links::IssueLinker::new(issue_links(&remotes, ssh))
+        .find(text)
+        .into_iter()
+        .map(|(range, address)| (text[range].to_string(), address))
+        .collect()
+}
+
+#[test]
+fn a_forges_own_merge_messages_link_to_the_request() {
+    for (url, message, reference, address) in [
+        (
+            "git@github.com:org/repo.git",
+            "Merge pull request #12 from org/topic\n\nAdd a table",
+            "#12",
+            "https://github.com/org/repo/issues/12",
+        ),
+        (
+            "https://codeberg.org/org/repo.git",
+            "Merge pull request 'Add a table' (#12) from topic into main\n\nReviewed-on: org/repo",
+            "#12",
+            "https://codeberg.org/org/repo/issues/12",
+        ),
+        (
+            "git@gitlab.com:group/sub/repo.git",
+            "Merge branch 'topic' into 'main'\n\nAdd a table\n\nSee merge request group/sub/repo!12",
+            "group/sub/repo!12",
+            "https://gitlab.com/group/sub/repo/-/merge_requests/12",
+        ),
+        (
+            "git@bitbucket.org:team/repo.git",
+            "Merged in topic (pull request #12)\n\nAdd a table",
+            "pull request #12",
+            "https://bitbucket.org/team/repo/pull-requests/12",
+        ),
+        (
+            "https://dev.azure.com/org/project/_git/repo",
+            "Merged PR 12: Add a table\n\nRelated work items: #34",
+            "Merged PR 12",
+            "https://dev.azure.com/org/project/_git/repo/pullrequest/12",
+        ),
+    ] {
+        let found = references(&[("origin", url)], &SshConfig::default(), message);
+        assert_eq!(
+            found.first(),
+            Some(&(reference.to_string(), address.to_string())),
+            "{url}"
+        );
+    }
+}
+
+#[test]
+fn numbers_open_the_issues_of_each_forge() {
+    let ssh = SshConfig::default();
+    for (url, reference, address) in [
+        (
+            "git@github.com:o/r.git",
+            "o/r#1",
+            "https://github.com/o/r/issues/1",
+        ),
+        (
+            "https://codeberg.org/o/r",
+            "o/r#1",
+            "https://codeberg.org/o/r/issues/1",
+        ),
+        (
+            "git@gitlab.com:g/r.git",
+            "#1",
+            "https://gitlab.com/g/r/-/issues/1",
+        ),
+        (
+            "git@gitlab.com:g/r.git",
+            "g/r#1",
+            "https://gitlab.com/g/r/-/issues/1",
+        ),
+        (
+            "git@gitlab.com:g/r.git",
+            "!1",
+            "https://gitlab.com/g/r/-/merge_requests/1",
+        ),
+        (
+            "git@ssh.dev.azure.com:v3/o/p/r",
+            "#1",
+            "https://dev.azure.com/o/p/_workitems/edit/1",
+        ),
+        (
+            "https://o.visualstudio.com/p/_git/r",
+            "#1",
+            "https://o.visualstudio.com/p/_workitems/edit/1",
+        ),
+        (
+            "https://git.example.com:8443/o/r",
+            "#1",
+            "https://git.example.com:8443/o/r/issues/1",
+        ),
+        (
+            "https://git.example.com:8443/o/r",
+            "o/r#1",
+            "https://git.example.com:8443/o/r/issues/1",
+        ),
+        (
+            "https://git.example.com/g/r",
+            "See merge request g/r!1",
+            "https://git.example.com/g/r/-/merge_requests/1",
+        ),
+    ] {
+        assert_eq!(
+            references(&[("origin", url)], &ssh, reference),
+            [(reference.to_string(), address.to_string())],
+            "{url}"
+        );
+    }
+}
+
+#[test]
+fn numbers_stay_plain_text_where_no_address_is_known() {
+    let ssh = SshConfig::default();
+    for (url, text) in [
+        ("git@bitbucket.org:t/r.git", "#1 and t/r#1"),
+        ("git@github.com:o/r.git", "other/r#1 and !1"),
+        ("git@github.com:o/r.git", "See merge request o/r!1"),
+        ("https://git.example.com/scm/p/r.git", "#1 and scm/p/r#1"),
+        ("https://git.example.com/c/p/_git/r", "#1 and c/p/_git/r#1"),
+        (
+            "https://git-codecommit.eu-west-1.amazonaws.com/v1/repos/r",
+            "#1",
+        ),
+        ("/srv/git/r.git", "#1"),
+    ] {
+        assert_eq!(references(&[("origin", url)], &ssh, text), [], "{url}");
+    }
+    assert_eq!(references(&[], &ssh, "#1"), []);
+}
+
+#[test]
+fn a_bare_number_belongs_to_the_parent_project() {
+    let ssh = SshConfig::default();
+    let origin = ("origin", "git@github.com:me/r.git");
+    let text = "#1 me/r#2 o/r#3";
+    let found = |remotes: &[(&str, &str)]| -> Vec<String> {
+        references(remotes, &ssh, text)
+            .into_iter()
+            .map(|(_, address)| address.replace("https://github.com/", ""))
+            .collect()
+    };
+    let upstream = ("upstream", "https://github.com/o/r");
+    let both = ["o/r/issues/1", "me/r/issues/2", "o/r/issues/3"];
+    assert_eq!(found(&[origin, upstream]), both);
+    assert_eq!(found(&[upstream, origin]), both);
+    // A parent on disk has no page, and another name says nothing.
+    let mine = ["me/r/issues/1", "me/r/issues/2"];
+    assert_eq!(found(&[origin, ("upstream", "/srv/git/r.git")]), mine);
+    let other = ["me/r/issues/1", "me/r/issues/2", "o/r/issues/3"];
+    assert_eq!(found(&[origin, ("fork", "https://github.com/o/r")]), other);
+}

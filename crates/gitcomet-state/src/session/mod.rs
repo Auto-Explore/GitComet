@@ -1006,5 +1006,5 @@ pub(crate) fn repository_names(path: &Path) -> BTreeMap<String, String> {
 }
 pub(crate) use repository_preferences::{
     initialize_repository_preferences, persist_repository_preference_updates,
-    rekey_repository_preferences,
+    rekey_repository_preferences, repository_issue_links,
 };
