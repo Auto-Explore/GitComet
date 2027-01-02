@@ -112,7 +112,7 @@ impl GixRepo {
         if !file.mode().is_blob()
             || repo.find_header(file.object_id()).ok()?.size() > MAX_BYTES as u64
             || commit.time().ok()?.seconds == i64::MAX
-            || repo.git_dir().join("MERGE_HEAD").try_exists().ok()?
+            || crate::refs::operation_state(repo).ok()?.is_some()
             || repo.objects.store_ref().replacements().next().is_some()
         {
             return None;

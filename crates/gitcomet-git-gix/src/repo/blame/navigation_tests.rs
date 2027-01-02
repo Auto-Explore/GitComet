@@ -10,7 +10,7 @@ fn both(root: &Path, file: &str) -> Vec<BlameLine> {
     let native = GixRepo::committed_blame_lines_by_gix(
         &repo,
         path,
-        repo.head_id().unwrap().detach(),
+        crate::refs::head_oid(&repo).unwrap().unwrap(),
         cache::WholeFileOptions {
             algorithm: repo.diff_algorithm().unwrap(),
             rewrites: configured_rewrites(&repo),

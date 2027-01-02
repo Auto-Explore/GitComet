@@ -86,7 +86,7 @@ fn generated_buffer_edits_match_git_across_stages_and_line_endings() {
     let backend = open_repo(root);
     let path = Path::new("file");
     let repo = backend.blame_repo().unwrap();
-    let head = repo.head_id().unwrap().detach();
+    let head = crate::refs::head_oid(&repo).unwrap().unwrap();
     let lists = IgnoreLists::read(&repo, root);
     for seed in 0..40 {
         let mut lines = base.clone();
@@ -165,7 +165,7 @@ fn large_binary_and_filtered_inputs_stay_on_the_git_path() {
     let backend = open_repo(root);
     let path = Path::new("file");
     let repo = backend.blame_repo().unwrap();
-    let head = repo.head_id().unwrap().detach();
+    let head = crate::refs::head_oid(&repo).unwrap().unwrap();
     let lists = IgnoreLists::read(&repo, root);
     let read = || backend.buffer_blame(&repo, head, path, None, &lists);
     assert!(read().is_some());
