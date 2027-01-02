@@ -89,6 +89,28 @@ fn apply_explorer_visibility(
     vec![]
 }
 
+/// An opening repository takes its shared preferences as they are now.
+pub(super) fn adopt_on_open(repo: &mut RepoState, snapshot: RepositoryPreferencesSnapshot) {
+    repo.history_state.history_scope = snapshot.preferences.history_mode;
+    repo.file_browser.show_hidden = snapshot.preferences.show_hidden_files;
+    repo.file_browser.show_ignored = snapshot.preferences.show_ignored_files;
+    repo.shared_preferences = Some(snapshot);
+    route_proxy(repo);
+    repo.branch_sidebar_rev += 1;
+}
+
+/// Commands run in this worktree follow its repository's proxy rule. The
+/// routing table is process-wide and keyed by folder: every window with the
+/// repository open writes the same saved rule, and a closed tab's entry only
+/// repeats that rule, so entries are never removed on close.
+pub(super) fn route_proxy(repo: &RepoState) {
+    let rule = repo
+        .shared_preferences
+        .as_ref()
+        .and_then(|snapshot| snapshot.preferences.proxy.clone());
+    gitcomet_core::git_network::set_repository_proxy(&repo.spec.workdir, rule);
+}
+
 pub(super) fn apply(state: &mut AppState, snapshot: RepositoryPreferencesSnapshot) -> Vec<Effect> {
     let mut effects = Vec::new();
     for ix in 0..state.repos.len() {
@@ -116,6 +138,7 @@ pub(super) fn apply(state: &mut AppState, snapshot: RepositoryPreferencesSnapsho
         let walk = repo.history_walk();
         repo.history_state.history_scope = preferences.history_mode;
         repo.shared_preferences = Some(snapshot.clone());
+        route_proxy(repo);
         repo.branch_sidebar_rev += 1;
         if repo.history_walk() != walk {
             effects.extend(super::util::restart_history_walk(state, ix));

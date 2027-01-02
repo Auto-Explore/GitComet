@@ -2,10 +2,10 @@
 # Checked by scripts/ci/scorecard.py. A value above its entry fails; a count below
 # it needs the entry lowered (`scorecard.py check --write`). Never raise a value to
 # admit new code: split the function, name the import, or use the typed path.
-clock-calls gitcomet-core 10 -
-clock-calls gitcomet-git-gix 57 -
+clock-calls gitcomet-core 13 a proxy must answer a connection test within a time limit, and its answer time is shown
+clock-calls gitcomet-git-gix 60 a connection test times Git's answer and limits the wait for a proxy
 clock-calls gitcomet-state 56 -
-clock-calls gitcomet-ui-gpui 72 a Refresh click joins the refresh its window activation started
+clock-calls gitcomet-ui-gpui 73 a Refresh click joins the refresh its window activation started; one time limit covers the whole connection test
 diff-renderer-refs gitcomet-ui-gpui 1632 -
 enum-variants gitcomet-state::Effect 77 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; tab sweep: the batched read of unselected tabs
 enum-variants gitcomet-state::InternalMsg 85 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence; tab sweep: the reply to a batch of tab reads

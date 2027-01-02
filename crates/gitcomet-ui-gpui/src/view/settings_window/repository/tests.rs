@@ -625,3 +625,30 @@ fn save_from_repository_window_updates_preferences_and_clears_draft(cx: &mut gpu
         );
     }
 }
+
+#[gpui::test]
+fn the_proxy_page_opens_from_its_destination_and_unsaved_choices_guard_closing(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_dir, settings, target) = fixture();
+    cx.update(|app| show_section(settings, target, RepositorySection::Proxy, app));
+    let handle = cx.update(|app| windows(app)[0]);
+    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    redraw(&mut editor);
+    assert!(editor.debug_bounds("proxy_editor").is_some());
+    assert!(editor.debug_bounds("proxy_inherited").is_some());
+    handle
+        .update(&mut editor, |view, _, cx| {
+            assert_eq!(view.section, RepositorySection::Proxy);
+            assert!(!view.dirty(cx));
+            view.proxy
+                .select_mode(super::super::proxy_editor::ProxyMode::Direct, cx);
+            assert!(
+                view.dirty(cx),
+                "an unsaved proxy choice asks before closing"
+            );
+        })
+        .unwrap();
+    assert!(RepositorySection::Proxy.matches("socks"));
+    assert!(!RepositorySection::General.matches("socks"));
+}

@@ -84,6 +84,54 @@ fn repository_settings_retry_an_unsaved_name_without_losing_legacy_preferences()
 }
 
 #[test]
+fn a_repositorys_proxy_rule_is_saved_once_for_all_its_worktrees() {
+    use gitcomet_core::git_network::{ProxyPolicy, RemoteConnectionTest};
+    let (dir, main, linked) = repo_with_linked_worktree();
+    let session = dir.path().join("session.json");
+    let hub = crate::store::repository_preferences::PreferenceHub::new(Some(session.clone()));
+    let settings = RepositorySettings::new(Arc::new(gitcomet_git_gix::GixBackend), hub);
+    let linked_target = settings.lookup().resolve(&linked).unwrap();
+    let main_target = settings.lookup().resolve(&main).unwrap();
+    assert_eq!(settings.proxy_rule(&main_target.key), None);
+    settings
+        .save_proxy(linked_target.clone(), Some(ProxyPolicy::Direct))
+        .recv_blocking()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        settings.proxy_rule(&main_target.key),
+        Some(ProxyPolicy::Direct)
+    );
+    // A window opened later, with no live record, reads the saved file.
+    let reader = RepositorySettings::new(
+        Arc::new(gitcomet_git_gix::GixBackend),
+        crate::store::repository_preferences::PreferenceHub::new(Some(session.clone())),
+    );
+    assert_eq!(
+        reader.proxy_rule(&main_target.key),
+        Some(ProxyPolicy::Direct)
+    );
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(&session).unwrap()).unwrap();
+    assert_eq!(
+        file["repository_preferences"][main_target.key.storage_key()]["proxy"],
+        serde_json::json!({"mode": "direct"})
+    );
+    settings
+        .save_proxy(main_target.clone(), None)
+        .recv_blocking()
+        .unwrap()
+        .unwrap();
+    assert_eq!(settings.proxy_rule(&linked_target.key), None);
+    // The fixture's remotes are not HTTP, so the test says so without a network.
+    let test = settings
+        .test_connection(main_target, ProxyPolicy::Direct, CancellationToken::new())
+        .recv_blocking()
+        .unwrap()
+        .unwrap();
+    assert_eq!(test, RemoteConnectionTest::NoHttpRemote);
+}
+
+#[test]
 fn git_flow_settings_share_config_but_only_write_the_selected_checkouts_file() {
     use crate::store::repository_settings::GitFlowSettingsChange;
     use gitcomet_core::git_flow::settings::FlowPreset;
@@ -666,6 +714,13 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
             },
         );
     }
+    let proxy =
+        gitcomet_core::git_network::ProxyPolicy::custom("http://proxy.test:3128", "").unwrap();
+    update(
+        &second,
+        second_id,
+        RepositoryPreferenceUpdate::Proxy(Some(proxy.clone())),
+    );
     let sorts = BTreeMap::from([
         (RepositoryListKind::CommitFiles, RepositoryFileSort::Edits),
         (
@@ -719,6 +774,7 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
             ("feature".into(), false),
             ("hotfix".into(), true),
         ]),
+        proxy: Some(proxy.clone()),
     };
     wait_until("all tabs and windows share all preferences", || {
         [
@@ -732,6 +788,17 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
     assert_eq!(
         *preferences(&second, clone_id).preferences,
         SharedRepositoryPreferences::default()
+    );
+    // Commands in either worktree, opened in either window, use the rule.
+    for workdir in [&main, &linked] {
+        assert_eq!(
+            gitcomet_core::git_network::effective_proxy(Some(workdir)),
+            proxy
+        );
+    }
+    assert_ne!(
+        gitcomet_core::git_network::effective_proxy(Some(&clone)),
+        proxy
     );
     let snapshot = first.snapshot();
     let main_state = snapshot

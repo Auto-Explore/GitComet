@@ -107,6 +107,8 @@ commands! {
     NewWindow => "new-window",
     OpenWorkspace => "open-workspace",
     OpenSettings => "open-settings",
+    ProxySettings => "proxy-settings",
+    RepoProxySettings => "repository-proxy-settings",
     Quit => "quit",
     MinimizeWindow => "minimize-window",
     Hide => "hide",
@@ -233,6 +235,8 @@ impl Command {
             | Self::NewWindow
             | Self::OpenWorkspace
             | Self::OpenSettings
+            | Self::ProxySettings
+            | Self::RepoProxySettings
             | Self::Quit
             | Self::MinimizeWindow
             | Self::Hide

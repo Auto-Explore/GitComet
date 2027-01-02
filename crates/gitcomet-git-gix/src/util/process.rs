@@ -126,7 +126,19 @@ pub(crate) fn guard_read_filter(command: &[u8]) -> Vec<u8> {
 /// which would drop the monitor's data from it. Neither flag changes what a
 /// command answers.
 pub(crate) fn git_workdir_cmd_for(workdir: &Path) -> Command {
-    let mut cmd = git_index_write_cmd_for(workdir);
+    leave_index_alone(git_index_write_cmd_for(workdir))
+}
+
+/// [`git_workdir_cmd_for`] with `policy` in place of the repository's own
+/// proxy settings, such as one the user is testing before saving it.
+pub(crate) fn git_workdir_cmd_with_proxy(
+    workdir: &Path,
+    policy: &gitcomet_core::git_network::ProxyPolicy,
+) -> Command {
+    leave_index_alone(git_index_write_cmd_with_proxy(workdir, policy))
+}
+
+fn leave_index_alone(mut cmd: Command) -> Command {
     cmd.args(["--no-optional-locks", "-c", DISABLE_FSMONITOR]);
     cmd
 }
@@ -139,12 +151,21 @@ pub(crate) fn git_workdir_cmd_for(workdir: &Path) -> Command {
 /// data from the index it writes, and these commands already run the
 /// repository's hooks and filters.
 pub(crate) fn git_index_write_cmd_for(workdir: &Path) -> Command {
+    let policy = gitcomet_core::git_network::effective_proxy(Some(workdir));
+    git_index_write_cmd_with_proxy(workdir, &policy)
+}
+
+fn git_index_write_cmd_with_proxy(
+    workdir: &Path,
+    policy: &gitcomet_core::git_network::ProxyPolicy,
+) -> Command {
     let mut cmd = git_command();
     if super::background::background_git_enabled() {
         credentials_without_prompts(&mut cmd);
     }
     #[cfg(any(test, feature = "test-support"))]
     crate::test_support::apply_git_command_environment(&mut cmd);
+    gitcomet_core::git_network::apply_proxy_policy(&mut cmd, policy);
     cmd.arg("-C").arg(workdir);
     cmd
 }
@@ -240,9 +261,10 @@ pub(crate) fn git_command_failed_error_with_id(
     } else if message.trim().is_empty() {
         message = bytes_to_text_preserving_utf8(&stdout);
     }
-    let message = message.trim();
-    let detail = (!message.is_empty())
-        .then(|| add_lfs_failure_hint(add_git_failure_hint(message.to_owned()), id));
+    // A proxy password from the user's environment must not be shown.
+    let message = gitcomet_core::git_network::mask_proxy_url(message.trim());
+    let detail =
+        (!message.is_empty()).then(|| add_lfs_failure_hint(add_git_failure_hint(message), id));
     Error::new(ErrorKind::Git(
         GitFailure::new(label, id, status.code(), stdout, stderr, detail)
             .with_auth_outcome(auth_outcome),
@@ -752,6 +774,16 @@ pub(crate) fn run_git_flow_hook_output(
         false,
         CommandMode::FlowHook,
     )
+}
+
+/// [`run_git_background_output`] that gives up after `timeout`.
+pub(crate) fn run_git_background_output_within(
+    cmd: Command,
+    label: &str,
+    timeout: Duration,
+    cancellation: &CancellationToken,
+) -> Result<GitOutput> {
+    run_command_with_timeout_auth(cmd, label, timeout, Some(cancellation), false)
 }
 
 pub(crate) fn run_git_background_output_until_done(
