@@ -87,6 +87,7 @@ fn generated_buffer_edits_match_git_across_stages_and_line_endings() {
     let path = Path::new("file");
     let repo = backend.blame_repo().unwrap();
     let head = crate::refs::head_oid(&repo).unwrap().unwrap();
+    let file = super::super::file_at_head(&repo, head, path).unwrap();
     let lists = IgnoreLists::read(&repo, root);
     for seed in 0..40 {
         let mut lines = base.clone();
@@ -119,7 +120,7 @@ fn generated_buffer_edits_match_git_across_stages_and_line_endings() {
         assert!(cli.status.success(), "{:?}", cli.stderr);
         let expected = super::super::parse_blame_porcelain(&cli.stdout, path);
         let actual = backend
-            .buffer_blame(&repo, head, path, staged.as_deref(), &lists)
+            .buffer_blame(&repo, &file, path, staged.as_deref(), &lists)
             .expect("eligible for the buffer path");
         assert_eq!(actual, expected, "edit {seed}");
     }
@@ -158,6 +159,37 @@ fn cached_history_observes_mailmap_edits_and_never_reuses_local_lines() {
 }
 
 #[test]
+fn retaining_one_line_after_a_rewrite_does_not_blame_the_entire_previous_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    initial(root, "first\nsecond\nthird\nfourth\nfifth\n");
+    let backend = open_repo(root);
+    let path = Path::new("file");
+    let repo = backend.blame_repo().unwrap();
+    let head = crate::refs::head_oid(&repo).unwrap().unwrap();
+    let file = super::super::file_at_head(&repo, head, path).unwrap();
+    let lists = IgnoreLists::read(&repo, root);
+    for text in ["first\n", "first\nreplacement\nfor\nthe whole\nbody\n"] {
+        write_file(root, "file", text);
+        assert!(
+            backend
+                .buffer_blame(&repo, &file, path, None, &lists)
+                .is_none()
+        );
+        let lines = backend
+            .blame_worktree_file_impl(path, DiffArea::Unstaged)
+            .unwrap();
+        assert_eq!(lines[0].commit_id.as_ref(), head.to_string());
+        assert_eq!(lines.len(), text.lines().count());
+        assert!(
+            lines[1..]
+                .iter()
+                .all(|l| is_uncommitted_commit_id(&l.commit_id))
+        );
+    }
+}
+
+#[test]
 fn large_binary_and_filtered_inputs_stay_on_the_git_path() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -166,8 +198,9 @@ fn large_binary_and_filtered_inputs_stay_on_the_git_path() {
     let path = Path::new("file");
     let repo = backend.blame_repo().unwrap();
     let head = crate::refs::head_oid(&repo).unwrap().unwrap();
+    let file = super::super::file_at_head(&repo, head, path).unwrap();
     let lists = IgnoreLists::read(&repo, root);
-    let read = || backend.buffer_blame(&repo, head, path, None, &lists);
+    let read = || backend.buffer_blame(&repo, &file, path, None, &lists);
     assert!(read().is_some());
     write_file(
         root,

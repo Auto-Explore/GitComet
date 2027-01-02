@@ -89,7 +89,7 @@ impl GixRepo {
     pub(super) fn buffer_blame(
         &self,
         repo: &gix::Repository,
-        head: ObjectId,
+        file: &super::HeadFile<'_>,
         path: &Path,
         staged: Option<&[u8]>,
         ignore: &IgnoreLists,
@@ -107,18 +107,9 @@ impl GixRepo {
             None => repo.diff_algorithm().ok()?,
         };
         let git_path = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path).ok()?);
-        let commit = repo.find_commit(head).ok()?;
-        let file = commit.tree().ok()?.lookup_entry_by_path(path).ok()??;
-        if !file.mode().is_blob()
-            || repo.find_header(file.object_id()).ok()?.size() > MAX_BYTES as u64
-            || commit.time().ok()?.seconds == i64::MAX
-            || crate::refs::operation_state(repo).ok()?.is_some()
-            || repo.objects.store_ref().replacements().next().is_some()
+        let head = file.commit;
+        if !file.entry.mode().is_blob() || repo.objects.store_ref().replacements().next().is_some()
         {
-            return None;
-        }
-        let old = repo.find_blob(file.object_id()).ok()?;
-        if !text(&old.data) {
             return None;
         }
         let worktree;
@@ -130,7 +121,18 @@ impl GixRepo {
                 worktree.as_slice()
             }
         };
-        if !shares_a_line(&old.data, bytes) {
+        // A major deletion can make the requested history much cheaper
+        // than blaming all of HEAD. Skip it before decoding the old blob.
+        let blob = file.entry.object_id();
+        if repo.find_header(blob).ok()?.size() > MAX_BYTES.min(bytes.len() * 2) as u64 {
+            return None;
+        }
+        let old = repo.find_blob(blob).ok()?;
+        if !text(&old.data)
+            || !shares_a_line(&old.data, bytes)
+            || repo.find_commit(head).ok()?.time().ok()?.seconds == i64::MAX
+            || crate::refs::operation_state(repo).ok()?.is_some()
+        {
             return None;
         }
         let index = repo.index().ok()?;
@@ -179,11 +181,6 @@ impl GixRepo {
         };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(blame)).ok()??;
         let mapping = line_mapping(&outcome, head, &old.data)?;
-        // Whole-file rewrites have no history to reuse. Let Git handle
-        // just the local lines instead of walking the entire previous file.
-        if mapping.iter().all(Option::is_none) {
-            return None;
-        }
         let cached = self
             .committed_blame
             .lock()
@@ -240,7 +237,10 @@ fn line_mapping(
             }
         }
     }
-    buffer.next().is_none().then_some(mapping)
+    // On a substantial rewrite Git can stop as soon as the few surviving
+    // lines have an owner. Avoid paying for every line of the old history.
+    let kept = mapping.iter().flatten().count();
+    (buffer.next().is_none() && kept > 0 && kept * 2 >= source.len()).then_some(mapping)
 }
 
 fn overlay(

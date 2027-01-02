@@ -50,16 +50,19 @@ fn blame_object(
     }
 }
 
-/// Whether `path` resolves to an entry in the tree of object `id`. Returns
-/// `false` if the object can't be found, isn't tree-ish, or lacks the path.
-fn tree_contains_path(repo: &gix::Repository, id: gix::ObjectId, path: &Path) -> bool {
-    let Ok(object) = repo.find_object(id) else {
-        return false;
-    };
-    let Ok(tree) = object.peel_to_tree() else {
-        return false;
-    };
-    matches!(tree.lookup_entry_by_path(path), Ok(Some(entry)) if !entry.mode().is_tree())
+struct HeadFile<'r> {
+    commit: gix::ObjectId,
+    entry: gix::object::tree::Entry<'r>,
+}
+
+fn file_at_head<'r>(
+    repo: &'r gix::Repository,
+    commit: gix::ObjectId,
+    path: &Path,
+) -> Option<HeadFile<'r>> {
+    let tree = repo.find_object(commit).ok()?.peel_to_tree().ok()?;
+    let entry = tree.lookup_entry_by_path(path).ok()??;
+    (!entry.mode().is_tree()).then_some(HeadFile { commit, entry })
 }
 
 /// Read the staged (index) content for `path` to blame. This is normally the
@@ -872,14 +875,15 @@ impl GixRepo {
         let object = head
             .map(|id| blame_object(&repo, id, git_history))
             .transpose()?;
-        let at_head = object.is_some_and(|id| tree_contains_path(&repo, id, path));
+        let file = object.and_then(|id| file_at_head(&repo, id, path));
+        let at_head = file.is_some();
         let ignore_lists = IgnoreLists::read(&repo, &self.spec.workdir);
         let staged = (area == DiffArea::Staged)
             .then(|| staged_blob_for_blame(&repo, path))
             .transpose()?;
-        if let Some(head) = head.filter(|_| at_head && !git_history)
+        if let Some(file) = file.as_ref().filter(|_| !git_history)
             && let Some(lines) =
-                self.buffer_blame(&repo, head, path, staged.as_deref(), &ignore_lists)
+                self.buffer_blame(&repo, file, path, staged.as_deref(), &ignore_lists)
         {
             return Ok(lines);
         }
