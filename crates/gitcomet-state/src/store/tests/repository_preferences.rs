@@ -51,6 +51,18 @@ fn repository_settings_retry_an_unsaved_name_without_losing_legacy_preferences()
     fs::rename(&folder, &backup).unwrap();
     fs::write(&folder, "blocked").unwrap();
     assert!(save("Second").is_err());
+    assert!(
+        settings
+            .save_default_branch_warning(target.clone(), false)
+            .recv_blocking()
+            .unwrap()
+            .is_err()
+    );
+    assert!(
+        settings
+            .lookup()
+            .default_branch_warning_enabled(&target.key)
+    );
     assert_eq!(
         hub.latest(&target.key)
             .unwrap()
@@ -70,8 +82,10 @@ fn repository_settings_retry_an_unsaved_name_without_losing_legacy_preferences()
     )
     .unwrap();
     assert_eq!(
-        crate::session::repository_names(&session)[&target.key.storage_key()],
-        "First"
+        crate::session::saved_repository_preferences(&session)[&target.key.storage_key()]
+            .custom_name
+            .as_deref(),
+        Some("First")
     );
     save("Second").unwrap();
     let file: serde_json::Value = serde_json::from_slice(&fs::read(session).unwrap()).unwrap();
@@ -550,6 +564,46 @@ fn stale_explorer_menus_preserve_independent_toggles_across_windows() {
 }
 
 #[test]
+fn push_warning_defaults_on_and_survives_reopening_an_unnamed_clone() {
+    let old: SharedRepositoryPreferences =
+        serde_json::from_str(r#"{"custom_name":"Legacy"}"#).unwrap();
+    assert!(old.warn_on_default_branch_push);
+    let (dir, main, linked) = repo_with_linked_worktree();
+    let session = dir.path().join("session.json");
+    let reopen = || {
+        RepositorySettings::new(
+            Arc::new(gitcomet_git_gix::GixBackend),
+            crate::store::repository_preferences::PreferenceHub::new(Some(session.clone())),
+        )
+    };
+    let settings = reopen();
+    let lookup = settings.lookup();
+    let target = lookup.resolve(&linked).unwrap();
+    assert!(lookup.default_branch_warning_enabled(&target.key));
+    settings
+        .save_default_branch_warning(target.clone(), false)
+        .recv_blocking()
+        .unwrap()
+        .unwrap();
+    assert!(!lookup.default_branch_warning_enabled(&target.key));
+    let reopened = reopen();
+    let lookup = reopened.lookup();
+    let main = lookup.resolve(&main).unwrap();
+    assert!(main.custom_name.is_none());
+    assert!(!lookup.default_branch_warning_enabled(&main.key));
+    reopened
+        .save_default_branch_warning(main, true)
+        .recv_blocking()
+        .unwrap()
+        .unwrap();
+    assert!(
+        reopen()
+            .lookup()
+            .default_branch_warning_enabled(&target.key)
+    );
+}
+
+#[test]
 fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage() {
     let (dir, main, linked) = repo_with_linked_worktree();
     // Hidden remotes outlive only the remotes that still exist.
@@ -705,8 +759,14 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
         main_id,
         RepositoryPreferenceUpdate::CustomName(Some("Project".into())),
     );
+    update(
+        &second,
+        second_id,
+        RepositoryPreferenceUpdate::WarnOnDefaultBranchPush(false),
+    );
     let expected = SharedRepositoryPreferences {
         custom_name: Some("Project".into()),
+        warn_on_default_branch_push: false,
         history_mode: HistoryMode::FirstParent,
         pinned_items: BTreeSet::from(["local:dev".into(), "group:local:topic".into()]),
         collapsed_items: BTreeSet::from(["group:local:topic".into()]),

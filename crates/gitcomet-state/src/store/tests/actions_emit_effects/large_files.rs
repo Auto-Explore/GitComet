@@ -584,6 +584,7 @@ fn review_commit_and_amend_push_wait_for_running_push() {
         annex_repo_on(&mut state, "adjusted/main(unlocked)");
         reduce(&mut repos, &id_alloc, &mut state, Msg::Push { repo_id });
         state.repos[0].pending.commit_retry = Some(crate::model::CommitRequest {
+            push_plan: None,
             message: "ship".into(),
             amend,
             push_after_commit: true,
@@ -597,6 +598,7 @@ fn review_commit_and_amend_push_wait_for_running_push() {
         let message = InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: "ship".into(),
                 amend,
                 push_after_commit: true,
@@ -913,6 +915,21 @@ fn adjusted_branch_takeover_follows_head_not_the_support_snapshot() {
     );
 }
 
+fn push_branch_up_to(local_branch: &str) -> crate::msg::BranchOp {
+    let tip = CommitId("2222222222222222222222222222222222222222".into());
+    crate::msg::BranchOp::Push(gitcomet_core::branch_ops::PushBranchTo {
+        check_default_branch: false,
+        remote: "origin".into(),
+        expected_destinations: None,
+        remote_branch: local_branch.into(),
+        expected_remote_tip: None,
+        new_tip: tip.clone(),
+        local_branch: local_branch.into(),
+        local_tip: tip,
+        set_upstream: true,
+    })
+}
+
 /// Every way GitComet pulls into or pushes from the current branch must avoid
 /// plain git on an adjusted branch: the ones git-annex has an equivalent for
 /// go through it, the rest are refused with a reason.
@@ -921,12 +938,14 @@ fn every_pull_and_push_path_on_an_adjusted_branch_avoids_plain_git() {
     let (mut repos, id_alloc, mut state, repo_id) = large_file_fixture();
     annex_repo_on(&mut state, "adjusted/main(unlocked)");
     let target = gitcomet_core::services::SafePushAfterCommitTarget {
+        guard: Default::default(),
         remote: "origin".to_string(),
         branch: "adjusted/main(unlocked)".to_string(),
         local_branch: "adjusted/main(unlocked)".to_string(),
         local_head: CommitId("2222222222222222222222222222222222222222".into()),
     };
     let context = gitcomet_core::services::SafePushAfterCommitContext {
+        guard: Default::default(),
         amend: false,
         local_branch: Some("adjusted/main(unlocked)".to_string()),
         pre_head: None,
@@ -951,6 +970,21 @@ fn every_pull_and_push_path_on_an_adjusted_branch_avoids_plain_git() {
             repo_id,
             context: context.clone(),
         },
+        Msg::BranchOp {
+            repo_id,
+            op: crate::msg::BranchOp::PushHead(gitcomet_core::branch_ops::PushHead {
+                local_branch: "adjusted/main(unlocked)".into(),
+                local_head: None,
+                destination: gitcomet_core::domain::Upstream {
+                    remote: "origin".into(),
+                    branch: "main".into(),
+                },
+                previous_upstream: None,
+                check_default_branch: true,
+                expected_destinations: None,
+                set_upstream: false,
+            }),
+        },
     ] {
         let label = format!("{msg:?}");
         let effects = reduce(&mut repos, &id_alloc, &mut state, msg);
@@ -960,6 +994,7 @@ fn every_pull_and_push_path_on_an_adjusted_branch_avoids_plain_git() {
     }
 
     state.repos[0].pending.commit_retry = Some(crate::model::CommitRequest {
+        push_plan: None,
         message: "ship".to_string(),
         amend: false,
         push_after_commit: true,
@@ -972,6 +1007,7 @@ fn every_pull_and_push_path_on_an_adjusted_branch_avoids_plain_git() {
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: "ship".to_string(),
                 amend: false,
                 push_after_commit: true,
@@ -1016,11 +1052,17 @@ fn every_pull_and_push_path_on_an_adjusted_branch_avoids_plain_git() {
             repo_id,
             lease: test_force_push_lease(),
         },
+        Msg::BranchOp {
+            repo_id,
+            op: push_branch_up_to("adjusted/main(unlocked)"),
+        },
         Msg::PushWithTags {
             repo_id,
             push: crate::msg::TagPushCommand {
                 opening: state.repos[0].lifetime_id(),
                 request: gitcomet_core::tag_push::TagPushRequest {
+                    check_default_branch: false,
+                    previous_upstream: None,
                     expected_destinations: None,
                     mode: gitcomet_core::tag_push::TagPushMode::All,
                     remote: "origin".into(),
@@ -1048,6 +1090,34 @@ fn every_pull_and_push_path_on_an_adjusted_branch_avoids_plain_git() {
         assert_eq!(state.repos[0].push_in_flight, 0, "{label}");
         assert_eq!(state.repos[0].pull_in_flight, 0, "{label}");
     }
+
+    // Another branch holds no adjusted content.
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::BranchOp {
+            repo_id,
+            op: push_branch_up_to("feature"),
+        },
+    );
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::RepoCommand(RepoCommandEffect::BranchOp { .. })]
+        ),
+        "{effects:?}"
+    );
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
+            repo_id,
+            command: RepoCommandKind::BranchOp(push_branch_up_to("feature")),
+            result: Ok(CommandOutput::default()),
+        }),
+    );
 
     // Opting out restores plain Git for all of them.
     state.large_file_settings.annex_pull_push = false;

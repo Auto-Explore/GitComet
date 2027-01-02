@@ -6,9 +6,9 @@
 
 use super::{
     ConflictResolverViewMode, ContextMenuAction, ContextMenuModel, DiffArea, DiffRenderer,
-    InteractiveRebaseAction, Msg, PopoverAnchor, PopoverHost, PopoverKind, PushRequest, Window,
-    add_repo_menu, app_menu, branch_group, components, context_menu_entry_action_at, push_request,
-    repo_picker, resolve_checkout_file_path, session,
+    InteractiveRebaseAction, Msg, PopoverAnchor, PopoverHost, PopoverKind, Window, add_repo_menu,
+    app_menu, branch_group, components, context_menu_entry_action_at, repo_picker,
+    resolve_checkout_file_path, session,
 };
 use crate::view::WorktreePopoverKind;
 use crate::view::external_diff::Snapshots;
@@ -1140,28 +1140,9 @@ impl PopoverHost {
                 }
             }
             ContextMenuAction::Push { repo_id } => {
-                let request = self
-                    .state
-                    .repos
-                    .iter()
-                    .find(|repo| repo.id == repo_id)
-                    .map(|repo| push_request(repo, &self.state.large_file_settings));
-                match request {
-                    Some(PushRequest::Push) => self.store.dispatch(Msg::Push { repo_id }),
-                    Some(PushRequest::SetUpstream { remote }) => {
-                        self.open_popover_at(
-                            PopoverKind::PushSetUpstreamPrompt {
-                                repo_id,
-                                remote: remote.to_owned(),
-                                target: None,
-                            },
-                            self.popover_anchor_point(),
-                            window,
-                            cx,
-                        );
-                        return;
-                    }
-                    Some(PushRequest::Unavailable(_)) | None => {}
+                if self.push_current_branch(repo_id, Some(self.popover_anchor_point()), window, cx)
+                {
+                    return;
                 }
             }
             ContextMenuAction::LoadInteractiveRebaseSetup { repo_id, base } => {
@@ -1499,8 +1480,9 @@ impl PopoverHost {
                 self.store.dispatch(Msg::DeleteTag { repo_id, name });
             }
             ContextMenuAction::BranchOp { repo_id, op } => {
-                if let Some(prompt) = op.and_then(|op| self.run_branch_op(repo_id, op)) {
-                    self.open_popover_centered(prompt, window, cx);
+                if let Some(op) = op
+                    && self.run_branch_op(repo_id, op, window, cx)
+                {
                     return;
                 }
             }

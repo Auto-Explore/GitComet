@@ -1,17 +1,16 @@
 use super::GixRepo;
-use super::remotes::{
-    UpstreamBranch, tracking_refs_for_remote_branch, tracking_refs_of_remote,
-    write_branch_upstream_config,
-};
+use super::remotes::{tracking_refs_for_remote_branch, tracking_refs_of_remote};
 use crate::util::{
     bytes_to_text_preserving_utf8, command_output, git_command_failed_error, run_git_raw_output,
     run_git_with_output, validate_hex_commit_id, validate_ref_like_arg,
 };
+use gitcomet_core::branch_ops::PushHead;
 use gitcomet_core::domain::{CommitId, Upstream};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{
-    CancellationToken, CommandOutput, ForcePushLease, GitHooks, Result, SafePushAfterCommitContext,
-    SafePushAfterCommitDecision, SafePushAfterCommitTarget, UPSTREAM_CONFIG_WRITE_FAILED,
+    CancellationToken, CommandOutput, CommitPushGuard, ForcePushLease, GitHooks, Result,
+    SafePushAfterCommitContext, SafePushAfterCommitDecision, SafePushAfterCommitTarget,
+    UPSTREAM_CONFIG_WRITE_FAILED,
 };
 use rustc_hash::FxHashSet;
 use std::str;
@@ -104,6 +103,10 @@ fn safe_push_ref_display(remote: &str, branch: &str) -> String {
     format!("{remote}/{branch}")
 }
 
+pub(super) fn commit_push_refspec(head: &CommitId, branch: &str) -> String {
+    format!("{head}^{{commit}}:refs/heads/{branch}")
+}
+
 pub(super) fn report_unsaved_upstream(
     output: &mut CommandOutput,
     branch: &str,
@@ -121,6 +124,203 @@ pub(super) fn report_unsaved_upstream(
 }
 
 impl GixRepo {
+    pub(super) fn check_push_config(
+        repo: &gix::Repository,
+        remote: &str,
+        expected: Option<gitcomet_core::tag_push::PushDestinations>,
+    ) -> Result<()> {
+        if repo
+            .config_snapshot()
+            .string("push.recurseSubmodules")
+            .is_some_and(|mode| mode.eq_ignore_ascii_case(b"only"))
+        {
+            return Err(Error::new(ErrorKind::Backend(
+                "Git is set to push submodules only. Change push.recurseSubmodules to push this branch.".into(),
+            )));
+        }
+        if let Some(expected) = expected {
+            let current = repo.find_remote(remote).ok();
+            if current.as_ref().map(super::remotes::push_destinations) != Some(expected) {
+                return Err(Error::new(ErrorKind::Backend(
+                    "The push destinations changed. Open Push again to confirm them.".into(),
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_push_upstream(
+        repo: &gix::Repository,
+        local_branch: &str,
+        expected: Option<&Upstream>,
+    ) -> Result<()> {
+        if !super::pull::upstream_matches(
+            repo.config_snapshot().plumbing(),
+            local_branch,
+            expected,
+        )? || expected
+            .is_some_and(|upstream| repo.find_remote(upstream.remote.as_str()).is_err())
+        {
+            return Err(Error::new(ErrorKind::Backend(
+                "The upstream changed. Open Push again to confirm the destination.".into(),
+            )));
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_unconfirmed_destination(
+        repo: &gix::Repository,
+        local_branch: &str,
+        remote: &str,
+        branch: &str,
+    ) -> Result<()> {
+        if local_branch != branch {
+            let default = super::remotes::remote_default_branch(&crate::refs::view(repo)?, remote);
+            if default.as_deref() == Some(branch) {
+                return Err(Error::new(ErrorKind::Backend(format!(
+                    "{remote}/{branch} is now the default branch. Refresh the repository and try again to confirm."
+                ))));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_head_destination(&self, request: &PushHead) -> Result<Option<Upstream>> {
+        let expected = if request.set_upstream {
+            request.previous_upstream.as_ref()
+        } else {
+            Some(&request.destination)
+        };
+        let repo = self.reopen_repo()?;
+        Self::check_push_upstream(&repo, &request.local_branch, expected)?;
+        if request.check_default_branch {
+            Self::check_unconfirmed_destination(
+                &repo,
+                &request.local_branch,
+                &request.destination.remote,
+                &request.destination.branch,
+            )?;
+        }
+        Self::check_push_config(
+            &repo,
+            &request.destination.remote,
+            request.expected_destinations,
+        )?;
+        Ok(expected.cloned())
+    }
+
+    /// Commit & Push and its lease offer use the configured upstream, or
+    /// the same branch on the preferred remote for an untracked branch.
+    /// Keep the checked value for the config write after publication.
+    fn check_inferred_destination(
+        &self,
+        local: &str,
+        remote: &str,
+        branch: &str,
+        check_default: bool,
+        destinations: Option<gitcomet_core::tag_push::PushDestinations>,
+    ) -> Result<Option<Upstream>> {
+        let repo = self.reopen_repo()?;
+        let untracked = local == branch
+            && super::pull::upstream_matches(repo.config_snapshot().plumbing(), local, None)?
+            && self.preferred_remote_name()?.as_deref() == Some(remote);
+        let upstream = (!untracked).then(|| Upstream {
+            remote: remote.to_owned(),
+            branch: branch.to_owned(),
+        });
+        Self::check_push_upstream(&repo, local, upstream.as_ref())?;
+        if check_default {
+            Self::check_unconfirmed_destination(&repo, local, remote, branch)?;
+        }
+        Self::check_push_config(&repo, remote, destinations)?;
+        Ok(upstream)
+    }
+
+    pub(super) fn check_commit_push_impl(&self, guard: &CommitPushGuard) -> Result<()> {
+        match guard {
+            CommitPushGuard::Disabled => Ok(()),
+            CommitPushGuard::CheckDefault => {
+                if let Some(local) = self.current_branch_name()?
+                    && let Some(destination) = self.configured_branch_upstream(&local)?
+                {
+                    Self::check_unconfirmed_destination(
+                        &self.reopen_repo()?,
+                        &local,
+                        &destination.remote,
+                        &destination.branch,
+                    )?;
+                }
+                Ok(())
+            }
+            CommitPushGuard::Expected(push) => {
+                match &push.local_head {
+                    Some(head) => {
+                        self.validate_push_source(&push.local_branch, head, "Commit & Push")?
+                    }
+                    None => self.check_current_branch(&push.local_branch, "Commit & Push")?,
+                }
+                self.check_head_destination(push).map(|_| ())
+            }
+        }
+    }
+
+    fn check_after_commit_destination(
+        &self,
+        target: &SafePushAfterCommitTarget,
+    ) -> Result<Option<Upstream>> {
+        match &target.guard {
+            CommitPushGuard::Disabled | CommitPushGuard::CheckDefault => self
+                .check_inferred_destination(
+                    &target.local_branch,
+                    &target.remote,
+                    &target.branch,
+                    target.guard == CommitPushGuard::CheckDefault,
+                    None,
+                ),
+            CommitPushGuard::Expected(expected) => {
+                if expected.local_branch != target.local_branch
+                    || expected.destination.remote != target.remote
+                    || expected.destination.branch != target.branch
+                {
+                    return Err(Error::new(ErrorKind::Backend(
+                        "The push destination changed after committing. Check the upstream and push manually.".into(),
+                    )));
+                }
+                self.check_head_destination(expected)
+            }
+        }
+    }
+
+    pub(super) fn push_head_impl(&self, request: &PushHead) -> Result<CommandOutput> {
+        let previous = self.check_head_destination(request)?;
+        let destination = &request.destination;
+        let local_head = match &request.local_head {
+            Some(head) => head.clone(),
+            // The checks below hold this tip to the branch.
+            None => self.head_commit_id_impl()?.ok_or_else(|| {
+                Error::new(ErrorKind::Backend(
+                    "stale push: current HEAD does not point to a commit".into(),
+                ))
+            })?,
+        };
+        let target = SafePushAfterCommitTarget {
+            guard: Default::default(),
+            remote: destination.remote.clone(),
+            branch: destination.branch.clone(),
+            local_branch: request.local_branch.clone(),
+            local_head,
+        };
+        self.validate_push_target(&target, "push")?;
+        let output = self.push_target_once(&target, GitHooks::Run)?;
+        Ok(self.finish_branch_push(
+            output,
+            &request.local_branch,
+            destination,
+            request.set_upstream,
+            previous.as_ref(),
+        ))
+    }
+
     pub(super) fn push_set_upstream_with_output_impl(
         &self,
         remote: &str,
@@ -182,33 +382,14 @@ impl GixRepo {
         validate_ref_like_arg(&lease.remote, "remote name")?;
         validate_ref_like_arg(&lease.branch, "branch name")?;
         validate_hex_commit_id(&lease.expected)?;
-        validate_ref_like_arg(&lease.local_branch, "local branch name")?;
-        validate_hex_commit_id(&lease.local_head)?;
-
-        let current_branch = self.current_branch_name()?.ok_or_else(|| {
-            Error::new(ErrorKind::Backend(format!(
-                "stale force-push lease: expected branch {}, but HEAD is detached",
-                lease.local_branch
-            )))
-        })?;
-        if current_branch != lease.local_branch {
-            return Err(Error::new(ErrorKind::Backend(format!(
-                "stale force-push lease: expected branch {}, but current branch is {}",
-                lease.local_branch, current_branch
-            ))));
-        }
-
-        let current_head = self.head_commit_id_impl()?.ok_or_else(|| {
-            Error::new(ErrorKind::Backend(
-                "stale force-push lease: current HEAD does not point to a commit".to_string(),
-            ))
-        })?;
-        if current_head != lease.local_head {
-            return Err(Error::new(ErrorKind::Backend(format!(
-                "stale force-push lease: expected HEAD {}, but current HEAD is {}",
-                lease.local_head, current_head
-            ))));
-        }
+        self.validate_push_source(&lease.local_branch, &lease.local_head, "force-push lease")?;
+        self.check_inferred_destination(
+            &lease.local_branch,
+            &lease.remote,
+            &lease.branch,
+            lease.check_default_branch,
+            lease.expected_destinations,
+        )?;
 
         // Built-in force push and multi-ref publication use the same exact
         // lease validation and command builder. The source is the captured
@@ -224,53 +405,88 @@ impl GixRepo {
         )
     }
 
-    fn validate_push_after_commit_target(&self, target: &SafePushAfterCommitTarget) -> Result<()> {
-        validate_ref_like_arg(&target.remote, "remote name")?;
-        validate_ref_like_arg(&target.branch, "branch name")?;
-        validate_ref_like_arg(&target.local_branch, "local branch name")?;
-        validate_hex_commit_id(&target.local_head)?;
-
+    fn check_current_branch(&self, local_branch: &str, operation: &str) -> Result<()> {
+        validate_ref_like_arg(local_branch, "local branch name")?;
+        let stale = |message: String| {
+            Error::new(ErrorKind::Backend(format!("stale {operation}: {message}")))
+        };
         let current_branch = self.current_branch_name()?.ok_or_else(|| {
-            Error::new(ErrorKind::Backend(format!(
-                "stale push-after-commit target: expected branch {}, but HEAD is detached",
-                target.local_branch
-            )))
-        })?;
-        if current_branch != target.local_branch {
-            return Err(Error::new(ErrorKind::Backend(format!(
-                "stale push-after-commit target: expected branch {}, but current branch is {}",
-                target.local_branch, current_branch
-            ))));
-        }
-
-        let current_head = self.head_commit_id_impl()?.ok_or_else(|| {
-            Error::new(ErrorKind::Backend(
-                "stale push-after-commit target: current HEAD does not point to a commit"
-                    .to_string(),
+            stale(format!(
+                "expected branch {local_branch}, but HEAD is detached"
             ))
         })?;
-        if current_head != target.local_head {
-            return Err(Error::new(ErrorKind::Backend(format!(
-                "stale push-after-commit target: expected HEAD {}, but current HEAD is {}",
-                target.local_head, current_head
-            ))));
+        if current_branch != local_branch {
+            return Err(stale(format!(
+                "expected branch {local_branch}, but current branch is {current_branch}"
+            )));
         }
-
         Ok(())
     }
 
-    fn push_after_commit_target_with_output_impl(
+    fn validate_push_source(
+        &self,
+        local_branch: &str,
+        local_head: &CommitId,
+        operation: &str,
+    ) -> Result<()> {
+        validate_hex_commit_id(local_head)?;
+        self.check_current_branch(local_branch, operation)?;
+        let stale = |message: String| {
+            Error::new(ErrorKind::Backend(format!("stale {operation}: {message}")))
+        };
+        let current_head = self
+            .head_commit_id_impl()?
+            .ok_or_else(|| stale("current HEAD does not point to a commit".into()))?;
+        if current_head != *local_head {
+            return Err(stale(format!(
+                "expected HEAD {local_head}, but current HEAD is {current_head}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn validate_push_target(
+        &self,
+        target: &SafePushAfterCommitTarget,
+        operation: &str,
+    ) -> Result<()> {
+        validate_ref_like_arg(&target.remote, "remote name")?;
+        validate_ref_like_arg(&target.branch, "branch name")?;
+        self.validate_push_source(&target.local_branch, &target.local_head, operation)
+    }
+
+    fn push_target_with_output(
         &self,
         target: &SafePushAfterCommitTarget,
         set_upstream: bool,
         hooks: GitHooks,
     ) -> Result<CommandOutput> {
-        self.validate_push_after_commit_target(target)?;
+        self.validate_push_target(target, "push-after-commit target")?;
+        let previous = self.check_after_commit_destination(target)?;
+        let upstream = Upstream {
+            remote: target.remote.clone(),
+            branch: target.branch.clone(),
+        };
+        let output = self.push_commit_with_hooks(target, hooks)?;
+        Ok(self.finish_branch_push(
+            output,
+            &target.local_branch,
+            &upstream,
+            set_upstream,
+            previous.as_ref(),
+        ))
+    }
+
+    fn push_commit_with_hooks(
+        &self,
+        target: &SafePushAfterCommitTarget,
+        hooks: GitHooks,
+    ) -> Result<CommandOutput> {
         // Git LFS uploads objects from its `pre-push` hook, and `--no-verify`
         // skips that hook too. Upload them first, as the hook would have, so
         // the pushed commits never point at objects the server lacks.
         if !hooks.skipped() || !skips_lfs_upload(&self.reopen_repo()?, target)? {
-            return self.push_after_commit_target_once(target, set_upstream, hooks);
+            return self.push_target_once(target, hooks);
         }
         // Both commands answer the same credentials prompt.
         crate::util::with_shared_git_auth(|| {
@@ -281,25 +497,21 @@ impl GixRepo {
                 .arg(&local_head);
             let label = format!("git lfs push {} {local_head}", target.remote);
             let uploaded = run_git_with_output(cmd, &label)?;
-            let pushed = self.push_after_commit_target_once(target, set_upstream, hooks)?;
+            self.check_after_commit_destination(target)?;
+            let pushed = self.push_target_once(target, hooks)?;
             let label = format!("{label} && {}", pushed.command);
             Ok(super::lfs::combine(&label, vec![uploaded, pushed]))
         })
     }
 
-    fn push_after_commit_target_once(
+    fn push_target_once(
         &self,
         target: &SafePushAfterCommitTarget,
-        set_upstream: bool,
         hooks: GitHooks,
     ) -> Result<CommandOutput> {
-        let source = target.local_head.to_string();
-        let refspec = format!("{source}:refs/heads/{}", target.branch);
+        let refspec = commit_push_refspec(&target.local_head, &target.branch);
         let flags = if hooks.skipped() { " --no-verify" } else { "" };
-        let command_label = format!(
-            "git push{flags} {} {}:refs/heads/{}",
-            target.remote, source, target.branch
-        );
+        let command_label = format!("git push{flags} {} {refspec}", target.remote);
 
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("push");
@@ -307,39 +519,21 @@ impl GixRepo {
             cmd.arg("--no-verify");
         }
         cmd.arg("--").arg(&target.remote).arg(refspec);
-        let mut output = run_git_with_output(cmd, &command_label)?;
-        let upstream = Upstream {
-            remote: target.remote.clone(),
-            branch: target.branch.clone(),
-        };
-        if !set_upstream {
-            self.clear_pending_upstream_if_matches(&target.local_branch, &upstream);
-        } else if let Err(error) = self.reopen_repo().and_then(|repo| {
-            // What `--set-upstream` would write, which a commit source skips.
-            write_branch_upstream_config(
-                &repo,
-                &target.local_branch,
-                &upstream,
-                UpstreamBranch::Published,
-            )
-        }) {
-            report_unsaved_upstream(&mut output, &target.local_branch, &upstream, error);
-        }
-        Ok(output)
+        run_git_with_output(cmd, &command_label)
     }
 
     pub(super) fn push_after_commit_with_output_impl(
         &self,
         target: &SafePushAfterCommitTarget,
     ) -> Result<CommandOutput> {
-        self.push_after_commit_target_with_output_impl(target, false, GitHooks::Run)
+        self.push_target_with_output(target, false, GitHooks::Run)
     }
 
     pub(super) fn push_after_commit_set_upstream_with_output_impl(
         &self,
         target: &SafePushAfterCommitTarget,
     ) -> Result<CommandOutput> {
-        self.push_after_commit_target_with_output_impl(target, true, GitHooks::Run)
+        self.push_target_with_output(target, true, GitHooks::Run)
     }
 
     pub(super) fn push_after_commit_with_hooks_impl(
@@ -348,7 +542,7 @@ impl GixRepo {
         set_upstream: bool,
         hooks: GitHooks,
     ) -> Result<CommandOutput> {
-        self.push_after_commit_target_with_output_impl(target, set_upstream, hooks)
+        self.push_target_with_output(target, set_upstream, hooks)
     }
 
     fn fetch_remote_branch_tip_with_output(
@@ -436,12 +630,14 @@ impl GixRepo {
             });
         };
         let target = SafePushAfterCommitTarget {
+            guard: context.guard.clone(),
             remote,
             branch,
             local_branch: local_branch.to_string(),
             local_head: post_head.clone(),
         };
 
+        self.check_after_commit_destination(&target)?;
         let Some(remote_tip) =
             self.fetch_remote_branch_tip_for_safe_push(&target.remote, &target.branch)?
         else {
@@ -471,6 +667,11 @@ impl GixRepo {
                     "The amended commit appears to be published at {display_ref}. Use Force push with lease to update it without overwriting newer remote work."
                 ),
                 lease: Some(ForcePushLease {
+                    check_default_branch: false,
+                    expected_destinations: match &target.guard {
+                        CommitPushGuard::Expected(expected) => expected.expected_destinations,
+                        _ => None,
+                    },
                     remote: target.remote,
                     branch: target.branch,
                     expected: remote_tip,

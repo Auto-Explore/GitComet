@@ -157,7 +157,10 @@ fn force_push_confirm_overwrites_only_the_remote_tip_it_showed(cx: &mut gpui::Te
     super::branch::wait_until("the force push to run", || !tracking.actions().is_empty());
     assert_eq!(
         tracking.actions(),
-        [format!("force-push:origin/main:{}", oid('2'))],
+        [format!(
+            "force-push:origin/main:{}:check-default=false",
+            oid('2')
+        )],
         "the push must not overwrite a remote commit the dialog never showed"
     );
 }

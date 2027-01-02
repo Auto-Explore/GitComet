@@ -276,6 +276,7 @@ mod tests {
         // successful save must seed the missing disk record with all of them.
         let preferences = SharedRepositoryPreferences {
             custom_name: Some("Comet".into()),
+            warn_on_default_branch_push: false,
             history_mode: HistoryMode::FirstParent,
             pinned_items: BTreeSet::from(["local:main".into(), "local:dev".into()]),
             collapsed_items: BTreeSet::from(["group:local:existing".into()]),

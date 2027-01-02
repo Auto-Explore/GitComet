@@ -12,26 +12,30 @@ fn branch_name_disabled_reason(name: &str) -> Option<&'static str> {
 }
 
 impl PopoverHost {
-    /// Return the destination dialog for a first push. The caller owns focus
-    /// restoration when a command can run immediately.
+    /// Runs a branch command. A first push opens its destination dialog and
+    /// a push to a default branch its confirmation; true when one opened.
     pub(in crate::view::panels::popover) fn run_branch_op(
         &mut self,
         repo_id: RepoId,
         op: gitcomet_state::msg::BranchOp,
-    ) -> Option<PopoverKind> {
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
         use crate::view::branch_ops::NamedUpstream;
         match op {
             gitcomet_state::msg::BranchOp::Push(request) if request.set_upstream => {
-                Some(PopoverKind::PushSetUpstreamPrompt {
-                    repo_id,
-                    remote: request.remote.clone(),
-                    target: Some(NamedUpstream::Push(Box::new(request))),
-                })
+                self.open_popover_centered(
+                    PopoverKind::PushSetUpstreamPrompt {
+                        repo_id,
+                        remote: request.remote.clone(),
+                        target: Some(NamedUpstream::Push(Box::new(request))),
+                    },
+                    window,
+                    cx,
+                );
+                true
             }
-            op => {
-                self.store.dispatch(Msg::BranchOp { repo_id, op });
-                None
-            }
+            op => self.submit_push(repo_id, Msg::BranchOp { repo_id, op }, window, cx),
         }
     }
 
@@ -207,9 +211,7 @@ impl PopoverHost {
                     });
                 match offer {
                     Some(Ok(op)) => {
-                        if let Some(prompt) = self.run_branch_op(repo_id, op) {
-                            self.open_popover_centered(prompt, window, cx);
-                        } else {
+                        if !self.run_branch_op(repo_id, op, window, cx) {
                             self.close_popover(cx);
                         }
                     }

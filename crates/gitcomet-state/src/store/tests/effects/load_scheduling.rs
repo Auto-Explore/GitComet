@@ -2293,6 +2293,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
                 auth: None,
                 shelve: None,
                 request: crate::model::CommitRequest {
+                    push_plan: None,
                     amend: false,
                     message: "msg".to_string(),
                     hooks: gitcomet_core::services::GitHooks::Run,
@@ -2308,6 +2309,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
                 auth: None,
                 shelve: None,
                 request: crate::model::CommitRequest {
+                    push_plan: None,
                     amend: true,
                     message: "msg".to_string(),
                     hooks: gitcomet_core::services::GitHooks::Run,
@@ -2319,7 +2321,9 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         (
             Effect::RepoCommand(RepoCommandEffect::SafePushAfterCommit {
                 repo_id,
+                after_pull: false,
                 context: gitcomet_core::services::SafePushAfterCommitContext {
+                    guard: Default::default(),
                     amend: false,
                     local_branch: None,
                     pre_head: None,
@@ -2348,6 +2352,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         ),
         (
             Effect::RepoCommand(RepoCommandEffect::Pull {
+                guard: Default::default(),
                 repo_id,
                 mode: PullMode::FastForwardOnly,
                 scope: gitcomet_core::services::PullFetchScope::UpstreamBranch,
@@ -2390,6 +2395,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
             Effect::RepoCommand(RepoCommandEffect::PushAfterCommit {
                 repo_id,
                 target: gitcomet_core::services::SafePushAfterCommitTarget {
+                    guard: Default::default(),
                     remote: "origin".to_string(),
                     branch: "main".to_string(),
                     local_branch: "main".to_string(),
@@ -2412,6 +2418,8 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
             Effect::RepoCommand(RepoCommandEffect::ForcePushWithLease {
                 repo_id,
                 lease: gitcomet_core::services::ForcePushLease {
+                    check_default_branch: false,
+                    expected_destinations: None,
                     remote: "origin".to_string(),
                     branch: "main".to_string(),
                     expected: CommitId("1111111111111111111111111111111111111111".into()),

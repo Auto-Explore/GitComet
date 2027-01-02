@@ -403,6 +403,7 @@ fn repo_operations_emit_effects() {
         Msg::Commit {
             repo_id: RepoId(1),
             request: crate::model::CommitRequest {
+                push_plan: None,
                 amend: false,
                 message: "m".to_string(),
                 push_after_commit: false,

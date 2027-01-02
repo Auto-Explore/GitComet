@@ -795,6 +795,7 @@ fn summarize_command_success_says_when_the_upstream_was_not_saved() {
     let stderr = "To ../remote.git\n * [new branch]      topic -> topic\n\
                   error: unable to write upstream branch configuration\n";
     let target = gitcomet_core::services::SafePushAfterCommitTarget {
+        guard: Default::default(),
         remote: "origin".into(),
         branch: "topic".into(),
         local_branch: "topic".into(),

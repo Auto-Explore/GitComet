@@ -399,6 +399,13 @@ fn schedule_gated_repo_command<F>(
                 SubmodulePushCheck::Head => {
                     refuse_unpushed_submodule_pointers_at_head(repo.as_ref(), guard)?;
                 }
+                SubmodulePushCheck::Tip(tip) => {
+                    refuse_unpushed_submodule_pointers(
+                        repo.as_ref(),
+                        guard,
+                        std::slice::from_ref(tip),
+                    )?;
+                }
                 SubmodulePushCheck::Unchecked
                 | SubmodulePushCheck::BranchPushStep
                 | SubmodulePushCheck::FlowPushStep => {}
@@ -1410,10 +1417,14 @@ fn schedule_pull(
     repo_id: RepoId,
     mode: PullMode,
     scope: PullFetchScope,
-    context: Option<String>,
+    guard: gitcomet_core::services::CommitPushGuard,
     auth: Option<StagedGitAuth>,
-    follow_submodules: bool,
+    thread_state: &Arc<RwLock<Arc<AppState>>>,
 ) {
+    let follow_submodules = super::follow_submodule_pointers(thread_state);
+    let context = tracking_branch_context(thread_state, repo_id)
+        .map(|(local, upstream)| format!("{upstream} → {local}"))
+        .or_else(|| current_branch_context(thread_state, repo_id));
     let command = RepoCommandKind::Pull { mode };
     let follow_tx = msg_tx.clone();
     let context = context.map(|context| match pull_mode_suffix(mode) {
@@ -1428,6 +1439,9 @@ fn schedule_pull(
         command,
         context,
         move |repo| {
+            if guard != gitcomet_core::services::CommitPushGuard::Disabled {
+                repo.check_commit_push(&guard)?;
+            }
             following_submodule_pointers(
                 repo.as_ref(),
                 follow_submodules,
@@ -1625,15 +1639,15 @@ fn schedule_push_after_commit(
     );
 }
 
-fn schedule_safe_push_after_commit(
+fn schedule_push_preflight(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
-    context: SafePushAfterCommitContext,
+    mut context: SafePushAfterCommitContext,
+    after_pull: bool,
     auth: Option<StagedGitAuth>,
 ) {
-    let finish_context = context.clone();
     let follow_up_auth = auth.clone();
     let missing_context = context.clone();
     let missing_auth = auth.clone();
@@ -1656,13 +1670,18 @@ fn schedule_safe_push_after_commit(
                 .map_or(Ok(()), |reservation| {
                     reservation.wait(&gitcomet_core::services::CancellationToken::new())
                 })
-                .and_then(|()| run_with_git_auth(auth, || repo.safe_push_after_commit(&context)));
+                .and_then(|()| {
+                    if after_pull {
+                        context.post_head = repo.head_commit_id()?;
+                    }
+                    run_with_git_auth(auth, || repo.safe_push_after_commit(&context))
+                });
             drop(foreground);
             send_or_log(
                 &msg_tx,
                 Msg::Internal(crate::msg::InternalMsg::SafePushAfterCommitFinished {
                     repo_id,
-                    context: finish_context,
+                    context,
                     auth: follow_up_auth,
                     result,
                 }),
@@ -2440,7 +2459,7 @@ fn schedule_branch_op(
             },
         );
     }
-    let push_override = if matches!(op, BranchOp::Push(_)) {
+    let push_override = if matches!(op, BranchOp::Push(_) | BranchOp::PushHead(_)) {
         submodule_push_override(thread_state, repo_id)
     } else {
         None
@@ -2452,7 +2471,8 @@ fn schedule_branch_op(
         repo_id,
         RepoCommandKind::BranchOp(op),
         None,
-        None,
+        // The head push is checked before it runs; the named push below.
+        push_override.clone(),
         move |repo, command| {
             let guard = submodule_push_guard(push_override.as_ref(), command);
             let RepoCommandKind::BranchOp(op) = command else {
@@ -2471,6 +2491,9 @@ fn schedule_branch_op(
                     follow_tab.map(|tab| (&follow_tx, tab)),
                     || run_with_git_auth(auth, || repo.fast_forward_branch_with_output(request)),
                 ),
+                BranchOp::PushHead(request) => {
+                    run_with_git_auth(auth, || repo.push_head_with_output(request))
+                }
                 BranchOp::Push(request) => {
                     // "Push anyway" needs no checkout to look in.
                     if guard == SubmodulePushGuard::Check {
@@ -3014,10 +3037,9 @@ pub(super) fn schedule(
         RepoCommandEffect::SafePushAfterCommit {
             repo_id,
             context,
+            after_pull,
             auth,
-        } => {
-            schedule_safe_push_after_commit(executor, repos, msg_tx, repo_id, context, auth);
-        }
+        } => schedule_push_preflight(executor, repos, msg_tx, repo_id, context, after_pull, auth),
         RepoCommandEffect::FetchAll {
             repo_id,
             prune,
@@ -3052,6 +3074,7 @@ pub(super) fn schedule(
             mode,
             scope,
             auth,
+            guard,
         } => schedule_pull(
             executor,
             repos,
@@ -3059,11 +3082,9 @@ pub(super) fn schedule(
             repo_id,
             mode,
             scope,
-            tracking_branch_context(thread_state, repo_id)
-                .map(|(local, upstream)| format!("{upstream} → {local}"))
-                .or_else(|| current_branch_context(thread_state, repo_id)),
+            guard,
             auth,
-            super::follow_submodule_pointers(thread_state),
+            thread_state,
         ),
         RepoCommandEffect::PullBranch {
             repo_id,

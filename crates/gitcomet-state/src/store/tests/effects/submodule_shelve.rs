@@ -75,6 +75,7 @@ fn shelving_commit(paths: Vec<PathBuf>) -> Effect {
     Effect::Commit {
         repo_id: REPO,
         request: CommitRequest {
+            push_plan: None,
             message: "ship".into(),
             amend: false,
             push_after_commit: false,
@@ -224,6 +225,7 @@ fn shelving_waits_for_the_submodules_own_stash_actions() {
     let effect = Effect::Commit {
         repo_id: REPO,
         request: CommitRequest {
+            push_plan: None,
             message: "ship".into(),
             amend: false,
             push_after_commit: false,

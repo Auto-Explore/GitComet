@@ -20,6 +20,10 @@ To give a [worktree tab group](appearance-and-push.md#repository-tabs) a differe
 
 GitComet stores this preference on your computer. Renaming a repository leaves the folder, Git configuration, remotes, and workspace titles unchanged. You can still see the checkout path by hovering over its tab.
 
+**Warn before pushing to the default branch** is on by default. When a local branch tracks the remote’s default branch under a different name, a warning triangle replaces the up arrow on **Push**. Hover over the button to see the warning. A local branch with the same name as the default branch needs no warning. GitComet uses the default branch recorded locally for that remote. If Git has no default recorded, the warning stays hidden.
+
+Clearing the switch hides the triangle and turns off [default-branch push confirmations](appearance-and-push.md#pushing-to-a-remotes-default-branch). The switch saves immediately for this clone and all its linked worktrees and workspaces. Other clones keep their own setting.
+
 ## Git Flow
 
 After the first commit, choose a preset, review the base branches and branch types, and click **Set up**. If the clone already uses Git Flow, edit its settings or choose **Presets** to preview a different set of branches. Click **Save** to apply your changes. **Revert** reloads the saved settings.

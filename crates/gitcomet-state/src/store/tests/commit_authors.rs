@@ -46,6 +46,7 @@ fn the_author_follows_commits_configuration_and_the_resolver() {
     store.dispatch(Msg::Commit {
         repo_id: id,
         request: CommitRequest {
+            push_plan: None,
             message: "two".into(),
             amend: false,
             push_after_commit: false,

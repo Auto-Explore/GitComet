@@ -1,9 +1,11 @@
 //! The commit message form: submit gating, submission, and the commit box.
 
 use super::*;
+use crate::view::default_branch_push::{CommitSubmission, DefaultBranchPushPrompt};
 use crate::view::pending_commit::PendingCommit;
 use gitcomet_core::domain::short_commit_id;
 use gitcomet_core::services::GitHooks;
+use gitcomet_state::model::CommitPushPlan;
 use gitcomet_state::model::SubmoduleParentTab;
 
 /// The commit options a submit carries.
@@ -17,34 +19,25 @@ pub(in crate::view) struct CommitOptions {
 impl CommitOptions {
     /// The commit, stashing `shelve` first when there is one, and recorded in
     /// the parent's tab with `parent_message` when there is one.
-    pub(in crate::view) fn msg(
+    pub(in crate::view) fn submission(
         self,
         repo_id: RepoId,
         message: String,
         shelve: Option<gitcomet_state::model::SubmoduleShelve>,
         parent_message: Option<String>,
-    ) -> Msg {
+    ) -> CommitSubmission {
         let request = gitcomet_state::model::CommitRequest {
+            push_plan: None,
             message,
             amend: self.amend,
             push_after_commit: self.push_after,
             hooks: GitHooks::from_skip(self.skip_hooks),
         };
-        if let Some(parent_message) = parent_message {
-            return Msg::CommitLinked {
-                child: repo_id,
-                request,
-                parent_message,
-                shelve,
-            };
-        }
-        match shelve {
-            Some(shelve) => Msg::CommitShelvingSubmodules {
-                repo_id,
-                request,
-                shelve,
-            },
-            None => Msg::Commit { repo_id, request },
+        CommitSubmission {
+            repo_id,
+            request,
+            parent_message,
+            shelve,
         }
     }
 
@@ -237,7 +230,7 @@ impl DetailsPaneView {
         }
         let submodules = submodules_left_behind(repo);
         if self.commit_amend_enabled || submodules.is_empty() {
-            return self.dispatch_commit(push_after_commit, None, cx);
+            return self.request_commit(push_after_commit, None, window, cx);
         }
         let prompt =
             SubmoduleLeaveBehindPrompt::new(repo.id, submodules, &message, push_after_commit, None);
@@ -253,44 +246,111 @@ impl DetailsPaneView {
         repo_id: RepoId,
         push_after_commit: bool,
         shelve: Option<gitcomet_state::model::SubmoduleShelve>,
+        window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         self.active_repo_id() == Some(repo_id)
-            && self.dispatch_commit(push_after_commit, shelve, cx)
+            && self.request_commit(push_after_commit, shelve, window, cx)
     }
 
-    fn dispatch_commit(
+    fn commit_submission(
+        &self,
+        push_after_commit: bool,
+        shelve: Option<gitcomet_state::model::SubmoduleShelve>,
+        cx: &gpui::App,
+    ) -> Option<CommitSubmission> {
+        let repo_id = self.active_repo_id()?;
+        let message = self.commit_message_editor.read(cx).text(cx);
+        if !self.can_submit_commit(&message) {
+            return None;
+        }
+        let options = self.commit_options(push_after_commit);
+        let parent_message = self.parent_message_for(repo_id, options.amend, cx);
+        let linked = parent_message.is_some();
+        let mut submission =
+            options.submission(repo_id, message.trim().to_owned(), shelve, parent_message);
+        if push_after_commit {
+            submission.request.push_plan = Some(Arc::new(CommitPushPlan::capture(
+                &self.state,
+                repo_id,
+                linked,
+            )?));
+        }
+        Some(submission)
+    }
+
+    fn request_commit(
         &mut self,
         push_after_commit: bool,
         shelve: Option<gitcomet_state::model::SubmoduleShelve>,
+        window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let Some(repo_id) = self.active_repo_id() else {
+        let Some(submission) = self.commit_submission(push_after_commit, shelve, cx) else {
             return false;
         };
-        let message = self.commit_message_editor.read(cx).text(cx);
-        let options = self.commit_options(push_after_commit);
-        if !self.can_submit_commit(&message) {
+        if push_after_commit && !submission.matches_repository(&self.store.snapshot()) {
+            let pane = cx.entity();
+            cx.defer(move |cx| {
+                pane.update(cx, |pane, cx| {
+                    pane.push_toast(
+                        components::ToastKind::Warning,
+                        "The branch or destination changed. Review Commit & Push and try again.",
+                        cx,
+                    );
+                });
+            });
             return false;
         }
+        if submission.needs_confirmation() {
+            self.open_popover_centered(
+                PopoverKind::DefaultBranchPushConfirm {
+                    repo_id: submission.repo_id,
+                    prompt: Arc::new(DefaultBranchPushPrompt::Commit(submission)),
+                },
+                window,
+                cx,
+            );
+            return false;
+        }
+        self.dispatch_commit(submission, cx);
+        true
+    }
 
-        let parent_message = self.parent_message_for(repo_id, options.amend, cx);
+    pub(in crate::view) fn confirm_commit_push(
+        &mut self,
+        submission: &CommitSubmission,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if self
+            .commit_submission(true, submission.shelve.clone(), cx)
+            .as_ref()
+            != Some(submission)
+            || !submission.matches_repository(&self.store.snapshot())
+        {
+            return false;
+        }
+        let mut submission = submission.clone();
+        let Some(plan) = &mut submission.request.push_plan else {
+            return false;
+        };
+        Arc::make_mut(plan).confirm();
+        self.dispatch_commit(submission, cx);
+        true
+    }
+
+    fn dispatch_commit(&mut self, submission: CommitSubmission, cx: &mut gpui::Context<Self>) {
+        let repo_id = submission.repo_id;
         let mut pending = PendingCommit::new(
             &self.state,
             repo_id,
-            options.amend,
-            message.trim().to_string().into(),
+            submission.request.amend,
+            submission.request.message.clone().into(),
         );
-        pending.parent_message = parent_message.clone().map(SharedString::from);
+        pending.parent_message = submission.parent_message.clone().map(SharedString::from);
         self.pending_commits.insert(repo_id, pending);
-        self.store.dispatch(options.msg(
-            repo_id,
-            message.trim().to_string(),
-            shelve,
-            parent_message,
-        ));
+        self.store.dispatch(submission.into_message());
         cx.notify();
-        true
     }
 
     fn commit_options(&self, push_after: bool) -> CommitOptions {

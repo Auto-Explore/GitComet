@@ -29,6 +29,7 @@ fn network_and_history_commands_have_specific_context() {
     assert_eq!(
         repo_command_context(&RepoCommandKind::PushAfterCommit {
             target: SafePushAfterCommitTarget {
+                guard: Default::default(),
                 remote: "origin".to_string(),
                 branch: "main".to_string(),
                 local_branch: "feature/hooks".to_string(),
@@ -43,6 +44,7 @@ fn network_and_history_commands_have_specific_context() {
     assert_eq!(
         repo_command_context(&RepoCommandKind::PushAfterCommit {
             target: SafePushAfterCommitTarget {
+                guard: Default::default(),
                 remote: "origin".to_string(),
                 branch: "main".to_string(),
                 local_branch: "feature/hooks".to_string(),
