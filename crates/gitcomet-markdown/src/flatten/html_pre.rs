@@ -2,6 +2,8 @@ use super::*;
 
 pub(super) struct PendingHtmlPre {
     block: HtmlBlockBuffer,
+    opening: HtmlTagScanner,
+    body_start: Option<usize>,
     scanned: usize,
 }
 
@@ -51,32 +53,47 @@ impl Flattener<'_> {
         let start = self.pending_html_pre.as_ref()?.block.lines.last()?.1.end;
         if end > start {
             let block = self.source_buffer(start..end);
-            self.read_html_pre(&block)?;
+            self.read_html_pre(block)?;
         }
         Some(())
     }
 
-    pub(super) fn read_html_pre(&mut self, block: &HtmlBlockBuffer) -> Option<()> {
+    pub(super) fn read_html_pre(&mut self, block: HtmlBlockBuffer) -> Option<()> {
         let mut pending = if let Some(mut pending) = self.pending_html_pre.take() {
-            pending.block.append(block);
+            pending.block.append(&block);
             pending
         } else {
             self.split_row_at(block.source_range(0..0).start)?;
             PendingHtmlPre {
-                block: block.slice(0..block.text.len()),
+                block,
+                opening: HtmlTagScanner::default(),
+                body_start: None,
                 scanned: 0,
             }
         };
-        let Some(closing) = pre_end(&pending.block.text, pending.scanned) else {
-            pending.scanned = pending
-                .block
-                .text
-                .floor_char_boundary(pending.block.text.len().saturating_sub("</pre>".len()));
+        // A quoted `</pre>` can end a Markdown event before the opening tag
+        // is complete. Resume inside that tag until its actual end.
+        let text = &pending.block.text;
+        let body_start = if let Some(start) = pending.body_start {
+            start
+        } else {
+            let Some(end) = pending.opening.scan(&text[pending.scanned..]) else {
+                pending.scanned = text.len();
+                self.pending_html_pre = Some(pending);
+                return Some(());
+            };
+            pending.scanned += end;
+            pending.body_start = Some(pending.scanned);
+            pending.scanned
+        };
+        let Some(closing) = pre_end(text, pending.scanned) else {
+            let tail = text.floor_char_boundary(text.len().saturating_sub("</pre>".len()));
+            pending.scanned = pending.scanned.max(tail);
             self.pending_html_pre = Some(pending);
             return Some(());
         };
         let block = &pending.block;
-        self.emit_html_pre(block, closing.start)?;
+        self.emit_html_pre(block, body_start..closing.start)?;
         if closing.end < block.text.len() {
             self.read_html_block(&block.slice(closing.end..block.text.len()))?;
         }
@@ -85,16 +102,13 @@ impl Flattener<'_> {
 
     pub(super) fn finish_pending_html_pre(&mut self) -> Option<()> {
         if let Some(pending) = self.pending_html_pre.take() {
-            self.emit_html_pre(&pending.block, pending.block.text.len())?;
+            let end = pending.block.text.len();
+            self.emit_html_pre(&pending.block, pending.body_start.unwrap_or(end)..end)?;
         }
         Some(())
     }
 
-    fn emit_html_pre(&mut self, block: &HtmlBlockBuffer, end: usize) -> Option<()> {
-        let Some(HtmlToken::Tag(open)) = html_tokens(&block.text).next() else {
-            return Some(());
-        };
-        let mut body = open.end..end;
+    fn emit_html_pre(&mut self, block: &HtmlBlockBuffer, mut body: Range<usize>) -> Option<()> {
         let mut language = None;
         let mut raw = &block.text[body.clone()];
         let after_whitespace = raw.trim_ascii_start();
