@@ -453,6 +453,88 @@ fn config_language_paths_resolve() {
     }
 }
 
+#[test]
+fn rattle_files_and_fences_highlight_contracts_and_proofs() {
+    use SyntaxTokenKind as K;
+    assert_eq!(
+        diff_syntax_language_for_path("src/counter.rt"),
+        Some(DiffSyntaxLanguage::Rattle)
+    );
+    let lines = [
+        "```rattle",
+        "fn inc(n: u32) -> u32",
+        "    requires { n < 100 }",
+        "    ensures sum { result ≡ n + 1 }",
+        "{",
+        "    prove! { n < 101 };",
+        "    let level = n + 1;",
+        "    level",
+        "}",
+        "```",
+    ];
+    let doc = prepare_markdown_document(&lines);
+    for (row, fragment, kind) in [
+        (1, "inc", K::Function),
+        (1, "u32", K::TypeBuiltin),
+        (2, "requires", K::Keyword),
+        (3, "ensures", K::Keyword),
+        (3, "sum", K::Label),
+        (3, "result ≡ n + 1", K::StringSpecial),
+        (5, "prove", K::FunctionSpecial),
+        (6, "level", K::Variable),
+        (6, "1", K::Number),
+    ] {
+        assert_eq!(
+            token_kinds_for_line_fragment(doc, row, lines[row], fragment),
+            [kind],
+            "{fragment}"
+        );
+    }
+}
+
+#[test]
+fn rattle_patch_lines_recognize_contracts_without_the_signature() {
+    use SyntaxTokenKind as K;
+    for (line, keyword, proof) in [
+        ("    requires*{ x > 0 }", "requires", "x > 0"),
+        (
+            "    ensures sum { result ≡ x + 1 }",
+            "ensures",
+            "result ≡ x + 1",
+        ),
+        ("    total_if { True }", "total_if", "True"),
+        ("    for \"value\" { x > 0 }", "for", "x > 0"),
+    ] {
+        let tokens = syntax_tokens_for_line(line, DiffSyntaxLanguage::Rattle, DiffSyntaxMode::Auto);
+        assert!(has_token_kind_and_text(line, &tokens, K::Keyword, keyword));
+        assert!(has_token_kind_and_text(
+            line,
+            &tokens,
+            K::StringSpecial,
+            proof
+        ));
+        assert_token_ranges_are_utf8_safe(line, &tokens);
+    }
+
+    let line = "    ensures post {";
+    let tokens = syntax_tokens_for_line(line, DiffSyntaxLanguage::Rattle, DiffSyntaxMode::Auto);
+    assert!(has_token_kind_and_text(
+        line,
+        &tokens,
+        K::Keyword,
+        "ensures"
+    ));
+}
+
+#[test]
+fn rattle_fallback_finds_contract_keywords_after_lifetimes_and_skips_comments() {
+    let line = "fn read<'a>(s: &'a str) requires { ok s } // ensures";
+    assert_eq!(
+        heuristic_keywords(line, DiffSyntaxLanguage::Rattle),
+        ["fn", "requires"]
+    );
+}
+
 /// The three `#lua-match?` patterns in tree-sitter-zig's own query, which the
 /// engine never evaluates, so each applied to everything it was meant to
 /// filter.

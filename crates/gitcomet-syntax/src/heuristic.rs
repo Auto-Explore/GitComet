@@ -349,7 +349,8 @@ pub(super) fn heuristic_comment_config(language: DiffSyntaxLanguage) -> Heuristi
         // block comments and the tree-sitter path handles the rest.
         // CIL takes C's comment syntax, being an assembly language written by a
         // C-family toolchain rather than by hand.
-        DiffSyntaxLanguage::Cil => {
+        // The fallback does not track nested Rust or Rattle block comments.
+        DiffSyntaxLanguage::Cil | DiffSyntaxLanguage::Rust | DiffSyntaxLanguage::Rattle => {
             HeuristicCommentConfig::line_block("//", HEURISTIC_C_BLOCK_COMMENT)
         }
         DiffSyntaxLanguage::Assembly => {
@@ -386,8 +387,7 @@ pub(super) fn heuristic_comment_config(language: DiffSyntaxLanguage) -> Heuristi
             HeuristicCommentConfig::hash_block(HEURISTIC_POWERSHELL_BLOCK_COMMENT)
         }
         DiffSyntaxLanguage::Sql => HeuristicCommentConfig::line_block("--", HEURISTIC_C_BLOCK_COMMENT),
-        DiffSyntaxLanguage::Rust
-        | DiffSyntaxLanguage::JavaScript
+        DiffSyntaxLanguage::JavaScript
         | DiffSyntaxLanguage::TypeScript
         | DiffSyntaxLanguage::Tsx
         | DiffSyntaxLanguage::Go
@@ -1152,7 +1152,7 @@ pub(super) fn heuristic_single_quote_role(language: DiffSyntaxLanguage) -> Heuri
         | DiffSyntaxLanguage::Vue
         | DiffSyntaxLanguage::Svelte
         | DiffSyntaxLanguage::Jinja => HeuristicSingleQuote::ValuePositionOnly,
-        DiffSyntaxLanguage::Rust | DiffSyntaxLanguage::FSharp => {
+        DiffSyntaxLanguage::Rust | DiffSyntaxLanguage::Rattle | DiffSyntaxLanguage::FSharp => {
             HeuristicSingleQuote::CharLiteralOnly
         }
         _ => HeuristicSingleQuote::String,

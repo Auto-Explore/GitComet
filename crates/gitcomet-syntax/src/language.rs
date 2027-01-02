@@ -117,6 +117,7 @@ language_registry! {
     // is what we want -- both are assembly. `.asm` covers the MASM/NASM side.
     DiffSyntaxLanguage::Assembly => ["asm", "s", "nasm", "assembly"],
     DiffSyntaxLanguage::Rust => ["rs", "rust"],
+    DiffSyntaxLanguage::Rattle => ["rt", "rattle"],
     DiffSyntaxLanguage::Python => ["py", "python", "pyi", "mpy"],
     // `.json5` is JavaScript, not JSON. Its additions over JSON -- comments,
     // unquoted keys, single quotes, trailing commas -- are all ordinary
@@ -668,10 +669,8 @@ pub(super) fn tree_sitter_grammar(
             tree_sitter_asm::LANGUAGE.into(),
             TreesitterQueryAsset::highlights(ASM_HIGHLIGHTS_QUERY),
         )),
-        DiffSyntaxLanguage::Rust => Some((
-            tree_sitter_rust::LANGUAGE.into(),
-            TreesitterQueryAsset::with_injections(RUST_HIGHLIGHTS_QUERY, RUST_INJECTIONS_QUERY),
-        )),
+        DiffSyntaxLanguage::Rust => Some((tree_sitter_rust::LANGUAGE.into(), RUST_QUERIES)),
+        DiffSyntaxLanguage::Rattle => Some((tree_sitter_rattle::LANGUAGE.into(), RATTLE_QUERIES)),
         DiffSyntaxLanguage::Python => Some((
             tree_sitter_python_orchard::LANGUAGE.into(),
             TreesitterQueryAsset::highlights(PYTHON_HIGHLIGHTS_QUERY),
@@ -1046,6 +1045,7 @@ pub(super) fn tree_sitter_highlight_spec(
         DiffSyntaxLanguage::Solidity => highlight_spec_entry!(Solidity),
         DiffSyntaxLanguage::Assembly => highlight_spec_entry!(Assembly),
         DiffSyntaxLanguage::Rust => highlight_spec_entry!(Rust),
+        DiffSyntaxLanguage::Rattle => highlight_spec_entry!(Rattle),
         DiffSyntaxLanguage::Python => highlight_spec_entry!(Python),
         DiffSyntaxLanguage::Go => highlight_spec_entry!(Go),
         DiffSyntaxLanguage::GoMod => highlight_spec_entry!(GoMod),

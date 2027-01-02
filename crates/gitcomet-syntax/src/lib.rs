@@ -127,7 +127,14 @@ const NIX_HIGHLIGHTS_QUERY: &str = include_str!("queries/nix_highlights.scm");
 const NIX_INJECTIONS_QUERY: &str = include_str!("queries/nix_injections.scm");
 const RUBY_HIGHLIGHTS_QUERY: &str = include_str!("queries/ruby_highlights.scm");
 const RUST_HIGHLIGHTS_QUERY: &str = include_str!("queries/rust_highlights.scm");
-const RUST_INJECTIONS_QUERY: &str = include_str!("queries/rust_injections.scm");
+const RUST_QUERIES: TreesitterQueryAsset = TreesitterQueryAsset::with_injections(
+    RUST_HIGHLIGHTS_QUERY,
+    include_str!("queries/rust_injections.scm"),
+);
+const RATTLE_QUERIES: TreesitterQueryAsset = TreesitterQueryAsset::with_supplement(
+    RUST_HIGHLIGHTS_QUERY,
+    include_str!("queries/rattle_supplement.scm"),
+);
 const YAML_HIGHLIGHTS_QUERY: &str = include_str!("queries/yaml_highlights.scm");
 const YAML_INJECTIONS_QUERY: &str = include_str!("queries/yaml_injections.scm");
 const XML_HIGHLIGHTS_QUERY: &str = tree_sitter_xml::XML_HIGHLIGHT_QUERY;
@@ -454,6 +461,7 @@ pub enum DiffSyntaxLanguage {
     /// `.janet`, `.jdn`.
     Janet,
     Rust,
+    Rattle,
     Python,
     JavaScript,
     Jsdoc,

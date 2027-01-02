@@ -77,7 +77,7 @@ const FILE_SUFFIXES_BY_ICON_KEY: &[(&str, &[&str])] = &[
     ("bun", &["lockb"]),
     ("c", &["c", "h"]),
     ("cairo", &["cairo"]),
-    ("code", &["handlebars", "metadata", "rkt", "scm"]),
+    ("code", &["handlebars", "metadata", "rkt", "rt", "scm"]),
     ("coffeescript", &["coffee"]),
     (
         "cpp",
@@ -688,6 +688,7 @@ mod tests {
         for name in [
             "src/core.clj",
             "src/core.cljs",
+            "src/main.rt",
             "deps.edn",
             "contracts/Token.sol",
             "src/Program.cs",

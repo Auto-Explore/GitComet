@@ -3,6 +3,49 @@
 
 use super::*;
 
+fn is_rust_keyword(ident: &str) -> bool {
+    matches!(
+        ident,
+        "as" | "async"
+            | "await"
+            | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "dyn"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
+            | "return"
+            | "Self"
+            | "self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+    )
+}
+
 pub(super) fn is_keyword(language: DiffSyntaxLanguage, ident: &str) -> bool {
     // NOTE: This is a heuristic fallback when we don't want to use tree-sitter for a line.
     match language {
@@ -1173,46 +1216,11 @@ pub(super) fn is_keyword(language: DiffSyntaxLanguage, ident: &str) -> bool {
                 | "false"
                 | "null"
         ),
-        DiffSyntaxLanguage::Rust => matches!(
-            ident,
-            "as" | "async"
-                | "await"
-                | "break"
-                | "const"
-                | "continue"
-                | "crate"
-                | "dyn"
-                | "else"
-                | "enum"
-                | "extern"
-                | "false"
-                | "fn"
-                | "for"
-                | "if"
-                | "impl"
-                | "in"
-                | "let"
-                | "loop"
-                | "match"
-                | "mod"
-                | "move"
-                | "mut"
-                | "pub"
-                | "ref"
-                | "return"
-                | "Self"
-                | "self"
-                | "static"
-                | "struct"
-                | "super"
-                | "trait"
-                | "true"
-                | "type"
-                | "unsafe"
-                | "use"
-                | "where"
-                | "while"
-        ),
+        DiffSyntaxLanguage::Rattle => {
+            is_rust_keyword(ident)
+                || matches!(ident, "do" | "ensures" | "final" | "ghost" | "requires")
+        }
+        DiffSyntaxLanguage::Rust => is_rust_keyword(ident),
         DiffSyntaxLanguage::Python => matches!(
             ident,
             "and"
