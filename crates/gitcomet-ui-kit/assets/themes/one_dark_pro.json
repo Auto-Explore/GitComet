@@ -145,53 +145,54 @@
           "indent_guide": {
             "hex": "#ffffffff",
             "alpha": 0.07
-          }
+          },
+          "diff_filler_background": "#2c3038ff",
+          "diff_filler_hatch": "#3b3f48ff"
         },
         "diff": {
           "added": {
             "foreground": "#9ec97fff",
-            "background": {
-              "hex": "#9ec97fff",
-              "alpha": 0.15
-            },
-            "word_background": {
-              "hex": "#9ec97fff",
-              "alpha": 0.22
-            },
-            "focused_background": {
-              "hex": "#9ec97fff",
-              "alpha": 0.2
-            }
+            "background": "#31393aff",
+            "gutter_background": "#3d4842ff",
+            "word_background": "#435046ff",
+            "focused_background": "#37403eff"
           },
           "removed": {
             "foreground": "#ffa3abff",
-            "background": {
-              "hex": "#ffa3abff",
-              "alpha": 0.15
-            },
-            "word_background": {
-              "hex": "#ffa3abff",
-              "alpha": 0.22
-            },
-            "focused_background": {
-              "hex": "#ffa3abff",
-              "alpha": 0.2
-            }
+            "background": "#39363eff",
+            "gutter_background": "#4f4149ff",
+            "word_background": "#58474fff",
+            "focused_background": "#443b43ff"
           },
           "modified": {
             "foreground": "#eab27dff",
-            "background": {
-              "hex": "#eab27dff",
-              "alpha": 0.15
-            },
-            "word_background": {
-              "hex": "#eab27dff",
-              "alpha": 0.22
-            },
-            "focused_background": {
-              "hex": "#eab27dff",
-              "alpha": 0.2
-            }
+            "background": "#38373aff",
+            "gutter_background": "#4b4441ff",
+            "word_background": "#534b44ff",
+            "focused_background": "#413d3dff"
+          }
+        },
+        "diff_orange_blue": {
+          "added": {
+            "foreground": "#8cb8ffff",
+            "background": "#2c3749ff",
+            "gutter_background": "#2e456bff",
+            "word_background": "#284679ff",
+            "focused_background": "#2d3e5aff"
+          },
+          "removed": {
+            "foreground": "#ffb667ff",
+            "background": "#40362aff",
+            "gutter_background": "#56432eff",
+            "word_background": "#5e4119ff",
+            "focused_background": "#483929ff"
+          },
+          "modified": {
+            "foreground": "#f199c3ff",
+            "background": "#3d3438ff",
+            "gutter_background": "#503f47ff",
+            "word_background": "#5b434fff",
+            "focused_background": "#473940ff"
           }
         },
         "tooltip": {

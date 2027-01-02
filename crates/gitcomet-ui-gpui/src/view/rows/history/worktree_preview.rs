@@ -55,8 +55,6 @@ pub(in crate::view) fn worktree_preview_streamed_spec(
             query_options,
             query_matcher,
             query_emphasis,
-            word_ranges: Arc::from([]),
-            word_kind: None,
             syntax,
         }
     })
@@ -210,16 +208,13 @@ impl DiffRenderer {
                             theme,
                             &highlight_palette,
                             PreparedDiffTextBuildRequest {
-                                build: DiffTextBuildRequest {
-                                    text: line,
-                                    word_ranges: &[],
-                                    query: "",
-                                    syntax: DiffSyntaxConfig {
+                                build: DiffTextBuildRequest::unmarked(
+                                    line,
+                                    DiffSyntaxConfig {
                                         language,
                                         mode: syntax_mode,
                                     },
-                                    word_kind: None,
-                                },
+                                ),
                                 prepared_line: PreparedDiffSyntaxLine {
                                     document: syntax_document,
                                     line_ix: ix,

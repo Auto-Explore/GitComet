@@ -1,5 +1,6 @@
 use super::*;
 use crate::view::panes::diff::diff_search::DiffSearchMatcher;
+use gpui::HighlightStyle;
 
 #[test]
 fn crlf_paint_payload_clips_highlights_and_keeps_revealed_source() {
@@ -270,8 +271,6 @@ fn streamed_query_spec(
         query_matcher: (!query.is_empty())
             .then(|| Arc::new(DiffSearchMatcher::new(query, query_options))),
         query_emphasis: DiffSearchMatchEmphasis::Other,
-        word_ranges: Arc::from(Vec::<Range<usize>>::new()),
-        word_kind: None,
         syntax: StreamedDiffTextSyntaxSource::None,
     }
 }
@@ -364,36 +363,6 @@ fn diff_text_paint_payload_keeps_streamed_whitespace_rows_unmaterialized() {
     assert!(payload.highlights.is_empty());
     assert_ne!(payload.text_hash, 0);
     assert!(payload.offset_map.is_none());
-}
-
-#[test]
-fn streamed_word_highlights_come_from_the_diff_palettes_own_token() {
-    use crate::theme::DiffColorKind;
-
-    let mut spec = streamed_query_spec("foo bar baz", "", DiffSearchOptions::default());
-    spec.word_ranges = Arc::from([0..3, 8..11]);
-    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
-        let modified = theme.colors.diff.modified;
-        for (kind, set, foreground) in [
-            (DiffColorKind::Added, theme.colors.diff.added, None),
-            (DiffColorKind::Removed, theme.colors.diff.removed, None),
-            (
-                DiffColorKind::Modified,
-                modified,
-                (!theme.is_dark).then_some(modified.foreground),
-            ),
-        ] {
-            spec.word_kind = Some(kind);
-            let (styled, _, _) = build_streamed_diff_slice_styled_text(4, theme, &spec, &(4..11));
-            assert_eq!(highlight_ranges(&styled), vec![4..7]);
-            let style = &styled.highlights[0].1;
-            assert_eq!(
-                style.background_color,
-                Some(set.word_background.into_color())
-            );
-            assert_eq!(style.color, foreground.map(IntoColor::into_color));
-        }
-    }
 }
 
 #[test]

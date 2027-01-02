@@ -201,6 +201,14 @@ The diff viewer and merge tool cog menus and the command palette's
 **Toggle Italic Comments** all change the same setting.
 Changes apply immediately across open windows and are saved across restarts.
 
+## Diff colors
+
+**Global Settings → Diff → Diff colors** chooses the colors that mark removed
+and added lines. **Red and green** is the default. **Orange and blue** marks
+removed lines in orange and added lines in blue, for readers who cannot tell
+red from green. The choice applies to every theme.
+Changes apply immediately across open windows and are saved across restarts.
+
 ## Git log graph
 
 **Global Settings → Git Log → Show graph gradient** controls the lane-colored fade beside

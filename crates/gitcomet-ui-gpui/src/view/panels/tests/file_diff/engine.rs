@@ -149,7 +149,7 @@ fn assert_formatting_only_collapsed_diff_notice(
     cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);
         assert_eq!(pane.diff_engine_override(), Some(DiffEngine::LineByLine));
-        assert_eq!(pane.diff_whitespace_mode, DiffWhitespaceMode::Show);
+        assert_eq!(pane.diff_comparison.whitespace, DiffWhitespaceMode::Show);
     });
     assert!(cx.debug_bounds("difftastic_text_only_canvas").is_none());
 }
@@ -244,7 +244,7 @@ fn leaving_show_line_changes_restores_the_whitespace_mode(cx: &mut gpui::TestApp
         cx.update(|_window, app| {
             let pane = view.read(app).diff_renderer.read(app);
             assert_eq!(pane.diff_engine_override(), Some(DiffEngine::LineByLine));
-            assert_eq!(pane.diff_whitespace_mode, DiffWhitespaceMode::Show);
+            assert_eq!(pane.diff_comparison.whitespace, DiffWhitespaceMode::Show);
         });
         if leave_by_closing {
             close_viewer(cx, &view, repo_id);
@@ -265,7 +265,7 @@ fn leaving_show_line_changes_restores_the_whitespace_mode(cx: &mut gpui::TestApp
                 "closing={leave_by_closing}"
             );
             assert_eq!(
-                pane.diff_whitespace_mode,
+                pane.diff_comparison.whitespace,
                 DiffWhitespaceMode::Ignore,
                 "closing={leave_by_closing}"
             );
@@ -385,7 +385,7 @@ fn a_whitespace_mode_picked_during_line_changes_outlives_them(cx: &mut gpui::Tes
             pane.show_line_changes(cx);
             pane.set_diff_whitespace_mode_and_persist(DiffWhitespaceMode::Show, cx);
             pane.set_diff_engine_override(None, cx);
-            assert_eq!(pane.diff_whitespace_mode, DiffWhitespaceMode::Show);
+            assert_eq!(pane.diff_comparison.whitespace, DiffWhitespaceMode::Show);
         });
     });
 }

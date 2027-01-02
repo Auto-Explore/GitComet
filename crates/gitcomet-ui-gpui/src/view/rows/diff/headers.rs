@@ -434,11 +434,12 @@ impl DiffHeaders {
         let scale =
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics);
         let gutter_w = match region {
-            DiffTextRegion::Inline => diff_canvas::diff_inline_text_start(scale),
+            DiffTextRegion::Inline => diff_canvas::LineNumberCells::Both,
             DiffTextRegion::SplitLeft | DiffTextRegion::SplitRight => {
-                diff_canvas::diff_single_column_text_start(scale)
+                diff_canvas::LineNumberCells::One
             }
-        };
+        }
+        .text_start(scale);
         let trailing_pad = diff_canvas::diff_row_horizontal_padding(ui_scale_percent);
         let (row_bg, text_color) = collapsed_hunk_header_colors(theme, selected);
         let on_right_click = cx.listener(move |this, e: &MouseDownEvent, window, cx| {

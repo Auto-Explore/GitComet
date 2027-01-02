@@ -6,9 +6,9 @@
 
 use super::{
     ConflictResolverViewMode, ContextMenuAction, ContextMenuModel, DiffArea, DiffRenderer,
-    InteractiveRebaseAction, Msg, PopoverAnchor, PopoverHost, PopoverKind, PushRequest, Window,
-    add_repo_menu, app_menu, branch_group, components, context_menu_entry_action_at, push_request,
-    repo_picker, resolve_checkout_file_path, session,
+    DiffViewOption, InteractiveRebaseAction, Msg, PopoverAnchor, PopoverHost, PopoverKind,
+    PushRequest, Window, add_repo_menu, app_menu, branch_group, components,
+    context_menu_entry_action_at, push_request, repo_picker, resolve_checkout_file_path, session,
 };
 use crate::view::WorktreePopoverKind;
 use crate::view::external_diff::Snapshots;
@@ -24,21 +24,6 @@ use gitcomet_state::msg::FetchMsg;
 /// Every remote tag into a local tag of the same name; unforced, so a tag that
 /// differs locally is reported, never moved.
 const TAGS_REFSPEC: &str = "refs/tags/*:refs/tags/*";
-
-impl ContextMenuAction {
-    fn keeps_diff_menu_open(&self) -> bool {
-        matches!(
-            self,
-            Self::SetDiffWhitespaceMode { .. }
-                | Self::SetDiffCaseMode { .. }
-                | Self::SetDiffRevealWhitespaceChars { .. }
-                | Self::SetDiffWordWrap { .. }
-                | Self::SetDiffShowLineNumbers { .. }
-                | Self::SetShowMarkerMap { .. }
-                | Self::SetItalicComments { .. }
-        )
-    }
-}
 
 impl PopoverHost {
     /// Previews leaving bare mode and asks to confirm it.
@@ -150,6 +135,37 @@ impl PopoverHost {
         cx.defer(move |cx| renderer.update(cx, update));
     }
 
+    fn set_diff_view_option(&self, option: DiffViewOption, cx: &mut gpui::Context<Self>) {
+        match option {
+            DiffViewOption::MarkerMap(enabled) => {
+                crate::view::preference_sync::set_show_marker_map(enabled, cx);
+            }
+            DiffViewOption::ItalicComments(enabled) => {
+                crate::view::preference_sync::update_italic_comments(cx, move |_| enabled);
+            }
+            DiffViewOption::Whitespace(mode) => self.defer_diff_update(cx, move |pane, cx| {
+                pane.set_diff_whitespace_mode_and_persist(mode, cx);
+            }),
+            DiffViewOption::Case(mode) => self.defer_diff_update(cx, move |pane, cx| {
+                pane.set_diff_case_mode_and_persist(mode, cx);
+            }),
+            DiffViewOption::RevealWhitespace(enabled) => {
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_reveal_whitespace_chars_and_persist(enabled, cx);
+                })
+            }
+            DiffViewOption::WordWrap(enabled) => self.defer_diff_update(cx, move |pane, cx| {
+                pane.set_diff_word_wrap_and_persist(enabled, cx);
+            }),
+            DiffViewOption::LineNumbers(enabled) => self.defer_diff_update(cx, move |pane, cx| {
+                pane.set_diff_show_line_numbers_and_persist(enabled, cx);
+            }),
+            DiffViewOption::Lens(enabled) => self.defer_diff_update(cx, move |pane, cx| {
+                pane.set_diff_lens_and_persist(enabled, cx);
+            }),
+        }
+    }
+
     fn open_from_menu(
         &mut self,
         kind: PopoverKind,
@@ -178,7 +194,8 @@ impl PopoverHost {
             self.explain_unavailable(reason, cx);
             return;
         }
-        let mut restore_diff_panel_focus_after_action = action.keeps_diff_menu_open();
+        let mut restore_diff_panel_focus_after_action =
+            matches!(action, ContextMenuAction::SetDiffViewOption(_));
         let mut close_after_action = !restore_diff_panel_focus_after_action;
         let mut restore_invoker_focus_after_action = true;
         match action {
@@ -863,42 +880,12 @@ impl PopoverHost {
                 let commands = self.primary_diff_renderer.read(cx).commands.clone();
                 commands.defer(DiffCommand::SetPlacement(placement), cx);
             }
-            ContextMenuAction::SetDiffWhitespaceMode { mode } => {
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_whitespace_mode_and_persist(mode, cx);
-                });
-            }
-            ContextMenuAction::SetDiffCaseMode { mode } => {
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_case_mode_and_persist(mode, cx);
-                });
-            }
+            ContextMenuAction::SetDiffViewOption(option) => self.set_diff_view_option(option, cx),
             ContextMenuAction::SetDiffEngineOverride { engine } => {
                 restore_diff_panel_focus_after_action = true;
                 self.defer_diff_update(cx, move |pane, cx| {
                     pane.set_diff_engine_override(engine, cx);
                 });
-            }
-            ContextMenuAction::SetDiffRevealWhitespaceChars { enabled } => {
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_reveal_whitespace_chars_and_persist(enabled, cx);
-                });
-            }
-            ContextMenuAction::SetDiffWordWrap { enabled } => {
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_word_wrap_and_persist(enabled, cx);
-                });
-            }
-            ContextMenuAction::SetDiffShowLineNumbers { enabled } => {
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_show_line_numbers_and_persist(enabled, cx);
-                });
-            }
-            ContextMenuAction::SetShowMarkerMap { enabled } => {
-                crate::view::preference_sync::set_show_marker_map(enabled, cx);
-            }
-            ContextMenuAction::SetItalicComments { enabled } => {
-                crate::view::preference_sync::update_italic_comments(cx, move |_| enabled);
             }
             ContextMenuAction::SetExplorerVisibility {
                 repo_id,

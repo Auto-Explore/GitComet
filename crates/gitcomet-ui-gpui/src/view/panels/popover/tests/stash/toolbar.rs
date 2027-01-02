@@ -7,16 +7,11 @@ use crate::view::DiffContentMode;
 use gpui::{Entity, VisualTestContext};
 use std::fs;
 
-fn choose(
+fn entry_selector(
     view: &Entity<GitCometView>,
     cx: &mut VisualTestContext,
-    menu: &'static str,
     entry: &str,
-) {
-    if cx.debug_bounds("picker_row_menu").is_none() {
-        click_debug_selector(cx, menu);
-        refresh_and_draw(cx);
-    }
+) -> &'static str {
     let index = cx.update(|_, app| {
         view.read(app).popover_host.clone().update(app, |host, cx| {
             let model = host
@@ -30,7 +25,21 @@ fn choose(
             )).unwrap_or_else(|| panic!("missing {entry} in {:?}", model.entry_labels()))
         })
     });
-    click_debug_selector(cx, format!("picker_row_action_{index}").leak());
+    format!("picker_row_action_{index}").leak()
+}
+
+fn choose(
+    view: &Entity<GitCometView>,
+    cx: &mut VisualTestContext,
+    menu: &'static str,
+    entry: &str,
+) {
+    if cx.debug_bounds("picker_row_menu").is_none() {
+        click_debug_selector(cx, menu);
+        refresh_and_draw(cx);
+    }
+    let selector = entry_selector(view, cx, entry);
+    click_debug_selector(cx, selector);
     refresh_and_draw(cx);
 }
 
@@ -43,11 +52,9 @@ fn stash_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::TestAppCon
     wait_for_stash_control(cx, "stash_patch_7");
     let preview =
         cx.update(|window, app| view.read(app).diff_shortcut_target(window, app).unwrap());
-    crate::view::test_support::assert_diff_menu_over_copy_notice(
-        cx,
-        &preview,
-        "picker_row_action_16",
-    );
+    crate::view::test_support::assert_diff_menu_over_copy_notice(cx, &preview, |cx| {
+        entry_selector(&view, cx, "Difftastic")
+    });
     cx.update(|_, app| {
         assert_eq!(
             preview.read(app).diff_engine_override(),
@@ -124,8 +131,8 @@ fn stash_diff_actions_are_local_to_the_draft_and_follow_the_file_selection(
                 ),
                 (!initial.0, !initial.1, !initial.2)
             );
-            assert_ne!(pane.diff_comparison().case, Default::default());
-            assert_ne!(pane.diff_comparison().whitespace, Default::default());
+            assert_ne!(pane.diff_comparison.case, Default::default());
+            assert_ne!(pane.diff_comparison.whitespace, Default::default());
         });
     }
 }

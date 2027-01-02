@@ -606,6 +606,17 @@ pub(super) fn terminate_process_tree_and_wait(
     }
 }
 
+/// Give each signal its own grace period, polling immediately and then at
+/// 10 ms intervals while the group is still present.
+#[cfg(unix)]
+fn poll_process_group(mut still_present: impl FnMut() -> io::Result<bool>) -> io::Result<()> {
+    let deadline = Instant::now() + GIT_PROCESS_TERMINATE_GRACE;
+    while still_present()? && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
 /// Ends the process group that `child` leads: with TERM, and with KILL once
 /// `has_live_member` finds none or the grace period is over. KILL also ends a
 /// member that `has_live_member` could not see: a program that was started
@@ -622,28 +633,22 @@ pub(super) fn terminate_process_group_and_wait(
         return child.wait();
     };
     let _ = kill_process_group(group, Signal::TERM);
-    let deadline = Instant::now() + GIT_PROCESS_TERMINATE_GRACE;
     let mut leader_status = None;
-    loop {
+    poll_process_group(|| {
         if leader_status.is_none() {
             leader_status = child.try_wait()?;
         }
         // The leader can exit before a TERM-resistant hook descendant, so wait
         // for the group and not for its leader.
-        if !has_live_member(group) || Instant::now() >= deadline {
-            break;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
+        Ok(has_live_member(group))
+    })?;
     // Linux signals the whole group at once. macOS can miss a program that a
     // member is just starting, so repeat KILL there until it finds nobody. It
     // finds no zombies, so the leader needs no reaping first.
-    let deadline = Instant::now() + GIT_PROCESS_TERMINATE_GRACE;
-    while kill_process_group(group, Signal::KILL).is_ok()
-        && cfg!(not(target_os = "linux"))
-        && Instant::now() < deadline
-    {
-        thread::sleep(Duration::from_millis(10));
+    if cfg!(target_os = "linux") {
+        let _ = kill_process_group(group, Signal::KILL);
+    } else {
+        poll_process_group(|| Ok(kill_process_group(group, Signal::KILL).is_ok()))?;
     }
     match leader_status {
         Some(status) => Ok(status),

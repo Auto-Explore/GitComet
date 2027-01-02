@@ -126,6 +126,7 @@ pub(super) fn apply_ui_settings(
     apply_setting!(editor_font_family);
     apply_setting!(use_font_ligatures);
     apply_setting!(italic_comments);
+    apply_setting!(diff_palette);
     apply_setting!(date_time_format);
     apply_setting!(timezone);
     apply_setting!(show_timezone);
@@ -155,6 +156,7 @@ pub(super) fn apply_ui_settings(
     apply_setting!(mergetool_show_line_numbers);
     apply_setting!(mergetool_view_three_way);
     apply_setting!(diff_word_wrap);
+    apply_setting!(diff_lens);
     apply_setting!(diff_tab_size);
     apply_setting!(remote_markdown_image_policy);
     apply_setting!(allowed_remote_protocols);

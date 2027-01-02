@@ -128,11 +128,7 @@ pub fn build_file_diff_plan_from_patch(
         return None;
     }
     plan.push_context(old_ix, new_ix, tail);
-    plan.eof_newline = match (old_missing, new_missing) {
-        (true, false) => Some(FileDiffEofNewline::MissingInOld),
-        (false, true) => Some(FileDiffEofNewline::MissingInNew),
-        _ => None,
-    };
+    plan.eof_newline = FileDiffEofNewline::between(!old_missing, !new_missing);
     Some(plan)
 }
 

@@ -4,7 +4,8 @@ use crate::view::markdown_preview;
 use crate::view::perf::{self, ViewPerfSpan};
 use crate::view::rows;
 use gitcomet_core::domain::DiffRowProvider;
-use rustc_hash::FxHasher;
+use rustc_hash::{FxBuildHasher, FxHasher};
+use std::hash::BuildHasher;
 
 mod file_diff;
 mod image_cache;
@@ -14,10 +15,10 @@ mod shared_file;
 mod word_highlight;
 pub(in crate::view) use shared_file::{PrefetchedFileDiff, SharedFileDiffCache};
 
-pub(in crate::view) use self::file_diff::FileDiffCacheError;
 #[cfg(any(test, feature = "benchmarks"))]
 #[allow(unused_imports)]
 pub(in crate::view) use self::file_diff::build_file_diff_cache_rebuild;
+pub(in crate::view) use self::file_diff::{CompareBlockLines, FileDiffCacheError};
 pub(in crate::view) use self::file_diff::{PagedFileDiffInlineRows, PagedFileDiffRows};
 use self::file_diff::{file_diff_source_len, file_diff_text_signature, line_starts_describe};
 pub(in crate::view) use self::image_cache::render_raster_conflict_preview;
@@ -417,14 +418,13 @@ impl DiffRenderer {
             if let Some(patch_signature) = patch_signature {
                 signature ^= patch_signature.rotate_left(1);
             }
-            signature ^= (self.diff_whitespace_mode.key().len() as u64).rotate_left(7);
-            signature ^= (self.diff_case_mode.key().len() as u64).rotate_left(11);
+            signature ^= FxBuildHasher.hash_one(self.diff_comparison).rotate_left(7);
             signature
         });
         let same_request = self.file_diff_cache_repo_id == Some(repo_id)
             && self.file_diff_cache_target == Some(diff_target.clone())
             && self.file_diff_cache_engine == engine
-            && self.file_diff_cache_comparison == self.diff_comparison();
+            && self.file_diff_cache_comparison == self.diff_comparison;
         // The path is recorded when a build lands, so this also means rows exist.
         let same_repo_and_target =
             same_request && self.file_diff_cache_path.as_ref() == Some(&expected_abs_path);
@@ -449,7 +449,7 @@ impl DiffRenderer {
             } else {
                 self.file_diff_cache_repo_id = Some(repo_id);
                 self.file_diff_cache_rev = diff_file_rev;
-                self.file_diff_cache_comparison = self.diff_comparison();
+                self.file_diff_cache_comparison = self.diff_comparison;
                 self.file_diff_cache_engine = engine;
                 self.file_diff_cache_target = Some(diff_target);
                 self.reset_file_diff_cache_data();
@@ -516,7 +516,7 @@ impl DiffRenderer {
 
         self.file_diff_cache_repo_id = Some(repo_id);
         self.file_diff_cache_rev = diff_file_rev;
-        self.file_diff_cache_comparison = self.diff_comparison();
+        self.file_diff_cache_comparison = self.diff_comparison;
         self.file_diff_cache_engine = engine;
         self.file_diff_cache_target = Some(diff_target);
 
@@ -547,7 +547,7 @@ impl DiffRenderer {
         let seq = self.file_diff_cache_seq;
         self.file_diff_cache_inflight = Some(content_signature);
         self.file_diff_cache_retry_pending = false;
-        let comparison = self.diff_comparison();
+        let comparison = self.diff_comparison;
         let shared_file = self.hosted_decor.as_mut().map(|decor| {
             SharedFileDiffCache::get_or_replace(
                 &mut decor.file_cache,

@@ -8,6 +8,17 @@ pub enum FileDiffEofNewline {
     MissingInNew,
 }
 
+impl FileDiffEofNewline {
+    /// The side that lacks a final newline, when only one side does.
+    pub fn between(old_ends_with_newline: bool, new_ends_with_newline: bool) -> Option<Self> {
+        match (old_ends_with_newline, new_ends_with_newline) {
+            (false, true) => Some(Self::MissingInOld),
+            (true, false) => Some(Self::MissingInNew),
+            (false, false) | (true, true) => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) enum FileDiffLineTextStorage {
     Owned(Arc<str>),

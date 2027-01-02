@@ -52,8 +52,7 @@ impl DiffRenderer {
             focused_mergetool_exit_code,
         } = init;
         Self::register_renderer(&services, cx);
-        let diff_whitespace_mode = preferences.diff.whitespace_mode;
-        let diff_case_mode = preferences.diff.case_mode;
+        let diff_comparison = preferences.diff.comparison();
         let default_tab_size = preferences.diff.tab_size;
         let remote_markdown_image_policy = preferences.security.remote_markdown_images;
         let auto_save_file_edits = preferences.file_editing.auto_save;
@@ -255,13 +254,13 @@ impl DiffRenderer {
             diagram_search_target: None,
             remote_markdown_images: RemoteMarkdownImages::new(remote_markdown_image_policy),
             diff_word_wrap: preferences.diff.word_wrap,
+            diff_lens: crate::view::rows::DiffLensState::new(preferences.diff.lens),
             default_tab_size,
             display_tab_width: usize::from(default_tab_size),
             diff_show_line_numbers: preferences.diff.show_line_numbers,
             diff_scroll_sync: preferences.diff.scroll_sync,
             diff_content_mode: preferences.diff.content_mode,
-            diff_whitespace_mode,
-            diff_case_mode,
+            diff_comparison,
             diff_split_ratio: 0.5,
             diff_split_resize: None,
             diff_split_last_synced_x: [px(0.0); 2],
@@ -363,7 +362,7 @@ impl DiffRenderer {
             file_diff_cache_repo_id: None,
             file_diff_cache_rev: 0,
             file_diff_cache_content_signature: None,
-            file_diff_cache_comparison: preferences.diff.comparison(),
+            file_diff_cache_comparison: diff_comparison,
             file_diff_cache_target: None,
             file_diff_cache_error: None,
             file_diff_cache_path: None,

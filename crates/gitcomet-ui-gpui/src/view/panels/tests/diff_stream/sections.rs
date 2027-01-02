@@ -1150,11 +1150,70 @@ fn ignore_case_applies_to_every_live_file(cx: &mut gpui::TestAppContext) {
     let modes = cx.update(|_, app| {
         renderers_of(&view, app)
             .iter()
-            .map(|renderer| renderer.read(app).diff_case_mode)
+            .map(|renderer| renderer.read(app).diff_comparison.case)
             .collect::<Vec<_>>()
     });
     assert!(
         !modes.is_empty() && modes.iter().all(|mode| *mode == DiffCaseMode::Ignore),
         "every live file ignores case: {modes:?}"
     );
+}
+
+#[gpui::test]
+fn the_stream_cog_shows_one_lens_for_the_active_file(cx: &mut gpui::TestAppContext) {
+    use crate::view::test_support::click_with;
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    cx.simulate_resize(gpui::size(px(1100.), px(800.)));
+    cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_view_mode(DiffViewMode::Split, cx);
+            root.set_diff_content_mode(DiffContentMode::Full, cx);
+        });
+    });
+    let paths = ["first.rs".to_owned(), "second.rs".to_owned()];
+    apply_state(cx, &view, stream_state(&paths, &paths[0]));
+    super::markers::load_edits(cx, &view, &paths[0], 40, &[2]);
+    wait_for_stream(cx, &view, "the first file's text", |cx| {
+        cx.update(|_, app| {
+            let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+            stream
+                .viewed_text_renderer()
+                .is_some_and(|renderer| renderer.read(app).lists_file_diff_rows())
+        })
+    });
+    assert!(cx.debug_bounds("diff_lens").is_none());
+    focus_diff_panel(cx, &view);
+    for button in ["diff_action_menu", "context_menu_show_diff_lens"] {
+        click_with(cx, button, Default::default());
+        draw_and_drain_test_window(cx);
+    }
+    press_key(cx, "escape");
+    wait_for_stream(cx, &view, "the lens below the stream", |cx| {
+        cx.debug_bounds("diff_lens").is_some()
+    });
+    let viewport = cx.debug_bounds("diff_stream").unwrap();
+    let lens = cx.debug_bounds("diff_lens").unwrap();
+    assert_eq!(viewport.bottom(), lens.top());
+    cx.update(|_, app| {
+        let renderers = renderers_of(&view, app);
+        assert_eq!(renderers.len(), 2);
+        for renderer in renderers {
+            let pane = renderer.read(app);
+            assert!(pane.diff_lens.enabled);
+        }
+    });
+    focus_diff_panel(cx, &view);
+    press_key(cx, "f7");
+    wait_for_stream(cx, &view, "the focused edit in the lens", |cx| {
+        cx.debug_bounds("diff_lens_text").is_some()
+    });
+    cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_view_mode(DiffViewMode::Inline, cx)
+        });
+    });
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("diff_lens").is_none());
 }

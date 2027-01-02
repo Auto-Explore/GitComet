@@ -384,14 +384,8 @@ impl PopoverHost {
             | ContextMenuAction::SetDiffViewMode { .. }
             | ContextMenuAction::SetDiffContentMode { .. }
             | ContextMenuAction::SetDiffPlacement { .. }
-            | ContextMenuAction::SetDiffWhitespaceMode { .. }
-            | ContextMenuAction::SetDiffCaseMode { .. }
+            | ContextMenuAction::SetDiffViewOption(_)
             | ContextMenuAction::SetDiffEngineOverride { .. }
-            | ContextMenuAction::SetDiffRevealWhitespaceChars { .. }
-            | ContextMenuAction::SetDiffWordWrap { .. }
-            | ContextMenuAction::SetDiffShowLineNumbers { .. }
-            | ContextMenuAction::SetShowMarkerMap { .. }
-            | ContextMenuAction::SetItalicComments { .. }
             | ContextMenuAction::SetExplorerVisibility { .. }
             | ContextMenuAction::SetChangeTrackingView { .. }
             | ContextMenuAction::SetUiScale { .. }

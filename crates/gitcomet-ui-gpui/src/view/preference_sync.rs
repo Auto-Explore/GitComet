@@ -1,3 +1,4 @@
+use super::panes::diff::services::DiffPreference;
 use super::preference_change::PreferenceChange;
 use super::*;
 use gitcomet_state::model::RepoTabMode;
@@ -93,6 +94,8 @@ fn appearance_ui_settings(
             .then_some(appearance.markdown_preview_font_size_px),
         italic_comments: (previous.italic_comments != appearance.italic_comments)
             .then_some(appearance.italic_comments),
+        diff_palette: (previous.diff_palette != appearance.diff_palette)
+            .then(|| appearance.diff_palette.key().to_owned()),
         ..session::UiSettings::default()
     }
 }
@@ -684,10 +687,9 @@ impl GitCometView {
     /// Takes a diff setting changed in a pane as the window's preference.
     pub(in crate::view) fn sync_diff_preference_from_pane(
         &mut self,
-        preference: super::panes::diff::services::DiffPreference,
+        preference: DiffPreference,
         cx: &mut gpui::Context<Self>,
     ) {
-        use super::panes::diff::services::DiffPreference;
         match preference {
             DiffPreference::Content(value) => self.sync_diff_content_mode_from_pane(value, cx),
             DiffPreference::Stream(on) => self.set_diff_stream(on, cx),
@@ -699,6 +701,7 @@ impl GitCometView {
                 self.sync_diff_reveal_whitespace_chars_from_pane(value, cx)
             }
             DiffPreference::Wrap(value) => self.sync_diff_word_wrap_from_pane(value, cx),
+            DiffPreference::Lens(value) => self.sync_diff_lens_from_pane(value, cx),
             DiffPreference::LineNumbers(value) => {
                 self.sync_diff_show_line_numbers_from_pane(value, cx)
             }
@@ -899,6 +902,39 @@ impl GitCometView {
 
         self.diff_renderer
             .update(cx, |pane, cx| pane.set_diff_word_wrap(next, cx));
+    }
+
+    pub(super) fn apply_diff_lens_preference(
+        &mut self,
+        next: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if self.ui_model.read(cx).preferences.diff.lens == next {
+            return false;
+        }
+
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.diff.lens = next;
+        });
+        self.save_preference(PreferenceChange::DiffLens(next), cx);
+        true
+    }
+
+    pub(in crate::view) fn sync_diff_lens_from_pane(
+        &mut self,
+        next: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let _ = self.apply_diff_lens_preference(next, cx);
+    }
+
+    pub(in crate::view) fn set_diff_lens(&mut self, next: bool, cx: &mut gpui::Context<Self>) {
+        if !self.apply_diff_lens_preference(next, cx) {
+            return;
+        }
+
+        self.diff_renderer
+            .update(cx, |pane, cx| pane.set_diff_lens(next, cx));
     }
 
     /// The default tab size, from the settings window.
@@ -1350,6 +1386,7 @@ impl GitCometView {
                 self.set_diff_reveal_whitespace_chars(next, cx)
             }
             PreferenceChange::DiffWordWrap(next) => self.set_diff_word_wrap(next, cx),
+            PreferenceChange::DiffLens(next) => self.set_diff_lens(next, cx),
             PreferenceChange::DiffTabSize(next) => self.set_diff_tab_size(next, cx),
             PreferenceChange::DiffShowLineNumbers(next) => {
                 self.set_diff_show_line_numbers(next, cx)
@@ -1455,13 +1492,18 @@ mod tests {
 
     #[test]
     fn published_appearance_persists_every_appearance_field() {
-        for italic_comments in [false, true] {
+        use crate::appearance::DiffPalette::{OrangeBlue, RedGreen};
+        for (italic_comments, previous_palette, diff_palette, palette_key) in [
+            (false, RedGreen, OrangeBlue, "orange_blue"),
+            (true, OrangeBlue, RedGreen, "red_green"),
+        ] {
             let appearance = crate::appearance::Appearance {
                 density: crate::appearance::UiDensity::Spacious,
                 ui_font_size_px: 15,
                 editor_font_size_px: 17,
                 markdown_preview_font_size_px: 19,
                 italic_comments,
+                diff_palette,
             };
             assert_eq!(
                 appearance_ui_settings(
@@ -1471,6 +1513,7 @@ mod tests {
                         editor_font_size_px: 13,
                         markdown_preview_font_size_px: 14,
                         italic_comments: !italic_comments,
+                        diff_palette: previous_palette,
                     },
                     appearance
                 ),
@@ -1480,6 +1523,7 @@ mod tests {
                     editor_font_size_px: Some(17),
                     markdown_preview_font_size_px: Some(19),
                     italic_comments: Some(italic_comments),
+                    diff_palette: Some(palette_key.to_string()),
                     ..session::UiSettings::default()
                 }
             );
@@ -1487,23 +1531,38 @@ mod tests {
     }
 
     #[test]
-    fn changing_italic_comments_leaves_font_sizes_and_density_alone() {
+    fn changing_italic_comments_or_the_diff_palette_leaves_the_other_fields_alone() {
         let old = crate::appearance::Appearance::default();
-        let new = crate::appearance::Appearance {
+        let italic = crate::appearance::Appearance {
             italic_comments: !old.italic_comments,
             ..old
         };
-        assert_eq!(
-            appearance_ui_settings(old, new),
-            session::UiSettings {
-                italic_comments: Some(new.italic_comments),
-                ..Default::default()
-            }
-        );
-        assert_eq!(
-            appearance_ui_settings(new, new),
-            session::UiSettings::default()
-        );
+        let orange_blue = crate::appearance::Appearance {
+            diff_palette: crate::appearance::DiffPalette::OrangeBlue,
+            ..old
+        };
+        for (new, only) in [
+            (
+                italic,
+                session::UiSettings {
+                    italic_comments: Some(italic.italic_comments),
+                    ..Default::default()
+                },
+            ),
+            (
+                orange_blue,
+                session::UiSettings {
+                    diff_palette: Some("orange_blue".to_string()),
+                    ..Default::default()
+                },
+            ),
+        ] {
+            assert_eq!(appearance_ui_settings(old, new), only);
+            assert_eq!(
+                appearance_ui_settings(new, new),
+                session::UiSettings::default()
+            );
+        }
     }
 
     struct Blank;

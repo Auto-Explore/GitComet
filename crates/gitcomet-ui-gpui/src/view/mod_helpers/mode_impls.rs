@@ -1687,7 +1687,7 @@ impl DiffPlacement {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub(crate) enum DiffWhitespaceMode {
     #[default]
     Show,
@@ -1720,7 +1720,7 @@ impl DiffWhitespaceMode {
 
 /// Whether the diff viewer counts a change of letter case as a change. It is
 /// independent of the search box's match-case option.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub(crate) enum DiffCaseMode {
     #[default]
     Sensitive,
@@ -1754,7 +1754,7 @@ impl DiffCaseMode {
 /// What the diff viewer leaves out when it decides which rows show as
 /// changed. It shapes the displayed comparison only: the row plan, the text
 /// and the patches Git operations use stay exact.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub(crate) struct DiffComparison {
     pub(crate) whitespace: DiffWhitespaceMode,
     pub(crate) case: DiffCaseMode,

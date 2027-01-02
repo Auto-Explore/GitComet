@@ -196,7 +196,7 @@ impl DiffRenderer {
     }
 
     pub(in crate::view::panes::diff) fn rendered_file_diff_cache_is_current(&self) -> bool {
-        self.file_diff_cache_comparison == self.diff_comparison()
+        self.file_diff_cache_comparison == self.diff_comparison
             && self.file_diff_cache_engine == self.effective_diff_engine()
             && self.matches_rendered_file(
                 self.file_diff_cache_repo_id,
@@ -236,7 +236,7 @@ impl DiffRenderer {
             repo_id,
             diff_target,
             file_path: abs_path,
-            comparison: self.diff_comparison(),
+            comparison: self.diff_comparison,
             patch_content_signature: self.diff_cache_content_signature,
             file_content_signature: self.file_diff_cache_content_signature,
         })
@@ -336,6 +336,16 @@ impl DiffRenderer {
         }
         self.commands
             .send(DiffCommand::Preference(DiffPreference::Wrap(next)), cx);
+    }
+
+    pub(in crate::view) fn set_diff_lens_and_persist(
+        &mut self,
+        next: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.set_diff_lens(next, cx);
+        self.commands
+            .send(DiffCommand::Preference(DiffPreference::Lens(next)), cx);
     }
 
     pub(in crate::view) fn set_diff_show_line_numbers_and_persist(

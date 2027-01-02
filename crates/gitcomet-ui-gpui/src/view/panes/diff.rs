@@ -21,6 +21,7 @@ mod hosted_change_stops;
 mod hosted_people;
 mod hosted_views;
 pub(in crate::view) mod input;
+pub(in crate::view) mod lens;
 mod markdown_state;
 mod marker_map;
 mod media;

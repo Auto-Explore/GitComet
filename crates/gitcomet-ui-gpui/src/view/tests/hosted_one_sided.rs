@@ -95,7 +95,7 @@ fn a_commit_patch_only_highlights_changed_lines_in_existing_files(
                 .find(|row| row.text.as_ref() == "extra line")
                 .unwrap();
             assert!(
-                inserted.highlights.iter().all(|(_, _, bg)| bg.is_none()),
+                inserted.word_fills.is_empty(),
                 "an unpaired addition gets just the line tint"
             );
             let background = |text| {
@@ -119,6 +119,197 @@ fn a_commit_patch_only_highlights_changed_lines_in_existing_files(
                 ),
                 "{layout:?}"
             );
+        });
+    }
+}
+
+/// A host that recolours added rows takes their line-number cells with
+/// them: the cells must not keep the theme's own tint beside the host's.
+#[gpui::test]
+fn a_hosts_row_colour_covers_the_line_number_cells(test_cx: &mut gpui::TestAppContext) {
+    use gitcomet_extension_api::DiffRowStyle;
+
+    let dir = repository_with_edits_of(3, [0, 0]);
+    let base = CommitId(head(dir.path()).into());
+    std::fs::write(dir.path().join("a.rs"), "a 0\na 1\na 2\nextra line\n").unwrap();
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-qm", "extend a file"]);
+    let tip = CommitId(head(dir.path()).into());
+    let (_dir, store, view, cx) = open_repository_in(test_cx, Arc::new(TestBackend), dir);
+    let pane = cx.update(|_, app| {
+        let host = view.read(app).extension_window.as_ref().unwrap().host();
+        let repository = host.active_repository(app).unwrap().unwrap();
+        host.create_diff_pane(
+            &repository,
+            DiffTarget::commit_range(base, Some(tip), None),
+            DiffPaneOptions {
+                style: DiffRowStyle::default()
+                    .with_added_background(gpui::hsla(0.75, 0.5, 0.3, 1.0)),
+                ..DiffPaneOptions::default()
+            },
+            app,
+        )
+        .unwrap()
+    });
+    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    settle(cx, &view, &store, "a commit patch", |cx| {
+        cx.update(|_, app| !pane.is_loading(app))
+    });
+    let renderer = hosted_renderer(cx, &pane);
+    crate::view::test_support::redraw(cx);
+    cx.update(|window, app| {
+        let theme = renderer.read(app).theme;
+        rows::clear_diff_paint_log_for_tests();
+        rows::clear_diff_row_surface_log_for_tests();
+        let _ = window.draw(app);
+        let added = rows::diff_paint_log_for_tests()
+            .into_iter()
+            .find(|row| row.text.as_ref() == "extra line")
+            .expect("the added line");
+        let surface = rows::diff_row_surface_log_for_tests()
+            .into_iter()
+            .find(|surface| {
+                surface.visible_ix == added.visible_ix && surface.region == added.region
+            })
+            .expect("the added line's surface");
+        let themed = |color| crate::theme::composite_over(theme.colors.editor.background, color);
+        assert_ne!(surface.bg, Some(themed(theme.colors.diff.added.background)));
+        assert_eq!(surface.gutter_bg, surface.bg, "{surface:?}");
+    });
+}
+
+/// A host's tint on one line covers that line's number cells too.
+#[gpui::test]
+fn a_hosts_row_tint_covers_the_line_number_cells(test_cx: &mut gpui::TestAppContext) {
+    let dir = repository_with_edits_of(3, [0, 0]);
+    let base = CommitId(head(dir.path()).into());
+    std::fs::write(
+        dir.path().join("a.rs"),
+        "a 0\na 1\na 2\nextra line\nsecond extra\n",
+    )
+    .unwrap();
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-qm", "extend a file"]);
+    let tip = CommitId(head(dir.path()).into());
+    let (_dir, store, view, cx) = open_repository_in(test_cx, Arc::new(TestBackend), dir);
+    let pane = cx.update(|_, app| {
+        let host = view.read(app).extension_window.as_ref().unwrap().host();
+        let repository = host.active_repository(app).unwrap().unwrap();
+        host.create_diff_pane(
+            &repository,
+            DiffTarget::commit_range(base, Some(tip), Some("a.rs".into())),
+            DiffPaneOptions {
+                file_decor: Some(std::rc::Rc::new(|_, _| {
+                    gitcomet_extension_api::DiffFileDecor {
+                        row_decor: Some(std::rc::Rc::new(|side: DiffLineSide, line: u32| {
+                            (side == DiffLineSide::New && line == 4).then(|| {
+                                DiffRowDecor::gutter("●").with_tint(gpui::hsla(0.1, 0.5, 0.5, 1.0))
+                            })
+                        })),
+                        ..Default::default()
+                    }
+                })),
+                ..DiffPaneOptions::default()
+            },
+            app,
+        )
+        .unwrap()
+    });
+    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    settle(cx, &view, &store, "a file comparison", |cx| {
+        cx.update(|_, app| !pane.is_loading(app))
+    });
+    let renderer = hosted_renderer(cx, &pane);
+    crate::view::test_support::redraw(cx);
+    cx.update(|window, app| {
+        let theme = renderer.read(app).theme;
+        rows::clear_diff_paint_log_for_tests();
+        rows::clear_diff_row_surface_log_for_tests();
+        let _ = window.draw(app);
+        let surface_of = |text: &str| {
+            let row = rows::diff_paint_log_for_tests()
+                .into_iter()
+                .find(|row| row.text.as_ref() == text)
+                .unwrap_or_else(|| panic!("missing {text:?}"));
+            rows::diff_row_surface_log_for_tests()
+                .into_iter()
+                .find(|surface| {
+                    surface.visible_ix == row.visible_ix && surface.region == row.region
+                })
+                .expect("the line's surface")
+        };
+        let themed = |color| crate::theme::composite_over(theme.colors.editor.background, color);
+        let added = theme.colors.diff.added;
+        let tinted = surface_of("extra line");
+        assert_ne!(
+            tinted.bg,
+            Some(themed(added.background)),
+            "the tint reaches the row"
+        );
+        assert_eq!(tinted.gutter_bg, None, "{tinted:?}");
+        // The added line below it keeps the theme's own cells.
+        let untinted = surface_of("second extra");
+        assert_eq!(untinted.gutter_bg, Some(themed(added.gutter_background)));
+    });
+}
+
+/// A commit's patch has no file text to compare, and still fills the words
+/// an edited pair changed, each side in its own colour, in both layouts.
+#[gpui::test]
+fn a_commit_patch_fills_the_words_an_edited_line_changed(test_cx: &mut gpui::TestAppContext) {
+    use gitcomet_extension_api::DiffLayout;
+
+    let dir = repository_with_edits_of(3, [0, 0]);
+    let base = CommitId(head(dir.path()).into());
+    std::fs::write(dir.path().join("a.rs"), "a 0\na one\na 2\n").unwrap();
+    std::fs::write(dir.path().join("b.rs"), "b 0\nb 1\nb 2\n").unwrap();
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-qm", "edit one line"]);
+    let tip = CommitId(head(dir.path()).into());
+    let (_dir, store, view, cx) = open_repository_in(test_cx, Arc::new(TestBackend), dir);
+    let pane = cx.update(|_, app| {
+        let host = view.read(app).extension_window.as_ref().unwrap().host();
+        let repository = host.active_repository(app).unwrap().unwrap();
+        host.create_diff_pane(
+            &repository,
+            DiffTarget::commit_range(base, Some(tip), None),
+            DiffPaneOptions::default(),
+            app,
+        )
+        .unwrap()
+    });
+    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    settle(cx, &view, &store, "a commit patch", |cx| {
+        cx.update(|_, app| !pane.is_loading(app))
+    });
+    let renderer = hosted_renderer(cx, &pane);
+    for layout in [DiffLayout::Inline, DiffLayout::Split] {
+        cx.update(|_, app| pane.set_layout(layout, app));
+        crate::view::test_support::redraw(cx);
+        cx.update(|window, app| {
+            let diff = renderer.read(app).theme.colors.diff;
+            rows::clear_diff_paint_log_for_tests();
+            let _ = window.draw(app);
+            let painted = rows::diff_paint_log_for_tests();
+            let fills = |text: &str| {
+                painted
+                    .iter()
+                    .find(|row| row.text.as_ref() == text)
+                    .unwrap_or_else(|| panic!("missing {text:?} in {layout:?}: {painted:?}"))
+                    .word_fills
+                    .clone()
+            };
+            assert_eq!(
+                fills("a 1"),
+                [(2..3, diff.removed.word_background)],
+                "{layout:?}"
+            );
+            assert_eq!(
+                fills("a one"),
+                [(2..5, diff.added.word_background)],
+                "{layout:?}"
+            );
+            assert_eq!(fills("a 2"), [], "{layout:?}");
         });
     }
 }

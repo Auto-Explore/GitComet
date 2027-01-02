@@ -854,6 +854,16 @@ impl SettingsWindowView {
         cx.notify();
     }
 
+    pub(super) fn set_diff_lens(&mut self, next: bool, cx: &mut gpui::Context<Self>) {
+        if self.diff_lens == next {
+            return;
+        }
+
+        self.diff_lens = next;
+        self.save_and_broadcast(PreferenceChange::DiffLens(next), cx);
+        cx.notify();
+    }
+
     pub(super) fn set_diff_tab_size(&mut self, next: u8, cx: &mut gpui::Context<Self>) {
         if self.diff_tab_size == next {
             return;
@@ -1464,6 +1474,17 @@ impl SettingsWindowView {
         }
         next.italic_comments = enabled;
         self.appearance_metrics = next;
+        self.publish_appearance(cx);
+    }
+
+    pub(super) fn set_diff_palette(&mut self, palette: DiffPalette, cx: &mut gpui::Context<Self>) {
+        let mut next = crate::appearance::current(cx);
+        if next.diff_palette == palette {
+            return;
+        }
+        next.diff_palette = palette;
+        self.appearance_metrics = next;
+        self.expanded_section = None;
         self.publish_appearance(cx);
     }
 

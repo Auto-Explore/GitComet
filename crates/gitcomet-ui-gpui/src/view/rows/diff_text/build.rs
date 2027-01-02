@@ -374,9 +374,11 @@ pub(super) fn segments_to_cached_styled_text(
     styled_text_to_cached(expanded_text, highlights)
 }
 
-/// Both ordinary and streamed lines keep the code's own colors under added
-/// and removed words. Light themes give plain conflict text a paired foreground.
-pub(in crate::view::rows) fn word_highlight_colors(
+/// The Diff Lens and the merge tool wash changed words into the text itself:
+/// the theme's word background, under the words' own syntax colors. On light
+/// themes the modified background has a paired foreground for plain text.
+/// Diff rows paint the same background as fills under their text instead.
+pub(super) fn word_highlight_colors(
     theme: AppTheme,
     kind: crate::theme::DiffColorKind,
 ) -> (gpui::Rgba, Option<gpui::Rgba>) {
@@ -447,6 +449,7 @@ pub(super) fn build_styled_text_fused(
 ) -> CachedDiffStyledText {
     let text = request.build.text;
     let word_ranges = request.build.word_ranges;
+    let moved_ranges = request.build.moved_ranges;
     let query = request.build.query;
     let word_kind = request.build.word_kind;
     let DiffSyntaxConfig {
@@ -461,6 +464,7 @@ pub(super) fn build_styled_text_fused(
 
     let query = normalize_diff_search_query(query);
     if word_ranges.is_empty()
+        && moved_ranges.is_empty()
         && query.is_empty()
         && language.is_none()
         && syntax_tokens_override.is_none()
@@ -503,7 +507,7 @@ pub(super) fn build_styled_text_fused(
         boundaries.clear();
         boundaries.push(0);
         boundaries.push(text.len());
-        for r in word_ranges {
+        for r in word_ranges.iter().chain(moved_ranges) {
             boundaries.push(r.start.min(text.len()));
             boundaries.push(r.end.min(text.len()));
         }
@@ -529,6 +533,7 @@ pub(super) fn build_styled_text_fused(
 
         let mut token_ix = 0usize;
         let mut word_ix = 0usize;
+        let mut moved_ix = 0usize;
         let mut query_ix = 0usize;
         let mut column = 0usize;
 
@@ -556,6 +561,7 @@ pub(super) fn build_styled_text_fused(
                 .unwrap_or(SyntaxTokenKind::None);
 
             let in_word = segment_overlaps_sorted_ranges(a, b, word_ranges, &mut word_ix);
+            let in_moved = segment_overlaps_sorted_ranges(a, b, moved_ranges, &mut moved_ix);
             let in_query = segment_overlaps_sorted_ranges(a, b, &query_ranges, &mut query_ix);
 
             let offset = combined.len();
@@ -567,12 +573,12 @@ pub(super) fn build_styled_text_fused(
             }
             let next_offset = combined.len();
 
-            let style = segment_highlight_style(
-                theme,
-                syntax,
-                in_word.then_some(word_kind).flatten(),
-                in_query,
-            );
+            let wash = if in_moved {
+                Some(crate::theme::DiffColorKind::Modified)
+            } else {
+                word_kind.filter(|_| in_word)
+            };
+            let style = segment_highlight_style(theme, syntax, wash, in_query);
             if style != gpui::HighlightStyle::default() && offset < next_offset {
                 highlights.push((offset..next_offset, style));
             }
@@ -633,6 +639,7 @@ pub(in super::super) fn build_cached_diff_styled_text(
         DiffTextBuildRequest {
             text,
             word_ranges,
+            moved_ranges: &[],
             query,
             syntax: DiffSyntaxConfig {
                 language,
@@ -642,6 +649,39 @@ pub(in super::super) fn build_cached_diff_styled_text(
         },
         None,
     )
+}
+
+/// [`build_cached_diff_styled_text`] for a request that may carry moved words.
+pub(in super::super) fn build_cached_diff_styled_text_for_request(
+    tab_width: usize,
+    theme: AppTheme,
+    request: DiffTextBuildRequest<'_>,
+) -> CachedDiffStyledText {
+    build_cached_diff_styled_text_with_optional_palette(tab_width, theme, None, request, None)
+}
+
+/// No words: shared, so a row without moved words allocates nothing.
+pub(in crate::view) fn no_word_ranges() -> Arc<[Range<usize>]> {
+    static EMPTY: OnceLock<Arc<[Range<usize>]>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::from(Vec::new())))
+}
+
+/// A row side's marked words: changed words, and words a line break moved
+/// (#883), which wear the modified wash.
+#[derive(Clone, Debug)]
+pub(in crate::view) struct RowMarks {
+    pub(in crate::view) changed: Arc<[Range<usize>]>,
+    pub(in crate::view) moved: Arc<[Range<usize>]>,
+}
+
+impl RowMarks {
+    /// Changed words alone, as every view but the file diff marks them.
+    pub(in crate::view) fn changed(changed: Arc<[Range<usize>]>) -> Self {
+        Self {
+            changed,
+            moved: no_word_ranges(),
+        }
+    }
 }
 
 pub(in super::super) fn build_cached_diff_styled_text_with_source_identity(
@@ -662,6 +702,7 @@ pub(in super::super) fn build_cached_diff_styled_text_with_source_identity(
         DiffTextBuildRequest {
             text,
             word_ranges,
+            moved_ranges: &[],
             query,
             syntax: DiffSyntaxConfig {
                 language,
@@ -714,7 +755,7 @@ fn build_cached_diff_styled_text_with_optional_palette(
     }
 
     let query = normalize_diff_search_query(query);
-    if word_ranges.is_empty() && query.is_empty() {
+    if word_ranges.is_empty() && request.moved_ranges.is_empty() && query.is_empty() {
         let build_syntax_only = || {
             SYNTAX_HIGHLIGHTS_BUF.with_borrow_mut(|buf| {
                 if let Some(language) = language {
@@ -779,6 +820,7 @@ fn build_cached_diff_styled_text_with_optional_palette(
     if highlight_palette.is_none()
         && query.is_empty()
         && request.word_kind.is_none()
+        && request.moved_ranges.is_empty()
         && !word_ranges.is_empty()
         && should_cache_single_line_styled_text(text)
     {

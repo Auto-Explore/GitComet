@@ -1,14 +1,15 @@
 use super::{
     AMBER_DARK_THEME_KEY, AppTheme, DEFAULT_DARK_THEME_KEY, DEFAULT_LIGHT_THEME_KEY,
-    EMBEDDED_THEME_FILES, GRAPH_LANE_PALETTE_SIZE, GraphLanePalette, HexColor, Rgba,
-    THEME_SCHEMA_VERSION, ThemeColor, available_themes, bundled_theme_keys, composite_over,
-    content_header_bg, contrast_ratio, derived_syntax_color, fill_missing_color_tokens,
-    has_theme_key, hsla_from_hue_fraction, layer_over, load_theme_specs_from_json,
-    merged_theme_options, relative_luminance, resolved_runtime_themes_dir,
-    runtime_theme_issues_with_dir, runtime_theme_lookups_for_test, runtime_themes_with_dir,
-    test_theme_bundle_value, test_theme_json_with_syntax, theme_label, theme_preview_colors,
-    with_alpha,
+    EMBEDDED_THEME_FILES, GRAPH_LANE_PALETTE_SIZE, GraphLanePalette, HexColor,
+    MIN_WORD_WASH_DISTANCE, Rgba, THEME_SCHEMA_VERSION, ThemeColor, available_themes,
+    bundled_theme_keys, composite_over, content_header_bg, contrast_ratio, derived_syntax_color,
+    fill_missing_color_tokens, has_theme_key, hsla_from_hue_fraction, layer_over, linear_channel,
+    load_theme_specs_from_json, merged_theme_options, perceptual_distance, relative_luminance,
+    resolved_runtime_themes_dir, runtime_theme_issues_with_dir, runtime_theme_lookups_for_test,
+    runtime_themes_with_dir, test_theme_bundle_value, test_theme_json_with_syntax, theme_label,
+    theme_preview_colors, with_alpha,
 };
+use crate::appearance::{Appearance, DiffPalette};
 use palette::IntoColor;
 use std::{fs, path::PathBuf};
 use tempfile::tempdir;
@@ -224,6 +225,29 @@ fn assert_min_contrast(
         actual >= minimum,
         "{theme_key} {token} contrast was {actual:.2}, expected at least {minimum:.2}"
     );
+}
+
+fn with_diff_palette(theme: AppTheme, palette: DiffPalette) -> AppTheme {
+    theme.with_appearance(Appearance {
+        diff_palette: palette,
+        ..Appearance::default()
+    })
+}
+
+/// Every bundled theme once per diff palette, with `colors.diff` holding that
+/// palette. The label names both, for failure messages.
+fn bundled_themes_in_each_diff_palette() -> Vec<(String, AppTheme)> {
+    let mut themes = Vec::new();
+    for (key, _) in bundled_theme_keys() {
+        let theme = AppTheme::from_key(&key).expect("bundled theme should load");
+        for palette in DiffPalette::ALL {
+            themes.push((
+                format!("{key} [{}]", palette.key()),
+                with_diff_palette(theme, palette),
+            ));
+        }
+    }
+    themes
 }
 
 fn syntax_foregrounds(theme: AppTheme) -> Vec<(&'static str, Rgba)> {
@@ -926,11 +950,8 @@ fn built_in_themes_load_from_embedded_json() {
         light.colors.scrollbar.thumb_hover,
         with_alpha(gpui::rgba(0x465166ff), 0.52)
     );
-    assert_eq!(
-        dark.colors.diff.added.background,
-        with_alpha(gpui::rgba(0x76d39cff), 0.15)
-    );
-    assert_eq!(light.colors.diff.removed.foreground, gpui::rgba(0xa52a35ff));
+    assert_eq!(dark.colors.diff.added.background, gpui::rgba(0x0f1f18ff));
+    assert_eq!(light.colors.diff.removed.foreground, gpui::rgba(0xb4232fff));
     assert_eq!(dark.colors.foreground.placeholder, gpui::rgba(0x8d94a3ff));
     assert_eq!(light.colors.accent.on_solid, gpui::rgba(0xffffffff));
     assert_eq!(dark.colors.foreground.emphasis, gpui::rgba(0xffffffff));
@@ -1020,15 +1041,24 @@ fn gitcomet_dark_uses_the_tuned_neutral_and_diff_palette() {
     assert_eq!(colors.status.danger.foreground, gpui::rgba(0xf0625dff));
     assert_eq!(colors.status.warning.foreground, gpui::rgba(0xf2a53aff));
     assert_eq!(colors.status.success.foreground, gpui::rgba(0x33c06bff));
-    assert_eq!(colors.diff.added.foreground, gpui::rgba(0x76d39cff));
-    assert_eq!(
-        colors.diff.added.background,
-        with_alpha(gpui::rgba(0x76d39cff), 0.15)
-    );
-    assert_eq!(
-        colors.diff.removed.background,
-        with_alpha(gpui::rgba(0xe78782ff), 0.15)
-    );
+    for (set, [foreground, background, focused, gutter, word]) in [
+        (
+            colors.diff.added,
+            [0x6fdc9cff, 0x0f1f18ff, 0x12281eff, 0x143023ff, 0x18402cff],
+        ),
+        (
+            colors.diff.removed,
+            [0xff9aa2ff, 0x1f1419ff, 0x29161cff, 0x33181fff, 0x56202bff],
+        ),
+    ] {
+        assert_eq!(set.foreground, gpui::rgba(foreground));
+        assert_eq!(set.background, gpui::rgba(background));
+        assert_eq!(set.focused_background, gpui::rgba(focused));
+        assert_eq!(set.gutter_background, gpui::rgba(gutter));
+        assert_eq!(set.word_background, gpui::rgba(word));
+    }
+    assert_eq!(colors.editor.diff_filler_background, gpui::rgba(0x12141bff));
+    assert_eq!(colors.editor.diff_filler_hatch, gpui::rgba(0x2a2f3dff));
     assert_eq!(colors.tooltip.background, gpui::rgba(0x232731ff));
 }
 
@@ -1318,8 +1348,6 @@ fn amber_dark_semantic_foregrounds_have_strong_canvas_contrast() {
         ("danger", colors.status.danger.foreground, 4.5),
         ("warning", colors.status.warning.foreground, 4.5),
         ("success", colors.status.success.foreground, 4.5),
-        ("diff.added", colors.diff.added.foreground, 4.5),
-        ("diff.removed", colors.diff.removed.foreground, 4.5),
     ] {
         assert_min_contrast(AMBER_DARK_THEME_KEY, token, color, canvas, minimum);
     }
@@ -1340,21 +1368,25 @@ fn amber_dark_semantic_foregrounds_have_strong_canvas_contrast() {
         4.5,
     );
 
-    for (token, background) in [
-        ("diff.removed", colors.diff.removed.background),
-        (
-            "diff.removed.focused",
-            colors.diff.removed.focused_background,
-        ),
-        ("diff.removed.word", colors.diff.removed.word_background),
-    ] {
-        assert_min_contrast(
-            AMBER_DARK_THEME_KEY,
-            token,
-            colors.diff.removed.foreground,
-            composite_over(colors.editor.background, background),
-            4.5,
-        );
+    for palette in DiffPalette::ALL {
+        let diff = with_diff_palette(theme, palette).colors.diff;
+        let key = &format!("{AMBER_DARK_THEME_KEY} [{}]", palette.key());
+        assert_min_contrast(key, "diff.added", diff.added.foreground, canvas, 4.5);
+        assert_min_contrast(key, "diff.removed", diff.removed.foreground, canvas, 4.5);
+        // No word fill here: a dark theme draws nothing in a set's foreground on it.
+        for (token, background) in [
+            ("diff.removed", diff.removed.background),
+            ("diff.removed.focused", diff.removed.focused_background),
+            ("diff.removed.gutter", diff.removed.gutter_background),
+        ] {
+            assert_min_contrast(
+                key,
+                token,
+                diff.removed.foreground,
+                composite_over(colors.editor.background, background),
+                4.5,
+            );
+        }
     }
 }
 
@@ -1379,8 +1411,9 @@ impl ReadabilityCheck {
 }
 
 /// WCAG AA: 4.5:1 for text; 3:1 for focus/selection indicators, graph lanes and
-/// syntax on a diff, selection or search wash. Washes are composited over what they tint.
+/// syntax on a selection or search wash. Washes are composited over what they tint.
 /// Control borders (`stroke.control`) are deliberately not held to 3:1.
+/// The diff colours have their own list, [`diff_readability_checks`].
 fn readability_checks(theme: AppTheme) -> Vec<ReadabilityCheck> {
     const TEXT: f32 = 4.5;
     const NON_TEXT: f32 = 3.0;
@@ -1596,71 +1629,14 @@ fn readability_checks(theme: AppTheme) -> Vec<ReadabilityCheck> {
             );
         }
     }
-    for (name, set) in [
-        ("added", colors.diff.added),
-        ("removed", colors.diff.removed),
-        ("modified", colors.diff.modified),
-    ] {
-        let token = format!("colors.diff.{name}.foreground");
-        check(
-            format!("diff.{name}"),
-            &token,
-            set.foreground,
-            composite_over(editor, set.background),
-            TEXT,
-        );
-        check(
-            format!("diff.{name}.word"),
-            &token,
-            set.foreground,
-            composite_over(editor, set.word_background),
-            TEXT,
-        );
-    }
-    // Plain code keeps the editor foreground on both sides of the diff.
-    for (name, set) in [
-        ("added", colors.diff.added),
-        ("removed", colors.diff.removed),
-    ] {
-        for (state, background) in [
-            ("background", set.background),
-            ("focused_background", set.focused_background),
-        ] {
-            let row = composite_over(editor, background);
-            check(
-                format!("editor.foreground/diff.{name}.{state}"),
-                "colors.editor.foreground",
-                colors.editor.foreground,
-                row,
-                TEXT,
-            );
-            check(
-                format!("editor.foreground/diff.{name}.{state}.word"),
-                "colors.editor.foreground",
-                colors.editor.foreground,
-                composite_over(row, set.word_background),
-                NON_TEXT,
-            );
-        }
-    }
     for (name, color) in syntax_foregrounds(theme) {
         let token = format!("syntax.{name}");
         check(format!("{token}/editor"), &token, color, editor, TEXT);
         // Text selection and the current search match share one wash.
-        let mut washes = vec![
-            (
-                "diff.added",
-                composite_over(editor, colors.diff.added.background),
-            ),
-            (
-                "diff.removed",
-                composite_over(editor, colors.diff.removed.background),
-            ),
-            (
-                "selection",
-                composite_over(editor, colors.editor.selection_background),
-            ),
-        ];
+        let mut washes = vec![(
+            "selection",
+            composite_over(editor, colors.editor.selection_background),
+        )];
         if theme.is_dark {
             washes.push(("search_match", search_match));
         }
@@ -1686,12 +1662,103 @@ fn readability_checks(theme: AppTheme) -> Vec<ReadabilityCheck> {
     checks
 }
 
+/// The requirements on one diff palette: 4.5:1 for the text each fill carries,
+/// 3:1 for syntax on a changed row. Fills are composited over the editor.
+fn diff_readability_checks(theme: AppTheme, palette: DiffPalette) -> Vec<ReadabilityCheck> {
+    const TEXT: f32 = 4.5;
+    const NON_TEXT: f32 = 3.0;
+    let group = match palette {
+        DiffPalette::RedGreen => "diff",
+        DiffPalette::OrangeBlue => "diff_orange_blue",
+    };
+    let colors = with_diff_palette(theme, palette).colors;
+    let editor = colors.editor.background;
+    let mut checks = Vec::new();
+    let mut check = |name: String, token: &str, foreground, background, minimum| {
+        checks.push(ReadabilityCheck {
+            name,
+            token: token.to_string(),
+            foreground,
+            background,
+            minimum,
+        });
+    };
+
+    for (name, set) in [
+        ("added", colors.diff.added),
+        ("removed", colors.diff.removed),
+        ("modified", colors.diff.modified),
+    ] {
+        let token = format!("colors.{group}.{name}.foreground");
+        check(
+            format!("{group}.{name}"),
+            &token,
+            set.foreground,
+            composite_over(editor, set.background),
+            TEXT,
+        );
+        // Line numbers are drawn in the set's foreground on its gutter tint.
+        check(
+            format!("{group}.{name}.gutter"),
+            &token,
+            set.foreground,
+            composite_over(editor, set.gutter_background),
+            TEXT,
+        );
+    }
+    // Only a light theme draws a set's foreground on a word fill, and only for
+    // moved text, which wears the modified set. Code on an added or removed
+    // word keeps its own colours.
+    if !theme.is_dark {
+        check(
+            format!("{group}.modified.word"),
+            &format!("colors.{group}.modified.foreground"),
+            colors.diff.modified.foreground,
+            composite_over(editor, colors.diff.modified.word_background),
+            TEXT,
+        );
+    }
+    for (name, set) in [
+        ("added", colors.diff.added),
+        ("removed", colors.diff.removed),
+    ] {
+        // Plain code keeps the editor foreground on both sides of the diff.
+        for (state, background) in [
+            ("background", set.background),
+            ("focused_background", set.focused_background),
+        ] {
+            check(
+                format!("editor.foreground/{group}.{name}.{state}"),
+                "colors.editor.foreground",
+                colors.editor.foreground,
+                composite_over(editor, background),
+                TEXT,
+            );
+        }
+        let row = composite_over(editor, set.background);
+        for (syntax, color) in syntax_foregrounds(theme) {
+            let token = format!("syntax.{syntax}");
+            check(
+                format!("{token}/{group}.{name}"),
+                &token,
+                color,
+                row,
+                NON_TEXT,
+            );
+        }
+    }
+    checks
+}
+
 #[test]
 fn every_bundled_theme_meets_the_readability_floor() {
     let mut failures = Vec::new();
     for (key, _) in bundled_theme_keys() {
         let theme = AppTheme::from_key(&key).expect("bundled theme should load");
-        for check in readability_checks(theme) {
+        let diff_checks = DiffPalette::ALL
+            .into_iter()
+            .flat_map(|palette| diff_readability_checks(theme, palette));
+        for check in readability_checks(theme).into_iter().chain(diff_checks) {
             let actual = check.ratio();
             if actual < check.minimum {
                 failures.push(format!(
@@ -1704,12 +1771,492 @@ fn every_bundled_theme_meets_the_readability_floor() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The wash is painted over the row, and a selected row is filled with
+/// `focused_background`, so it must stand out from both fills.
+#[test]
+fn every_bundled_theme_word_wash_stands_out_from_its_rows() {
+    let mut failures = Vec::new();
+    for (key, theme) in bundled_themes_in_each_diff_palette() {
+        let editor = theme.colors.editor.background;
+        for (name, set) in [
+            ("added", theme.colors.diff.added),
+            ("removed", theme.colors.diff.removed),
+            ("modified", theme.colors.diff.modified),
+        ] {
+            for (fill, row) in [
+                ("row", set.background),
+                ("selected row", set.focused_background),
+            ] {
+                let row = composite_over(editor, row);
+                let distance = perceptual_distance(row, composite_over(row, set.word_background));
+                if distance < MIN_WORD_WASH_DISTANCE {
+                    failures.push(format!(
+                        "{key} diff.{name}.word_background on its {fill}: {distance:.3} < {MIN_WORD_WASH_DISTANCE}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Text a line break moved (#883) wears the modified wash over an added or
+/// removed row, plain or selected, and must stand out from it.
+#[test]
+fn every_bundled_theme_moved_wash_stands_out_from_changed_rows() {
+    let mut failures = Vec::new();
+    for (key, theme) in bundled_themes_in_each_diff_palette() {
+        let editor = theme.colors.editor.background;
+        let moved_wash = theme.colors.diff.modified.word_background;
+        for (name, set) in [
+            ("added", theme.colors.diff.added),
+            ("removed", theme.colors.diff.removed),
+        ] {
+            for (fill, row) in [
+                ("row", set.background),
+                ("selected row", set.focused_background),
+            ] {
+                let row = composite_over(editor, row);
+                let distance = perceptual_distance(row, composite_over(row, moved_wash));
+                if distance < MIN_WORD_WASH_DISTANCE {
+                    failures.push(format!(
+                        "{key} diff.modified.word_background on the {name} {fill}: {distance:.3} < {MIN_WORD_WASH_DISTANCE}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Ported themes whose own text is under 7:1 on the editor. A fill that stands
+/// out from its row cannot also keep that text at 4.5:1, so theirs keep 3:1.
+const LOW_CONTRAST_THEMES: &[&str] = &["one_dark_pro", "solarized_dark", "solarized_light"];
+
+/// Plain code on a changed word is drawn in the editor foreground.
+#[test]
+fn editor_text_stays_readable_on_every_changed_word_fill() {
+    let mut failures = Vec::new();
+    for (key, _) in bundled_theme_keys() {
+        let low_contrast = LOW_CONTRAST_THEMES.contains(&key.as_str());
+        let minimum = if low_contrast { 3.0 } else { 4.5 };
+        let theme = AppTheme::from_key(&key).expect("bundled theme should load");
+        let mut lowest = f32::INFINITY;
+        for palette in DiffPalette::ALL {
+            let colors = with_diff_palette(theme, palette).colors;
+            let editor = colors.editor.background;
+            for (name, set) in [
+                ("added", colors.diff.added),
+                ("removed", colors.diff.removed),
+                ("modified", colors.diff.modified),
+            ] {
+                for (fill, row) in [
+                    ("row", set.background),
+                    ("focused row", set.focused_background),
+                ] {
+                    let word = composite_over(composite_over(editor, row), set.word_background);
+                    let actual = contrast_ratio(colors.editor.foreground, word);
+                    lowest = lowest.min(actual);
+                    if actual < minimum {
+                        failures.push(format!(
+                            "{key} [{}] editor.foreground on diff.{name}.word_background over \
+                             its {fill}: {actual:.2} < {minimum:.2}",
+                            palette.key()
+                        ));
+                    }
+                }
+            }
+        }
+        // A theme that reaches 4.5:1 no longer belongs on the list.
+        assert!(
+            !low_contrast || lowest < 4.5,
+            "{key} keeps 4.5:1 on every word fill; remove it from LOW_CONTRAST_THEMES"
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Each fill is a step stronger than the last: row, focused row, line-number
+/// cells, changed word.
+#[test]
+fn every_bundled_theme_diff_fills_step_up_from_row_to_word() {
+    let mut failures = Vec::new();
+    for (key, theme) in bundled_themes_in_each_diff_palette() {
+        let editor = theme.colors.editor.background;
+        for (name, set) in [
+            ("added", theme.colors.diff.added),
+            ("removed", theme.colors.diff.removed),
+        ] {
+            let strengths = [
+                set.background,
+                set.focused_background,
+                set.gutter_background,
+                set.word_background,
+            ]
+            .map(|fill| perceptual_distance(editor, composite_over(editor, fill)));
+            if !strengths.windows(2).all(|pair| pair[0] < pair[1]) {
+                failures.push(format!(
+                    "{key} diff.{name} row, focused row, gutter, word: {strengths:.3?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The empty side of a split row shows on the editor, and its hatch on it.
+#[test]
+fn every_bundled_theme_split_filler_and_its_hatch_are_visible() {
+    const MIN_FILLER_DISTANCE: f32 = 0.008;
+    const MIN_HATCH_CONTRAST: f32 = 1.15;
+    let mut failures = Vec::new();
+    for (key, _) in bundled_theme_keys() {
+        let editor = AppTheme::from_key(&key)
+            .expect("bundled theme should load")
+            .colors
+            .editor;
+        let filler = composite_over(editor.background, editor.diff_filler_background);
+        let distance = perceptual_distance(editor.background, filler);
+        if distance < MIN_FILLER_DISTANCE {
+            failures.push(format!(
+                "{key} editor.diff_filler_background: {distance:.4} < {MIN_FILLER_DISTANCE}"
+            ));
+        }
+        let contrast = contrast_ratio(composite_over(filler, editor.diff_filler_hatch), filler);
+        if contrast < MIN_HATCH_CONTRAST {
+            failures.push(format!(
+                "{key} editor.diff_filler_hatch: {contrast:.3} < {MIN_HATCH_CONTRAST}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn the_appearance_swaps_the_diff_palette_and_swaps_it_back() {
+    for (key, _) in bundled_theme_keys() {
+        let theme = AppTheme::from_key(&key).expect("bundled theme should load");
+        let orange_blue = with_diff_palette(theme, DiffPalette::OrangeBlue);
+        assert_ne!(orange_blue.colors.diff, theme.colors.diff, "{key}");
+        assert_eq!(
+            with_diff_palette(orange_blue, DiffPalette::RedGreen)
+                .colors
+                .diff,
+            theme.colors.diff,
+            "{key}"
+        );
+    }
+
+    let dark = AppTheme::gitcomet_dark();
+    assert_eq!(dark.colors.diff.removed.foreground, gpui::rgba(0xff9aa2ff));
+    let orange_blue = with_diff_palette(dark, DiffPalette::OrangeBlue).colors.diff;
+    assert_eq!(orange_blue.removed.foreground, gpui::rgba(0xffb667ff));
+    assert_eq!(orange_blue.removed.word_background, gpui::rgba(0x50300eff));
+    assert_eq!(orange_blue.added.foreground, gpui::rgba(0x8cb8ffff));
+    assert_eq!(orange_blue.added.word_background, gpui::rgba(0x183264ff));
+}
+
+/// Linear-RGB matrices for protanopia and deuteranopia: Machado, Oliveira and
+/// Fernandes, "A Physiologically-based Model for Simulation of Color Vision
+/// Deficiency" (2009), severity 1.0.
+const RED_GREEN_DEFICIENCIES: [(&str, [[f32; 3]; 3]); 2] = [
+    (
+        "protanopia",
+        [
+            [0.152286, 1.052583, -0.204868],
+            [0.114503, 0.786281, 0.099216],
+            [-0.003882, -0.048116, 1.051998],
+        ],
+    ),
+    (
+        "deuteranopia",
+        [
+            [0.367322, 0.860646, -0.227968],
+            [0.280085, 0.672501, 0.047413],
+            [-0.011820, 0.042940, 0.968881],
+        ],
+    ),
+];
+
+/// An opaque colour as a reader with the deficiency sees it.
+fn simulate_color_vision(color: Rgba, matrix: [[f32; 3]; 3]) -> Rgba {
+    let linear = [color.red, color.green, color.blue].map(linear_channel);
+    let [red, green, blue] = matrix.map(|row| {
+        let channel =
+            (row[0] * linear[0] + row[1] * linear[1] + row[2] * linear[2]).clamp(0.0, 1.0);
+        if channel <= 0.0031308 {
+            channel * 12.92
+        } else {
+            1.055 * channel.powf(1.0 / 2.4) - 0.055
+        }
+    });
+    Rgba::new(red, green, blue, color.alpha)
+}
+
+/// The orange and blue palette is for readers who cannot tell red from green.
+/// Moved text wears its `modified` set and must not read as added or removed
+/// to them. A purple did: it sat 0.040 from the blue foreground.
+#[test]
+fn orange_blue_moved_text_stays_apart_from_added_and_removed_without_red_green_vision() {
+    const MIN_FOREGROUND_DISTANCE: f32 = 0.07;
+    const MIN_WORD_FILL_DISTANCE: f32 = 0.04;
+    let mut failures = Vec::new();
+    for (key, _) in bundled_theme_keys() {
+        let theme = AppTheme::from_key(&key).expect("bundled theme should load");
+        let colors = with_diff_palette(theme, DiffPalette::OrangeBlue).colors;
+        let editor = colors.editor.background;
+        let moved = colors.diff.modified;
+        for (deficiency, matrix) in RED_GREEN_DEFICIENCIES {
+            let seen = |color: Rgba| simulate_color_vision(composite_over(editor, color), matrix);
+            for (name, set) in [
+                ("added", colors.diff.added),
+                ("removed", colors.diff.removed),
+            ] {
+                for (token, ours, theirs, minimum) in [
+                    (
+                        "foreground",
+                        moved.foreground,
+                        set.foreground,
+                        MIN_FOREGROUND_DISTANCE,
+                    ),
+                    (
+                        "word_background",
+                        moved.word_background,
+                        set.word_background,
+                        MIN_WORD_FILL_DISTANCE,
+                    ),
+                ] {
+                    let distance = perceptual_distance(seen(ours), seen(theirs));
+                    if distance < minimum {
+                        failures.push(format!(
+                            "{key} diff_orange_blue.modified.{token} from {name} under \
+                             {deficiency}: {distance:.3} < {minimum}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// OKLCH chroma and hue in degrees, by the same matrices as `perceptual_distance`.
+fn oklch_chroma_and_hue(color: Rgba) -> (f32, f32) {
+    let [r, g, b] = [color.red, color.green, color.blue].map(|channel| {
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    let l = (0.412_221_47 * r + 0.536_332_5 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    let a = 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s;
+    let b = 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_8 * s;
+    (a.hypot(b), b.atan2(a).to_degrees().rem_euclid(360.0))
+}
+
+/// A wash of blue over a cream editor is grey, and of orange over a teal one
+/// is olive. The orange and blue fills keep their own hue on every editor.
+#[test]
+fn orange_blue_fills_stay_orange_and_blue_on_every_editor() {
+    // GitComet's own fills: orange at 62 to 70 degrees, blue at 258 to 262,
+    // chroma from 0.014.
+    const ORANGE: std::ops::RangeInclusive<f32> = 50.0..=80.0;
+    const BLUE: std::ops::RangeInclusive<f32> = 245.0..=275.0;
+    const MIN_CHROMA: f32 = 0.010;
+    let mut failures = Vec::new();
+    for (key, _) in bundled_theme_keys() {
+        let theme = AppTheme::from_key(&key).expect("bundled theme should load");
+        let colors = with_diff_palette(theme, DiffPalette::OrangeBlue).colors;
+        for (name, set, hues) in [
+            ("removed", colors.diff.removed, ORANGE),
+            ("added", colors.diff.added, BLUE),
+        ] {
+            for (token, fill) in [
+                ("background", set.background),
+                ("focused_background", set.focused_background),
+                ("gutter_background", set.gutter_background),
+                ("word_background", set.word_background),
+            ] {
+                let (chroma, hue) =
+                    oklch_chroma_and_hue(composite_over(colors.editor.background, fill));
+                if chroma < MIN_CHROMA || !hues.contains(&hue) {
+                    failures.push(format!(
+                        "{key} diff_orange_blue.{name}.{token}: hue {hue:.0} outside {hues:?} \
+                         or chroma {chroma:.3} < {MIN_CHROMA}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A theme file written before the gutter tint, the split filler and the
+/// orange and blue palette existed. Its colours are not the bundled theme's,
+/// so a token copied from there shows.
+fn theme_without_the_newer_diff_tokens(base_key: &str) -> serde_json::Value {
+    use serde_json::json;
+
+    let mut fixture = test_theme_bundle_value(base_key);
+    let colors = &mut fixture["themes"][0]["colors"];
+    colors["editor"]["foreground"] = json!("#c0ffeeff");
+    for (name, foreground) in [
+        ("added", "#11aa33ff"),
+        ("removed", "#aa1133ff"),
+        ("modified", "#aa8811ff"),
+    ] {
+        let set = &mut colors["diff"][name];
+        set["foreground"] = json!(foreground);
+        set.as_object_mut()
+            .expect("a diff set should be an object")
+            .remove("gutter_background")
+            .expect("the bundled set should define gutter_background");
+    }
+    for token in ["diff_filler_background", "diff_filler_hatch"] {
+        colors["editor"]
+            .as_object_mut()
+            .expect("editor should be an object")
+            .remove(token)
+            .expect("the bundled editor should define the filler tokens");
+    }
+    colors
+        .as_object_mut()
+        .expect("colors should be an object")
+        .remove("diff_orange_blue")
+        .expect("the bundled theme should define diff_orange_blue");
+    fixture
+}
+
+#[test]
+fn a_theme_without_the_newer_diff_tokens_gets_washes_of_its_own_colors() {
+    let wash = |hex: u32, alpha: f32| with_alpha(gpui::rgba(hex), alpha);
+    for (base_key, [orange, blue, pink]) in [
+        (DEFAULT_DARK_THEME_KEY, [0xffb667ff, 0x8cb8ffff, 0xf199c3ff]),
+        (
+            DEFAULT_LIGHT_THEME_KEY,
+            [0x9a4a00ff, 0x1450b8ff, 0x931e63ff],
+        ),
+    ] {
+        let theme =
+            AppTheme::from_json_str(&theme_without_the_newer_diff_tokens(base_key).to_string())
+                .expect("a theme without the newer diff tokens should load");
+        let colors = theme.colors;
+
+        for (set, foreground) in [
+            (colors.diff.added, 0x11aa33ff),
+            (colors.diff.removed, 0xaa1133ff),
+            (colors.diff.modified, 0xaa8811ff),
+        ] {
+            assert_eq!(set.gutter_background, wash(foreground, 0.18), "{base_key}");
+        }
+        assert_eq!(
+            colors.editor.diff_filler_background,
+            wash(0xc0ffeeff, 0.03),
+            "{base_key}"
+        );
+        assert_eq!(
+            colors.editor.diff_filler_hatch,
+            wash(0xc0ffeeff, 0.14),
+            "{base_key}"
+        );
+
+        // Orange and blue come from the bundled theme, as washes and not as
+        // its fills, which are opaque and tuned to its own editor.
+        let orange_blue = with_diff_palette(theme, DiffPalette::OrangeBlue)
+            .colors
+            .diff;
+        for (set, foreground) in [
+            (orange_blue.removed, orange),
+            (orange_blue.added, blue),
+            (orange_blue.modified, pink),
+        ] {
+            assert_eq!(
+                set,
+                super::DiffColorSet {
+                    foreground: gpui::rgba(foreground),
+                    background: wash(foreground, 0.08),
+                    gutter_background: wash(foreground, 0.18),
+                    word_background: wash(foreground, 0.24),
+                    focused_background: wash(foreground, 0.13),
+                },
+                "{base_key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_theme_that_defines_the_newer_diff_tokens_keeps_its_own() {
+    use serde_json::json;
+
+    let mut fixture = test_theme_bundle_value(DEFAULT_DARK_THEME_KEY);
+    let colors = &mut fixture["themes"][0]["colors"];
+    colors["editor"]["diff_filler_background"] = json!("#010203ff");
+    colors["editor"]["diff_filler_hatch"] = json!("#040506ff");
+    colors["diff"]["added"]["gutter_background"] = json!("#070809ff");
+    colors["diff_orange_blue"]["removed"] = json!({
+        "foreground": "#0a0b0cff",
+        "background": "#0d0e0fff",
+        "gutter_background": "#101112ff",
+        "word_background": "#131415ff",
+        "focused_background": "#161718ff"
+    });
+    let theme = AppTheme::from_json_str(&fixture.to_string())
+        .expect("a theme with the newer diff tokens should load");
+
+    let editor = theme.colors.editor;
+    assert_eq!(editor.diff_filler_background, gpui::rgba(0x010203ff));
+    assert_eq!(editor.diff_filler_hatch, gpui::rgba(0x040506ff));
+    assert_eq!(
+        theme.colors.diff.added.gutter_background,
+        gpui::rgba(0x070809ff)
+    );
+    assert_eq!(
+        with_diff_palette(theme, DiffPalette::OrangeBlue)
+            .colors
+            .diff
+            .removed,
+        super::DiffColorSet {
+            foreground: gpui::rgba(0x0a0b0cff),
+            background: gpui::rgba(0x0d0e0fff),
+            gutter_background: gpui::rgba(0x101112ff),
+            word_background: gpui::rgba(0x131415ff),
+            focused_background: gpui::rgba(0x161718ff),
+        }
+    );
+}
+
 #[test]
 fn bundled_light_theme_foregrounds_have_strong_canvas_contrast() {
-    for key in ["gitcomet_light", "sunset_veil"] {
+    // Syntax colours keep 6.0:1 on the row fills; on the changed-word wash
+    // they keep WCAG AA, which lets the wash be seen (#870).
+    const SYNTAX_ON_WORD_WASH: f32 = 4.5;
+    let themes = ["gitcomet_light", "sunset_veil"]
+        .into_iter()
+        .flat_map(|key| DiffPalette::ALL.map(|palette| (key, palette)));
+    for (key, palette) in themes {
         let theme = AppTheme::from_key(key).expect("light theme should load");
+        let theme = with_diff_palette(theme, palette);
+        let key = &format!("{key} [{}]", palette.key());
         let colors = theme.colors;
         let canvas = colors.surface.canvas;
+        // The wash is painted over its row, so it is measured there.
+        let word_on_row = |set: super::DiffColorSet| {
+            composite_over(
+                composite_over(colors.editor.background, set.background),
+                set.word_background,
+            )
+        };
+        // Moved text (#883) wears the modified wash over an added or removed row.
+        let moved_on_row = |set: super::DiffColorSet| {
+            composite_over(
+                composite_over(colors.editor.background, set.background),
+                colors.diff.modified.word_background,
+            )
+        };
 
         for (token, color, minimum) in [
             ("primary", colors.foreground.primary, 7.0),
@@ -1777,9 +2324,22 @@ fn bundled_light_theme_foregrounds_have_strong_canvas_contrast() {
             assert_min_contrast(key, name, set.foreground, set.background, 4.5);
             assert_min_contrast(
                 key,
-                &format!("{name}.word"),
+                &format!("{name}.gutter"),
                 set.foreground,
-                set.word_background,
+                set.gutter_background,
+                4.5,
+            );
+        }
+        // A set's foreground is drawn on a word fill only for moved text.
+        for (name, set) in [
+            ("diff.added", colors.diff.added),
+            ("diff.removed", colors.diff.removed),
+        ] {
+            assert_min_contrast(
+                key,
+                &format!("{name}.moved"),
+                colors.diff.modified.foreground,
+                moved_on_row(set),
                 4.5,
             );
         }
@@ -1835,20 +2395,42 @@ fn bundled_light_theme_foregrounds_have_strong_canvas_contrast() {
                 );
             }
 
-            for (surface_name, surface) in [
-                ("diff.added", colors.diff.added.background),
-                ("diff.added.word", colors.diff.added.word_background),
-                ("diff.removed", colors.diff.removed.background),
-                ("diff.removed.word", colors.diff.removed.word_background),
-                ("diff.modified", colors.diff.modified.background),
-                ("diff.modified.word", colors.diff.modified.word_background),
+            for (surface_name, surface, minimum) in [
+                ("diff.added", colors.diff.added.background, 6.0),
+                (
+                    "diff.added.word",
+                    word_on_row(colors.diff.added),
+                    SYNTAX_ON_WORD_WASH,
+                ),
+                ("diff.removed", colors.diff.removed.background, 6.0),
+                (
+                    "diff.removed.word",
+                    word_on_row(colors.diff.removed),
+                    SYNTAX_ON_WORD_WASH,
+                ),
+                ("diff.modified", colors.diff.modified.background, 6.0),
+                (
+                    "diff.modified.word",
+                    word_on_row(colors.diff.modified),
+                    SYNTAX_ON_WORD_WASH,
+                ),
+                (
+                    "diff.added.moved",
+                    moved_on_row(colors.diff.added),
+                    SYNTAX_ON_WORD_WASH,
+                ),
+                (
+                    "diff.removed.moved",
+                    moved_on_row(colors.diff.removed),
+                    SYNTAX_ON_WORD_WASH,
+                ),
             ] {
                 assert_min_contrast(
                     key,
                     &format!("syntax.{token}/{surface_name}"),
                     color,
                     surface,
-                    6.0,
+                    minimum,
                 );
             }
         }

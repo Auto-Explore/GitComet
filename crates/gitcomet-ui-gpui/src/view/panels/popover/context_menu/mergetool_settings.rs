@@ -16,7 +16,7 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         show_line_numbers,
         crate::session_ui::show_marker_map(cx),
         crate::appearance::current(cx).italic_comments,
-        pane.diff_whitespace_mode,
+        pane.diff_comparison.whitespace,
         pane.reveal_whitespace_chars,
     );
     model.items.extend(diff_placement::submenu(pane));
@@ -102,9 +102,9 @@ fn model_for_mergetool_settings(
             icon: italic_comments.then_some("icons/check.svg".into()),
             shortcut: None,
             disabled_reason: None,
-            action: Box::new(ContextMenuAction::SetItalicComments {
-                enabled: !italic_comments,
-            }),
+            action: Box::new(ContextMenuAction::SetDiffViewOption(
+                DiffViewOption::ItalicComments(!italic_comments),
+            )),
         },
         // The source columns honour the diff view's whitespace options, so the
         // cog offers the same two toggles rather than making the user leave the
@@ -114,18 +114,18 @@ fn model_for_mergetool_settings(
             icon: (whitespace_mode == DiffWhitespaceMode::Show).then_some("icons/check.svg".into()),
             shortcut: None,
             disabled_reason: None,
-            action: Box::new(ContextMenuAction::SetDiffWhitespaceMode {
-                mode: whitespace_mode.toggled(),
-            }),
+            action: Box::new(ContextMenuAction::SetDiffViewOption(
+                DiffViewOption::Whitespace(whitespace_mode.toggled()),
+            )),
         },
         ContextMenuItem::Entry {
             label: "Reveal whitespace characters".into(),
             icon: reveal_whitespace_chars.then_some("icons/check.svg".into()),
             shortcut: None,
             disabled_reason: None,
-            action: Box::new(ContextMenuAction::SetDiffRevealWhitespaceChars {
-                enabled: !reveal_whitespace_chars,
-            }),
+            action: Box::new(ContextMenuAction::SetDiffViewOption(
+                DiffViewOption::RevealWhitespace(!reveal_whitespace_chars),
+            )),
         },
     ]);
     ContextMenuModel::new(items)
@@ -213,9 +213,9 @@ mod tests {
                         && icon.is_none()
                         && matches!(
                             action.as_ref(),
-                            ContextMenuAction::SetDiffWhitespaceMode {
-                                mode: DiffWhitespaceMode::Show
-                            }
+                            ContextMenuAction::SetDiffViewOption(DiffViewOption::Whitespace(
+                                DiffWhitespaceMode::Show
+                            ))
                         )
             )
         }));
@@ -227,7 +227,9 @@ mod tests {
                         && icon.is_some()
                         && matches!(
                             action.as_ref(),
-                            ContextMenuAction::SetDiffRevealWhitespaceChars { enabled: false }
+                            ContextMenuAction::SetDiffViewOption(DiffViewOption::RevealWhitespace(
+                                false
+                            ))
                         )
             )
         }));

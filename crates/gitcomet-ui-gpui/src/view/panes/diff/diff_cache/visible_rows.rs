@@ -24,7 +24,8 @@ impl DiffRenderer {
             self.invalidate_diff_wrap_visible_cache();
             self.diff_focused_change_block = None;
         }
-        if self.diff_case_mode == DiffCaseMode::Ignore || self.is_collapsed_diff_projection_active()
+        if self.diff_comparison.case == DiffCaseMode::Ignore
+            || self.is_collapsed_diff_projection_active()
         {
             self.reset_collapsed_diff_projection(false);
             self.ensure_diff_visible_indices_for_search();
@@ -43,7 +44,7 @@ impl DiffRenderer {
         let is_file_view = self.is_file_diff_view_active();
         let collapsed_projection_active = self.is_collapsed_diff_projection_active();
         let projection_rev = if collapsed_projection_active
-            || (is_file_view && self.diff_case_mode == DiffCaseMode::Ignore)
+            || (is_file_view && self.diff_comparison.case == DiffCaseMode::Ignore)
         {
             self.diff_visible_projection_rev
         } else {

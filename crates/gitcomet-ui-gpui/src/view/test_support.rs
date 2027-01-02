@@ -598,14 +598,52 @@ pub(in crate::view) fn diff_word_wrap(view: &GitCometView) -> bool {
     view.diff_word_wrap
 }
 
+pub(in crate::view) fn diff_lens(view: &GitCometView, cx: &gpui::App) -> bool {
+    view.ui_model.read(cx).preferences.diff.lens
+}
+
 pub(in crate::view) fn diff_show_line_numbers(view: &GitCometView) -> bool {
     view.diff_show_line_numbers
+}
+
+fn diff_pane_theme(view: &GitCometView, app: &App) -> AppTheme {
+    view.diff_renderer.read(app).theme
+}
+
+/// `view`, its window and its diff pane colour diffs with `palette`, as the
+/// view's theme defines it.
+pub(in crate::view) fn assert_diff_palette(
+    view: &GitCometView,
+    app: &App,
+    palette: crate::appearance::DiffPalette,
+) {
+    let metrics = crate::appearance::current(app);
+    assert_eq!(metrics.diff_palette, palette);
+    let colors = |diff_palette| {
+        let metrics = crate::appearance::Appearance {
+            diff_palette,
+            ..metrics
+        };
+        view.theme.with_appearance(metrics).colors.diff
+    };
+    let window_theme = AppTheme::for_window(app, view.window_handle.window_id()).unwrap();
+    for (owner, theme) in [
+        ("view", view.theme),
+        ("window", window_theme),
+        ("diff pane", diff_pane_theme(view, app)),
+    ] {
+        assert_eq!(theme.metrics.diff_palette, palette, "{owner}");
+        assert_eq!(theme.colors.diff, colors(palette), "{owner}");
+    }
+    for other in crate::appearance::DiffPalette::ALL {
+        assert_eq!(colors(other) == colors(palette), other == palette);
+    }
 }
 
 pub(in crate::view) fn assert_italic_comments(view: &GitCometView, app: &App, enabled: bool) {
     assert_eq!(crate::appearance::current(app).italic_comments, enabled);
     assert_eq!(view.theme.metrics.italic_comments, enabled);
-    let theme = view.diff_renderer.read(app).theme;
+    let theme = diff_pane_theme(view, app);
     assert_eq!(theme.metrics.italic_comments, enabled);
     let expected = if enabled {
         gpui::FontStyle::Italic
@@ -623,9 +661,9 @@ pub(in crate::view) fn assert_italic_comments(view: &GitCometView, app: &App, en
 
 fn click_menu_over_copy_notice(
     cx: &mut gpui::VisualTestContext,
-    selector: &'static str,
+    selector: impl FnOnce(&mut gpui::VisualTestContext) -> &'static str,
     open: impl FnOnce(gpui::Point<gpui::Pixels>, &mut gpui::Window, &mut gpui::App),
-) {
+) -> &'static str {
     cx.update(|window, app| {
         crate::clipboard::copy_text(
             window.window_handle().window_id(),
@@ -641,6 +679,7 @@ fn click_menu_over_copy_notice(
     cx.update(|window, app| open(anchor, window, app));
     cx.run_until_parked();
     redraw(cx);
+    let selector = selector(cx);
     let action = cx.debug_bounds(selector).unwrap();
     assert!(
         action.contains(&close),
@@ -648,6 +687,7 @@ fn click_menu_over_copy_notice(
     );
     cx.simulate_click(close, gpui::Modifiers::default());
     cx.run_until_parked();
+    selector
 }
 
 pub(in crate::view) fn path_menu_edit_enabled(
@@ -672,9 +712,9 @@ pub(in crate::view) fn path_menu_edit_enabled(
 pub(in crate::view) fn assert_diff_menu_over_copy_notice(
     cx: &mut gpui::VisualTestContext,
     diff: &Entity<DiffRenderer>,
-    selector: &'static str,
+    selector: impl FnOnce(&mut gpui::VisualTestContext) -> &'static str,
 ) {
-    click_menu_over_copy_notice(cx, selector, |anchor, window, app| {
+    let selector = click_menu_over_copy_notice(cx, selector, |anchor, window, app| {
         diff.update(app, |pane, cx| {
             pane.open_popover_at(PopoverKind::DiffMenu, anchor, window, cx);
         });
@@ -690,20 +730,24 @@ pub(in crate::view) fn assert_hosted_menu_over_copy_notice(
     selector: &'static str,
 ) {
     use gitcomet_extension_api::{HostedAction, HostedMenuItem};
-    click_menu_over_copy_notice(cx, selector, |anchor, _, app| {
-        let id = host.id();
-        let action = HostedAction::new("Copy path", move |app| {
-            crate::clipboard::copy_text(
-                id,
-                "next".into(),
-                crate::clipboard::CopySource::Extension,
-                "Path",
-                app,
-            );
-        });
-        host.open_menu(anchor, vec![HostedMenuItem::action(action)], app)
-            .unwrap();
-    });
+    click_menu_over_copy_notice(
+        cx,
+        |_| selector,
+        |anchor, _, app| {
+            let id = host.id();
+            let action = HostedAction::new("Copy path", move |app| {
+                crate::clipboard::copy_text(
+                    id,
+                    "next".into(),
+                    crate::clipboard::CopySource::Extension,
+                    "Path",
+                    app,
+                );
+            });
+            host.open_menu(anchor, vec![HostedMenuItem::action(action)], app)
+                .unwrap();
+        },
+    );
     assert_eq!(
         cx.read_from_clipboard()
             .and_then(|item| item.text())

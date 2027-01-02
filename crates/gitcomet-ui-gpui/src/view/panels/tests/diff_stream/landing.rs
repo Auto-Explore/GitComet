@@ -129,7 +129,7 @@ fn toggle_marker_map(
                         && icon.is_some() == was_enabled
                         && matches!(
                             action.as_ref(),
-                            ContextMenuAction::SetShowMarkerMap { enabled: next } if *next != was_enabled
+                            ContextMenuAction::SetDiffViewOption(DiffViewOption::MarkerMap(next)) if *next != was_enabled
                         )
             )));
             host.open_popover_at(menu, gpui::point(px(72.), px(72.)), window, cx);

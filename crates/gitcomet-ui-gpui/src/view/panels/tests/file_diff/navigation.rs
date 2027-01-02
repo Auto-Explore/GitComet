@@ -3,7 +3,7 @@
 use super::*;
 
 /// Three change blocks; the first spans two lines so navigation can start mid-block.
-fn build_full_diff_multi_block_fixture_texts() -> (String, String, String) {
+pub(super) fn build_full_diff_multi_block_fixture_texts() -> (String, String, String) {
     let old_text =
         "alpha\nold one\nold two\nmiddle one\nold three\nmiddle two\nold four\nomega\n".to_string();
     let new_text =
@@ -87,7 +87,7 @@ fn set_diff_text_selection_for_test(
 
 /// Loads `fixture` as a Full-mode file diff in `diff_view` with nothing
 /// selected, and returns its navigation stops once there are `expected_stops`.
-fn activate_full_diff_nav_fixture(
+pub(super) fn activate_full_diff_nav_fixture(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
@@ -866,7 +866,7 @@ index 1111111..2222222 100644
         },
         |pane| {
             (
-                pane.diff_whitespace_mode,
+                pane.diff_comparison.whitespace,
                 pane.is_file_diff_view_active(),
                 pane.file_diff_cache_inflight.is_some(),
                 pane.diff_nav_entries(),
@@ -952,7 +952,7 @@ index 1111111..2222222 100644
         },
         |pane| {
             (
-                pane.diff_case_mode,
+                pane.diff_comparison.case,
                 pane.is_file_diff_view_active(),
                 pane.file_diff_cache_inflight.is_some(),
                 pane.diff_nav_entries(),

@@ -6,7 +6,7 @@ use crate::view::panes::diff::diff_cache::PatchInlineVisibleMap;
 use crate::view::panes::diff::helpers::state::DiffChangeSide;
 use std::path::PathBuf;
 
-fn push_regular_diff_content_mode_state(
+pub(super) fn push_regular_diff_content_mode_state(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
@@ -616,6 +616,8 @@ fn focused_change_block_rows(
 }
 
 mod cache_and_blame;
+#[cfg(target_os = "linux")]
+pub(super) mod capture_support;
 mod fixtures;
 mod scrolling;
 mod syntax;
@@ -1100,10 +1102,18 @@ mod engine;
 mod folding;
 mod ignore_case;
 mod layout;
+mod lens;
+#[cfg(target_os = "linux")]
+mod lens_capture;
 mod marker_map;
 mod navigation;
 mod rebuild_retry;
+#[cfg(target_os = "linux")]
+mod row_capture;
+mod row_paint;
 mod selection;
+#[cfg(target_os = "linux")]
+mod word_wash_capture;
 mod wrap_fuzz;
 mod wrapping;
 mod zero_rows;

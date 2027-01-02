@@ -2436,6 +2436,63 @@ fn persist_ui_settings_round_trips_italic_comments_and_keeps_it_when_unset() {
     assert_eq!(load_from_path(&path).italic_comments, Some(true));
 }
 
+/// The palette is stored by key as an opaque string: the UI maps a key it
+/// does not know to red and green, so a newer build's choice is kept.
+#[test]
+fn the_diff_palette_round_trips_and_older_or_unknown_values_still_load() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    let seed = |palette: Option<serde_json::Value>| {
+        let mut file = serde_json::json!({
+            "version": CURRENT_SESSION_FILE_VERSION,
+            "italic_comments": true,
+        });
+        if let Some(palette) = palette {
+            file["diff_palette"] = palette;
+        }
+        persist_to_path(&path, &file).expect("seed session file");
+        load_from_path(&path)
+    };
+    assert_eq!(seed(None).diff_palette, None);
+    assert_eq!(
+        seed(Some("something-newer".into())).diff_palette.as_deref(),
+        Some("something-newer")
+    );
+    let wrong_type = seed(Some(7.into()));
+    assert_eq!(wrong_type.diff_palette, None);
+    assert_eq!(wrong_type.italic_comments, Some(true));
+
+    for (settings, expected) in [
+        (
+            UiSettings {
+                diff_palette: Some("orange_blue".into()),
+                ..UiSettings::default()
+            },
+            "orange_blue",
+        ),
+        (
+            UiSettings {
+                italic_comments: Some(false),
+                ..UiSettings::default()
+            },
+            "orange_blue",
+        ),
+        (
+            UiSettings {
+                diff_palette: Some("red_green".into()),
+                ..UiSettings::default()
+            },
+            "red_green",
+        ),
+    ] {
+        persist_ui_settings_to_path(settings, &path).expect("persist ui settings");
+        assert_eq!(
+            load_from_path(&path).diff_palette.as_deref(),
+            Some(expected)
+        );
+    }
+}
+
 #[test]
 fn show_marker_map_is_optional_and_survives_unrelated_settings_writes() {
     let dir = tempfile::tempdir().unwrap();
@@ -2713,6 +2770,7 @@ fn persist_ui_settings_round_trips_diff_render_settings() {
         UiSettings {
             diff_reveal_whitespace_chars: Some(true),
             diff_word_wrap: Some(true),
+            diff_lens: Some(true),
             diff_show_line_numbers: Some(false),
             mergetool_show_line_numbers: Some(false),
             mergetool_view_three_way: Some(false),
@@ -2725,6 +2783,7 @@ fn persist_ui_settings_round_trips_diff_render_settings() {
     let loaded = load_from_path(&path);
     assert_eq!(loaded.diff_reveal_whitespace_chars, Some(true));
     assert_eq!(loaded.diff_word_wrap, Some(true));
+    assert_eq!(loaded.diff_lens, Some(true));
     assert_eq!(loaded.diff_show_line_numbers, Some(false));
     assert_eq!(loaded.mergetool_show_line_numbers, Some(false));
     assert_eq!(loaded.mergetool_view_three_way, Some(false));
@@ -3125,13 +3184,15 @@ fn persist_ui_settings_round_trips_empty_custom_git_executable_path() {
 }
 
 #[test]
-fn a_session_with_the_retired_commit_push_option_still_loads_and_saves() {
+fn a_session_with_retired_options_still_loads_and_saves() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("session.json");
     let previous = serde_json::json!({
         "version": CURRENT_SESSION_FILE_VERSION,
         "theme_mode": "dark",
         "commit_push_after_enabled": true,
+        "diff_layout_mode": "exact",
+        "diff_case_mode": "ignore",
     });
     fs::write(&path, previous.to_string()).unwrap();
     assert_eq!(load_from_path(&path).theme_mode.as_deref(), Some("dark"));
@@ -3147,7 +3208,9 @@ fn a_session_with_the_retired_commit_push_option_still_loads_and_saves() {
 
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(saved["theme_mode"], "light");
+    assert_eq!(saved["diff_case_mode"], "ignore");
     assert!(saved.get("commit_push_after_enabled").is_none());
+    assert!(saved.get("diff_layout_mode").is_none());
 }
 
 #[test]

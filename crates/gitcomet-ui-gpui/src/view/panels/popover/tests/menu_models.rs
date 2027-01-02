@@ -49,9 +49,9 @@ fn diff_mode_controls_follow_the_pane_when_the_preference_differs(cx: &mut gpui:
                 assert!(actions.items.iter().any(|item| matches!(
                     item,
                     ContextMenuItem::Entry { icon: Some(_), action, disabled_reason: None, .. }
-                        if matches!(action.as_ref(), ContextMenuAction::SetDiffCaseMode {
-                            mode: DiffCaseMode::Sensitive
-                        })
+                        if matches!(action.as_ref(), ContextMenuAction::SetDiffViewOption(
+                            DiffViewOption::Case(DiffCaseMode::Sensitive)
+                        ))
                 )));
             });
         });

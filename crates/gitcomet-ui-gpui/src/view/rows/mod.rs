@@ -1302,6 +1302,7 @@ pub(in crate::view) use self::conflict_resolver::{
     resolved_output_gutter_width, resolved_output_line_no_width,
 };
 pub(in crate::view) use self::diff::blame_presentation::{BlameRenderCtx, build_row_blame_paint};
+pub(in crate::view) use self::diff::{DiffLensLine, DiffLensLines, DiffLensSource, DiffLensState};
 pub(in crate::view) use self::diff_canvas::blame_gutter_row_canvas;
 #[cfg(test)]
 pub(in crate::view) use self::history::take_markdown_image_stats_for_tests;
@@ -1345,11 +1346,11 @@ pub(in crate::view) use diff_text::{
     DiffSyntaxEdit, DiffSyntaxLanguage, DiffSyntaxMode, DiffTextWrapper, LiveSyntaxDocument,
     LiveSyntaxSnapshot, LiveSyntaxSyncOutcome, PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES,
     PrepareDiffSyntaxDocumentResult, PreparedDiffSyntaxDocument, PreparedDiffSyntaxLine,
-    PreparedDiffSyntaxReparseSeed, SyntaxPair, default_diff_syntax_budget,
+    PreparedDiffSyntaxReparseSeed, RowMarks, SyntaxPair, default_diff_syntax_budget,
     diff_syntax_language_for_path, drain_completed_prepared_diff_syntax_chunk_builds,
     drain_completed_prepared_diff_syntax_chunk_builds_for_document,
     has_pending_prepared_diff_syntax_chunk_builds, inject_background_prepared_diff_syntax_document,
-    line_display_text, live_syntax_document_supported, live_syntax_reparse,
+    line_display_text, live_syntax_document_supported, live_syntax_reparse, no_word_ranges,
     prepare_diff_syntax_document_in_background_text_with_reuse,
     prepare_diff_syntax_document_with_budget_reuse_text,
     prepared_diff_syntax_document_is_available, prepared_diff_syntax_line_for_inline_diff_row,
@@ -1368,17 +1369,16 @@ pub(in crate::view) use self::diff_canvas::annotation::{
 };
 
 pub(in crate::view) use self::diff_canvas::{
-    AnnotArea, DiffStageHover, DiffStageSlot, DiffTextWrapSlice, DiffWrapByteRange,
+    AnnotArea, DiffStageHover, DiffStageSlot, DiffTextWrapSlice, DiffWordFill, DiffWrapByteRange,
     DiffWrapMetrics, LineNumberCells, diff_change_bar_width as diff_canvas_change_bar_width,
     diff_row_horizontal_padding as diff_canvas_row_horizontal_padding, diff_text_wrap_metrics,
     horizontal_column, is_streamable_diff_text, whitespace_visible_diff_offset_map,
 };
 #[cfg(test)]
 pub(in crate::view) use self::diff_canvas::{
-    DiffPaintRecord, FocusedChangeBlockPaint, clear_diff_paint_log_for_tests,
-    clear_focused_change_block_paint_log_for_tests,
-    diff_inline_text_start as diff_canvas_inline_text_start, diff_paint_log_for_tests,
-    diff_single_column_text_start as diff_canvas_single_column_text_start,
+    DiffPaintRecord, DiffRowSurfacePaint, FocusedChangeBlockPaint, clear_diff_paint_log_for_tests,
+    clear_diff_row_surface_log_for_tests, clear_focused_change_block_paint_log_for_tests,
+    diff_paint_log_for_tests, diff_row_surface_log_for_tests,
     diff_text_wrap_char_width as diff_canvas_text_wrap_char_width,
     focused_change_block_paint_log_for_tests,
 };

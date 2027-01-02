@@ -38,9 +38,8 @@ impl DiffStreamView {
         if previous.content_mode != diff.content_mode {
             self.dimensions = None;
         }
-        let text_changed = previous.engine != diff.engine
-            || previous.whitespace_mode != diff.whitespace_mode
-            || previous.case_mode != diff.case_mode;
+        let text_changed =
+            previous.engine != diff.engine || previous.comparison() != diff.comparison();
         let reflow = current.width != old.width
             || current.scale != old.scale
             || current.fonts != old.fonts

@@ -52,6 +52,7 @@ impl PreferenceChange {
             Self::DiffEngine(v) => patch.diff_engine = Some(v.key().to_owned()),
             Self::DiffRevealWhitespaceChars(v) => patch.diff_reveal_whitespace_chars = Some(*v),
             Self::DiffWordWrap(v) => patch.diff_word_wrap = Some(*v),
+            Self::DiffLens(v) => patch.diff_lens = Some(*v),
             Self::DiffTabSize(v) => patch.diff_tab_size = Some(*v),
             Self::DiffShowLineNumbers(v) => patch.diff_show_line_numbers = Some(*v),
             Self::ThemeMode(v) => patch.theme_mode = Some(v.key().to_owned()),

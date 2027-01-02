@@ -220,16 +220,10 @@ fn assert_graph_gradient_changes_only_the_fade(cx: &mut gpui::TestAppContext, in
             view.update(app, |view, cx| {
                 view.set_history_show_graph_gradient(enabled, cx)
             });
-            let theme = AppTheme::current(app);
+            let mut theme = AppTheme::current(app);
             if theme.graph_fade_opacity != opacity {
-                crate::theme::set_window_theme(
-                    app,
-                    window.window_handle().window_id(),
-                    AppTheme {
-                        graph_fade_opacity: opacity,
-                        ..theme
-                    },
-                );
+                theme.graph_fade_opacity = opacity;
+                crate::theme::set_window_theme(app, window.window_handle().window_id(), theme);
             }
         });
         let paint = graph_paint(cx, area);

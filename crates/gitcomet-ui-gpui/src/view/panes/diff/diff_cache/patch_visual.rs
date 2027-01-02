@@ -207,7 +207,7 @@ impl DiffRenderer {
         (
             self.patch_line_kinds.visual,
             self.patch_line_kinds.case_only,
-        ) = patch_line_visuals(diff, self.diff_comparison());
+        ) = patch_line_visuals(diff, self.diff_comparison);
     }
 
     pub(in crate::view) fn rebuild_patch_visual_line_kinds_from_current_diff(&mut self) {
@@ -328,7 +328,7 @@ impl DiffRenderer {
                 return;
             };
             let (old_text, new_text) = (diff_content_text(&old), diff_content_text(&new));
-            let (old_ranges, new_ranges) = match self.diff_case_mode {
+            let (old_ranges, new_ranges) = match self.diff_comparison.case {
                 DiffCaseMode::Sensitive => capped_word_diff_ranges(old_text, new_text),
                 DiffCaseMode::Ignore => capped_word_diff_ranges_ignoring_case(old_text, new_text),
             };

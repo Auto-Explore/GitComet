@@ -76,6 +76,20 @@ impl CommitMenuRefs {
     }
 }
 
+/// A diff view option the diff cog and the merge tool's settings flip: one
+/// closed set, handled in one exhaustive match.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::view) enum DiffViewOption {
+    Whitespace(DiffWhitespaceMode),
+    Case(DiffCaseMode),
+    RevealWhitespace(bool),
+    WordWrap(bool),
+    LineNumbers(bool),
+    MarkerMap(bool),
+    ItalicComments(bool),
+    Lens(bool),
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) enum ShaKind {
     Commit,
@@ -506,29 +520,9 @@ pub(in crate::view) enum ContextMenuAction {
     SetDiffPlacement {
         placement: DiffPlacement,
     },
-    SetDiffWhitespaceMode {
-        mode: DiffWhitespaceMode,
-    },
-    SetDiffCaseMode {
-        mode: DiffCaseMode,
-    },
+    SetDiffViewOption(DiffViewOption),
     SetDiffEngineOverride {
         engine: Option<DiffEngine>,
-    },
-    SetDiffRevealWhitespaceChars {
-        enabled: bool,
-    },
-    SetDiffWordWrap {
-        enabled: bool,
-    },
-    SetDiffShowLineNumbers {
-        enabled: bool,
-    },
-    SetShowMarkerMap {
-        enabled: bool,
-    },
-    SetItalicComments {
-        enabled: bool,
     },
     SetExplorerVisibility {
         repo_id: RepoId,

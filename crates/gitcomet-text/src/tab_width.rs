@@ -166,6 +166,45 @@ pub fn raw_offset_for_display_offset(width: usize, line: &str, display: usize) -
     line.len()
 }
 
+/// Display offsets of ascending raw offsets into one line, found in a single
+/// pass over it however many are asked for. Each agrees with
+/// [`display_offset_for_raw_offset`].
+pub struct DisplayOffsets<'a> {
+    width: usize,
+    chars: std::str::CharIndices<'a>,
+    raw_len: usize,
+    display: usize,
+    column: usize,
+    /// The next character, whose raw offset no query has passed yet.
+    pending: Option<(usize, char)>,
+}
+
+impl<'a> DisplayOffsets<'a> {
+    pub fn new(width: usize, line: &'a str) -> Self {
+        let mut chars = line.char_indices();
+        let pending = chars.next();
+        Self {
+            width,
+            chars,
+            raw_len: line.len(),
+            display: 0,
+            column: 0,
+            pending,
+        }
+    }
+
+    /// The display offset of `raw`, which is at or after the last one asked.
+    pub fn at(&mut self, raw: usize) -> usize {
+        let raw = raw.min(self.raw_len);
+        while let Some((_, ch)) = self.pending.filter(|(ix, _)| *ix < raw) {
+            self.display += char_expanded_len(self.width, ch, self.column);
+            self.column += char_columns(self.width, ch, self.column);
+            self.pending = self.chars.next();
+        }
+        self.display
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,5 +264,23 @@ mod tests {
             raw_offset_for_display_offset(width, line, expanded.len()),
             line.len()
         );
+    }
+
+    #[test]
+    fn display_offsets_of_ascending_raw_offsets_match_the_per_offset_lookup() {
+        for line in ["\ta\tbc\t\tdé\tf", "no tabs é", "\t", ""] {
+            for width in [1, 2, 4, 8] {
+                let mut display = DisplayOffsets::new(width, line);
+                for raw in
+                    (0..=line.len() + 2).filter(|raw| line.is_char_boundary((*raw).min(line.len())))
+                {
+                    assert_eq!(
+                        display.at(raw),
+                        display_offset_for_raw_offset(width, line, raw),
+                        "{line:?} tab {width} raw {raw}"
+                    );
+                }
+            }
+        }
     }
 }

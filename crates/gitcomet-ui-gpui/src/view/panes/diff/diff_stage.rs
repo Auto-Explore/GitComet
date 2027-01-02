@@ -1,6 +1,7 @@
 //! Stage/unstage of a single diff line from the hover button painted in a diff
-//! row's left gutter. The button is only an entry point: it reuses the same
-//! patch builder and messages as the diff context menu's "Stage line(s)".
+//! row's left gutter, or of the whole block when layout comparison judged the
+//! row's block. The button is only an entry point: it reuses the same patch
+//! builder and messages as the diff context menu's "Stage line(s)".
 
 use super::*;
 use gitcomet_core::domain::DiffLineKind;
@@ -44,8 +45,9 @@ impl DiffRenderer {
             })
     }
 
-    /// Unified patch for exactly the one line the gutter button belongs to,
-    /// built for the direction it will be applied in: an unstaged diff stages
+    /// Unified patch for the one line the gutter button belongs to, or for
+    /// every line of a block layout comparison judged, built for the direction
+    /// it will be applied in: an unstaged diff stages
     /// the line by applying it forward to the index, a staged diff unstages it
     /// by applying it in reverse. The two need different treatment of the
     /// neighbouring changes they leave behind, so the direction has to be
@@ -56,10 +58,17 @@ impl DiffRenderer {
         kind: DiffLineKind,
     ) -> Option<gitcomet_state::msg::ContentBytes> {
         let area = self.diff_stage_gutter_area()?;
-        let src_ix = self.diff_stage_gutter_src_ix(visible_ix, kind)?;
+        // A row of a block layout comparison judged stages the whole block.
+        let selected = if self.compared_block_lines(visible_ix).is_some() {
+            let sources = self.diff_line_sources(self.rendered_diff_workdir()?);
+            self.selected_diff_lines(&sources, (visible_ix, visible_ix))
+                .change_src_ixs
+        } else {
+            let mut selected = FxHashSet::default();
+            selected.insert(self.diff_stage_gutter_src_ix(visible_ix, kind)?);
+            selected
+        };
         let rows = self.patch_diff_rows_slice(0, self.patch_diff_row_len());
-        let mut selected = FxHashSet::default();
-        selected.insert(src_ix);
         let (rows, selected) = self.prepare_line_patch_rows(rows, selected);
         super::diff_text::DiffLineAction::stage_or_unstage(area).build_patch(&rows, &selected)
     }
@@ -78,9 +87,9 @@ impl DiffRenderer {
         })
     }
 
-    /// Apply the gutter button: stage the line in an unstaged diff, unstage it in
-    /// a staged one. The reducer reloads the diff once the command finishes, so
-    /// there is nothing to refresh here.
+    /// Apply the gutter button: stage the line, or its judged block, in an
+    /// unstaged diff, unstage it in a staged one. The reducer reloads the diff
+    /// once the command finishes, so there is nothing to refresh here.
     pub(in crate::view) fn stage_or_unstage_diff_line(
         &mut self,
         visible_ix: usize,

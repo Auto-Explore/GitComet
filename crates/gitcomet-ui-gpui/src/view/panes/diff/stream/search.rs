@@ -1,7 +1,7 @@
 use super::super::diff_search::{DiffSearchMatcher, DiffSearchOptions};
 use super::targets::{STREAM_DEFERRED_CHANGED_LINES, changed_lines};
 use super::{DiffStreamView, FileLanding, StreamBody, StreamSection};
-use crate::view::{DiffCaseMode, DiffContentMode, DiffViewMode, DiffWhitespaceMode, components};
+use crate::view::{DiffComparison, DiffContentMode, DiffViewMode, components};
 use gitcomet_core::diff_engine::DiffEngine;
 use gpui::{App, Context, SharedString};
 use rustc_hash::FxHashMap;
@@ -41,8 +41,7 @@ struct SearchDisplay {
     view_mode: DiffViewMode,
     content_mode: DiffContentMode,
     word_wrap: bool,
-    whitespace_mode: DiffWhitespaceMode,
-    case_mode: DiffCaseMode,
+    comparison: DiffComparison,
     engine: DiffEngine,
 }
 
@@ -52,8 +51,7 @@ impl StreamSearch {
             view_mode: preferences.view_mode,
             content_mode: preferences.content_mode,
             word_wrap: preferences.word_wrap,
-            whitespace_mode: preferences.whitespace_mode,
-            case_mode: preferences.case_mode,
+            comparison: preferences.comparison(),
             engine: preferences.engine,
         };
         if self.counted_under.replace(display) != Some(display) {

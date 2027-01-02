@@ -390,18 +390,13 @@ impl DiffRenderer {
                     let right =
                         self.text_diff_list(DiffTextRegion::SplitRight, rows, bottom_gutter, cx);
                     // Over the columns' rows, short of their scrollbars.
-                    let left_over = self.render_hosted_over_layer(
-                        Some(gitcomet_extension_api::DiffLineSide::Old),
-                        left_gutter,
-                        bottom_gutter,
-                        cx,
-                    );
-                    let right_over = self.render_hosted_over_layer(
-                        Some(gitcomet_extension_api::DiffLineSide::New),
-                        right_gutter,
-                        bottom_gutter,
-                        cx,
-                    );
+                    let [left_over, right_over] = [
+                        (gitcomet_extension_api::DiffLineSide::Old, left_gutter),
+                        (gitcomet_extension_api::DiffLineSide::New, right_gutter),
+                    ]
+                    .map(|(side, gutter)| {
+                        self.render_hosted_over_layer(Some(side), gutter, bottom_gutter, cx)
+                    });
                     // Built before `resize_handle` captures `cx`.
                     let split_annotate_handle = self
                         .annotation_active()
@@ -512,6 +507,7 @@ impl DiffRenderer {
                                     )
                                 }),
                         )
+                        .children(self.render_diff_lens(window, cx))
                         .into_any_element()
                 }
             }

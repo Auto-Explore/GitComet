@@ -214,7 +214,7 @@ impl DiffPaneView {
     fn comparison(&self, cx: &App) -> DiffComparison {
         self.renderer
             .as_ref()
-            .map(|pane| pane.read(cx).diff_comparison())
+            .map(|pane| pane.read(cx).diff_comparison)
             .unwrap_or_else(|| self.environment.preferences.read(cx).diff.comparison())
     }
 

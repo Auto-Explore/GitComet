@@ -407,7 +407,7 @@ index 1111111..2222222 100644
             .read(app)
             .diff_wrap_visible_cache_key
     });
-    cx.simulate_resize(gpui::size(px(760.0), px(520.0)));
+    cx.simulate_resize(gpui::size(px(768.0), px(520.0)));
     draw_and_drain_test_window(cx);
     cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);
@@ -1293,7 +1293,7 @@ async fn diff_word_wrap_column_count_consistency_with_available_width(
     let available_width = (content_width - scrollbar_gutter).max(px(0.0));
     let pad = rows::diff_canvas_row_horizontal_padding(ui_scale_percent);
     let inline_text_start = if show_line_numbers {
-        rows::diff_canvas_inline_text_start(ui_scale_percent)
+        rows::LineNumberCells::Both.text_start(ui_scale_percent.into())
     } else {
         pad
     };

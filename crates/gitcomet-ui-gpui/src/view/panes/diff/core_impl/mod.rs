@@ -1096,11 +1096,11 @@ impl DiffRenderer {
         next: DiffWhitespaceMode,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.diff_whitespace_mode == next {
+        if self.diff_comparison.whitespace == next {
             return;
         }
 
-        self.diff_whitespace_mode = next;
+        self.diff_comparison.whitespace = next;
         self.diff_comparison_changed(cx);
     }
 
@@ -1109,19 +1109,12 @@ impl DiffRenderer {
         next: DiffCaseMode,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.diff_case_mode == next {
+        if self.diff_comparison.case == next {
             return;
         }
 
-        self.diff_case_mode = next;
+        self.diff_comparison.case = next;
         self.diff_comparison_changed(cx);
-    }
-
-    pub(in crate::view) fn diff_comparison(&self) -> DiffComparison {
-        DiffComparison {
-            whitespace: self.diff_whitespace_mode,
-            case: self.diff_case_mode,
-        }
     }
 
     /// The rows that show as changed, and the words highlighted in them,
@@ -1187,6 +1180,15 @@ impl DiffRenderer {
         self.remap_focused_change_after_wrap();
         self.reset_diff_horizontal_scroll_state();
         self.diff_search_after_layout_change(search_anchor, cx);
+        cx.notify();
+    }
+
+    pub(in crate::view) fn set_diff_lens(&mut self, next: bool, cx: &mut gpui::Context<Self>) {
+        if self.diff_lens.enabled == next {
+            return;
+        }
+
+        self.diff_lens.enabled = next;
         cx.notify();
     }
 
@@ -2235,6 +2237,7 @@ impl DiffRenderer {
             syntax_epoch,
             query_generation: 0,
             styled: value,
+            word_fills: None,
         });
         if self.query_overlay.segments.len() > key {
             self.query_overlay.segments[key] = None;
@@ -2243,6 +2246,40 @@ impl DiffRenderer {
             .as_ref()
             .map(|entry| &entry.styled)
             .expect("just set")
+    }
+
+    /// The changed-word fills of the row whose text is cached at `key`,
+    /// built once for that text so a repaint only reads them. A row with no
+    /// cached text, such as a streamed line, builds them each time.
+    pub(in crate::view) fn diff_row_word_fills(
+        &mut self,
+        key: usize,
+        syntax_epoch: u64,
+        build: impl FnOnce(&mut Self) -> Vec<rows::DiffWordFill>,
+    ) -> Arc<[rows::DiffWordFill]> {
+        if let Some(fills) = self
+            .diff_row_text_entry(key, syntax_epoch)
+            .and_then(|entry| entry.word_fills.clone())
+        {
+            return fills;
+        }
+        let fills: Arc<[rows::DiffWordFill]> = build(self).into();
+        if let Some(entry) = self.diff_row_text_entry(key, syntax_epoch) {
+            entry.word_fills = Some(Arc::clone(&fills));
+        }
+        fills
+    }
+
+    /// The text cached at `key`, while it is current.
+    fn diff_row_text_entry(
+        &mut self,
+        key: usize,
+        syntax_epoch: u64,
+    ) -> Option<&mut VersionedCachedDiffStyledText> {
+        self.diff_text_segments_cache
+            .get_mut(key)
+            .and_then(Option::as_mut)
+            .filter(|entry| entry.syntax_epoch == syntax_epoch)
     }
 }
 
@@ -2295,6 +2332,7 @@ impl DiffRenderer {
                 syntax_epoch: self.worktree_preview_style_cache_epoch,
                 query_generation: 0,
                 styled: value,
+                word_fills: None,
             },
         );
     }

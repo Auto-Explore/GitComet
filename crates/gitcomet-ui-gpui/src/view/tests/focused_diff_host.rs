@@ -193,6 +193,42 @@ fn focused_diff_cog_repaints_comments_in_the_regular_and_italic_faces(
 }
 
 #[gpui::test]
+fn focused_diff_and_mergetool_windows_take_a_new_diff_palette_live(cx: &mut gpui::TestAppContext) {
+    use crate::appearance::{Appearance, DiffPalette};
+    let (diff, diff_cx) = focused(cx, true);
+    let diff_window = diff_cx.update(|window, _| window.window_handle());
+    let (merge, cx) = mergetool(cx, Arc::new(AtomicI32::new(0)));
+    let mut diff_cx = gpui::VisualTestContext::from_window(diff_window, cx);
+    let hosted_theme = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let renderer = hosted_pane(&diff, app).read(app).renderer().cloned()?;
+            Some(renderer.read(app).theme)
+        })
+    };
+    pump_until(&mut diff_cx, "focused diff pane", |cx| {
+        hosted_theme(cx).is_some()
+    });
+    for palette in [DiffPalette::OrangeBlue, DiffPalette::RedGreen] {
+        cx.update(|_, app| {
+            let next = Appearance {
+                diff_palette: palette,
+                ..crate::appearance::current(app)
+            };
+            crate::view::preference_sync::publish_appearance(next, app);
+        });
+        cx.run_until_parked();
+        test_support::redraw(&mut diff_cx);
+        let hosted = hosted_theme(&mut diff_cx).unwrap();
+        cx.update(|_, app| {
+            for root in [&diff, &merge] {
+                test_support::assert_diff_palette(root.read(app), app, palette);
+            }
+            assert_eq!(hosted, diff.read(app).theme);
+        });
+    }
+}
+
+#[gpui::test]
 fn focused_patch_fallback_paints_both_sides_in_each_layout(cx: &mut gpui::TestAppContext) {
     let (root, cx) = focused(cx, true);
     let pane = cx.update(|_, app| {
@@ -803,4 +839,64 @@ fn a_pane_without_the_engine_label_still_explains_a_fallback(cx: &mut gpui::Test
     });
     test_support::redraw(cx);
     assert!(cx.debug_bounds("diff_engine_notice").is_some());
+}
+
+/// The difftool window opens on its first change without selecting it, so
+/// the Diff Lens shows that change at once, then follows a click.
+#[gpui::test]
+fn the_diff_lens_opens_on_a_focused_diffs_first_change(cx: &mut gpui::TestAppContext) {
+    use crate::view::rows::DiffLensLines;
+
+    let (view, cx) = focused_over(
+        cx,
+        crate::FocusedDiffInput::FilePair {
+            path: "notes.txt".into(),
+            old: "alpha\nold one\nmiddle\nold two\nomega\n".into(),
+            new: "alpha\nnew one\nmiddle\nnew two\nomega\n".into(),
+        },
+    );
+    cx.run_until_parked();
+    let renderer = cx.update(|_, app| {
+        hosted_pane(&view, app)
+            .read(app)
+            .renderer()
+            .unwrap()
+            .clone()
+    });
+    cx.update(|_, app| renderer.update(app, |pane, cx| pane.set_diff_lens(true, cx)));
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("diff_lens").is_some());
+
+    let lens_texts = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            renderer.update(app, |pane, _| match pane.diff_lens() {
+                Some(DiffLensLines::Both { old, new }) => {
+                    Some((old.text.as_ref().to_owned(), new.text.as_ref().to_owned()))
+                }
+                _ => None,
+            })
+        })
+    };
+    let (anchor, second_change) = cx.update(|_, app| {
+        let pane = renderer.read(app);
+        (pane.diff_selection_anchor, pane.diff_nav_entries()[1])
+    });
+    assert_eq!(anchor, None, "opening at a change does not select it");
+    assert_eq!(
+        lens_texts(cx),
+        Some(("old one".to_string(), "new one".to_string()))
+    );
+
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.handle_patch_row_click(second_change, crate::view::DiffClickKind::Line, false);
+            cx.notify();
+        })
+    });
+    test_support::redraw(cx);
+    assert_eq!(
+        lens_texts(cx),
+        Some(("old two".to_string(), "new two".to_string()))
+    );
 }

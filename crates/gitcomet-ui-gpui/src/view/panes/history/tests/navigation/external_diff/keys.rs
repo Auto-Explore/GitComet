@@ -22,7 +22,7 @@ fn detached_diff_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::Te
     crate::view::test_support::assert_diff_menu_over_copy_notice(
         &mut external,
         &fixture.diff,
-        "context_menu_difftastic",
+        |_| "context_menu_difftastic",
     );
     assert_eq!(
         engine(&mut external),

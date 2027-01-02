@@ -8,7 +8,8 @@
 
 use super::{
     DiffArea, DiffEditorMenuColumn, DiffLineSelectionState, DiffRenderer, DiffTarget,
-    DiffTextRegion, FxHashMap, FxHashSet, build_unified_patch_for_selected_lines_across_hunks,
+    DiffTextRegion, DiffViewMode, FxHashMap, FxHashSet,
+    build_unified_patch_for_selected_lines_across_hunks,
     build_unified_patch_for_selected_lines_across_hunks_for_reverse_apply,
 };
 use gitcomet_core::diff::AnnotatedDiffLine;
@@ -99,7 +100,7 @@ impl DiffLineAction {
 /// Finds the patch lines behind visible rows. The whole-file view draws the
 /// file's own lines, not the patch's, so its rows are matched back to their
 /// patch lines by line number.
-pub(super) struct DiffLineSources {
+pub(in crate::view::panes::diff) struct DiffLineSources {
     file_diff: Option<FileDiffSources>,
 }
 
@@ -118,15 +119,18 @@ impl DiffLineSources {
 }
 
 /// The patch lines a selection of rows covers.
-pub(super) struct SelectedDiffLines {
+pub(in crate::view::panes::diff) struct SelectedDiffLines {
     /// Every patch line under the selection, context included.
     pub(super) src_ixs: FxHashSet<usize>,
     /// The added and removed lines among them: the ones a line action moves.
-    pub(super) change_src_ixs: FxHashSet<usize>,
+    pub(in crate::view::panes::diff) change_src_ixs: FxHashSet<usize>,
 }
 
 impl DiffRenderer {
-    pub(super) fn diff_line_sources(&self, workdir: &Path) -> DiffLineSources {
+    pub(in crate::view::panes::diff) fn diff_line_sources(
+        &self,
+        workdir: &Path,
+    ) -> DiffLineSources {
         // Collapsed hunks list the same file rows as the full file view, so
         // they need the lookup too: without it every selected row would scan
         // the whole patch for its line.
@@ -229,7 +233,7 @@ impl DiffRenderer {
     }
 
     /// The patch lines under visible rows `start..=end`.
-    pub(super) fn selected_diff_lines(
+    pub(in crate::view::panes::diff) fn selected_diff_lines(
         &self,
         sources: &DiffLineSources,
         (start, end): (usize, usize),
@@ -260,9 +264,64 @@ impl DiffRenderer {
                 }
             }
         }
+        // A block layout comparison judged is written whole, so a rewrap is
+        // never written halfway: every row it shows may stand for lines of
+        // its other rows.
+        if let Some(lookup) = sources.file_diff.as_ref() {
+            // A block's rows are adjacent in visible order, so comparing with
+            // the last block kept is enough to keep each once.
+            let mut blocks = Vec::new();
+            for visible_ix in start..=end {
+                if let Some(block) = self
+                    .compared_block_lines(visible_ix)
+                    .filter(|block| blocks.last() != Some(block))
+                {
+                    blocks.push(block);
+                }
+            }
+            let line_src_ix = |lines: &FxHashMap<u32, usize>, line: usize| {
+                u32::try_from(line)
+                    .ok()
+                    .and_then(|line| lines.get(&line).copied())
+            };
+            for block in blocks {
+                let removed = block
+                    .old
+                    .filter_map(|line| line_src_ix(&lookup.remove_by_old_line, line));
+                let added = block
+                    .new
+                    .filter_map(|line| line_src_ix(&lookup.add_by_new_line, line));
+                for src_ix in removed.chain(added) {
+                    src_ixs.insert(src_ix);
+                    change_src_ixs.insert(src_ix);
+                }
+            }
+        }
         SelectedDiffLines {
             src_ixs,
             change_src_ixs,
+        }
+    }
+
+    /// The block layout comparison judged under a visible row, which a write
+    /// takes whole.
+    pub(in crate::view) fn compared_block_lines(
+        &self,
+        visible_ix: usize,
+    ) -> Option<crate::view::panes::diff::diff_cache::CompareBlockLines> {
+        if !self.lists_file_diff_rows() {
+            return None;
+        }
+        let row = self.diff_mapped_ix_for_visible_ix(visible_ix)?;
+        match self.diff_view {
+            DiffViewMode::Split => self
+                .file_diff_row_provider
+                .as_ref()?
+                .compared_block_lines(row),
+            DiffViewMode::Inline => self
+                .file_diff_inline_row_provider
+                .as_ref()?
+                .compared_block_lines(row),
         }
     }
 

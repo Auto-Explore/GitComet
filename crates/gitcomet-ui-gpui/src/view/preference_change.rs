@@ -32,6 +32,7 @@ pub(in crate::view) enum PreferenceChange {
     DiffEngine(gitcomet_core::diff_engine::DiffEngine),
     DiffRevealWhitespaceChars(bool),
     DiffWordWrap(bool),
+    DiffLens(bool),
     DiffTabSize(u8),
     DiffShowLineNumbers(bool),
     AutoSaveFileEdits(bool),

@@ -36,9 +36,10 @@ pub(in crate::view::rows) use build::hash_text_content;
 pub(in crate::view) use build::query_highlight_style;
 pub(in crate::view) use build::syntax_highlights_for_line;
 pub(in crate::view::rows) use build::syntax_theme_signature;
-pub(in crate::view::rows) use build::word_highlight_colors;
+pub(in crate::view) use build::{RowMarks, no_word_ranges};
 pub(super) use build::{
     build_cached_diff_query_overlay_styled_text, build_cached_diff_styled_text,
+    build_cached_diff_styled_text_for_request,
     build_cached_diff_styled_text_from_relative_highlights,
     build_cached_diff_styled_text_with_source_identity, diff_line_colors,
     selectable_cached_diff_text,
@@ -59,6 +60,7 @@ pub(super) use prepared::{
     PreparedDocumentLineStyledText,
     build_cached_diff_styled_text_for_prepared_document_line_nonblocking,
     build_cached_diff_styled_text_for_prepared_document_line_nonblocking_with_palette,
+    build_cached_diff_styled_text_for_prepared_request_nonblocking,
 };
 #[cfg(feature = "benchmarks")]
 #[allow(unused_imports)]
@@ -223,11 +225,23 @@ pub(in crate::view) fn whitespace_visible_line_styled_text_for_raw(
     styled: &CachedDiffStyledText,
     raw_text: &str,
 ) -> CachedDiffStyledText {
+    whitespace_visible_styled_text_for_raw(tab_width, styled, raw_text, true)
+}
+
+pub(super) fn whitespace_visible_styled_text_for_raw(
+    tab_width: usize,
+    styled: &CachedDiffStyledText,
+    raw_text: &str,
+    append_eol_marker: bool,
+) -> CachedDiffStyledText {
     if raw_text.contains('\t') && styled.text.as_ref() != raw_text {
         let raw_highlights =
             expanded_highlights_to_raw_text(tab_width, raw_text, styled.highlights.as_ref());
-        let (text, highlights) =
-            whitespace_visible_line_text_and_highlights(raw_text, &raw_highlights);
+        let (text, highlights) = whitespace_visible_text_and_highlights_impl(
+            raw_text,
+            &raw_highlights,
+            append_eol_marker,
+        );
         let text_hash = hash_text_content(text.as_ref());
         let highlights_hash = hash_visible_highlights(&highlights);
         return CachedDiffStyledText {
@@ -238,7 +252,7 @@ pub(in crate::view) fn whitespace_visible_line_styled_text_for_raw(
         };
     }
 
-    whitespace_visible_line_styled_text(styled)
+    whitespace_visible_styled_text(styled, append_eol_marker)
 }
 
 pub(in crate::view) fn slice_cached_diff_styled_text(
@@ -709,10 +723,28 @@ type SharedDiffTextHighlights = Arc<DiffTextHighlights>;
 #[derive(Clone, Copy)]
 pub(super) struct DiffTextBuildRequest<'a> {
     pub(super) text: &'a str,
+    /// Changed words, washed in `word_kind`'s colours.
     pub(super) word_ranges: &'a [Range<usize>],
+    /// Words a line break moved (#883), washed in the modified colours.
+    /// Sorted, and apart from `word_ranges`.
+    pub(super) moved_ranges: &'a [Range<usize>],
     pub(super) query: &'a str,
     pub(super) syntax: DiffSyntaxConfig,
     pub(super) word_kind: Option<crate::theme::DiffColorKind>,
+}
+
+impl<'a> DiffTextBuildRequest<'a> {
+    /// A line with no marked words and no query.
+    pub(super) fn unmarked(text: &'a str, syntax: DiffSyntaxConfig) -> Self {
+        Self {
+            text,
+            word_ranges: &[],
+            moved_ranges: &[],
+            query: "",
+            syntax,
+            word_kind: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

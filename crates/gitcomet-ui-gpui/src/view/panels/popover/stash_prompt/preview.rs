@@ -534,8 +534,9 @@ impl Draft {
             let diff = &mut self.diff_preferences;
             diff.view_mode = pane.requested_diff_view_mode();
             diff.content_mode = pane.diff_content_mode;
-            diff.whitespace_mode = pane.diff_comparison().whitespace;
-            diff.case_mode = pane.diff_comparison().case;
+            diff.whitespace_mode = pane.diff_comparison.whitespace;
+            diff.case_mode = pane.diff_comparison.case;
+            diff.lens = pane.diff_lens.enabled;
             diff.reveal_whitespace_chars = pane.reveal_whitespace_chars;
             diff.word_wrap = pane.diff_word_wrap;
             diff.show_line_numbers = pane.diff_show_line_numbers;

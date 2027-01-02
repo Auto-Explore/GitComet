@@ -11,7 +11,9 @@ use lines::DiffRowStyle;
 pub(super) mod blame_presentation;
 mod file_rows;
 mod headers;
+mod lens;
 mod lines;
+pub(in crate::view) use lens::{DiffLensLine, DiffLensLines, DiffLensSource, DiffLensState};
 mod patch_rows;
 
 pub(in crate::view) fn whole_file_bar_color(
@@ -20,8 +22,8 @@ pub(in crate::view) fn whole_file_bar_color(
 ) -> gpui::Rgba {
     use gitcomet_core::domain::DiffPreviewTextSide;
     match side {
-        DiffPreviewTextSide::Old => theme.colors.status.danger.foreground,
-        DiffPreviewTextSide::New => theme.colors.status.success.foreground,
+        DiffPreviewTextSide::Old => theme.colors.diff.removed.foreground,
+        DiffPreviewTextSide::New => theme.colors.diff.added.foreground,
     }
 }
 
@@ -100,31 +102,11 @@ impl DiffRowsRenderPass {
         }
     }
 
-    fn truncated_text(
-        &self,
-        text: &gitcomet_core::file_diff::FileDiffLineText,
-    ) -> Option<CachedDiffStyledText> {
-        if !should_truncate_file_diff_display(text) {
-            return None;
-        }
-        let display = file_diff_display_text(self.style.tab_width, text);
-        Some(build_cached_diff_styled_text(
-            self.style.tab_width,
-            self.style.theme,
-            &display,
-            &[],
-            "",
-            None,
-            DiffSyntaxMode::HeuristicOnly,
-            None,
-        ))
-    }
-
+    /// A row's streamed text. Its changed words are filled by the row, not
+    /// washed into the text.
     fn streamed_text(
         &self,
         text: &gitcomet_core::file_diff::FileDiffLineText,
-        word_ranges: Arc<[Range<usize>]>,
-        word_kind: Option<crate::theme::DiffColorKind>,
         syntax: diff_canvas::StreamedDiffTextSyntaxSource,
     ) -> diff_canvas::StreamedDiffTextPaintSpec {
         diff_canvas::StreamedDiffTextPaintSpec {
@@ -133,8 +115,6 @@ impl DiffRowsRenderPass {
             query_options: self.query_options,
             query_matcher: self.query_matcher.clone(),
             query_emphasis: DiffSearchMatchEmphasis::Other,
-            word_ranges,
-            word_kind,
             syntax,
         }
     }
@@ -149,6 +129,26 @@ struct SplitDiffRowsRenderPass {
 }
 
 impl DiffRenderer {
+    fn truncated_text(
+        &self,
+        text: &gitcomet_core::file_diff::FileDiffLineText,
+    ) -> Option<CachedDiffStyledText> {
+        if !should_truncate_file_diff_display(text) {
+            return None;
+        }
+        let display = file_diff_display_text(self.display_tab_width, text);
+        Some(build_cached_diff_styled_text(
+            self.display_tab_width,
+            self.theme,
+            &display,
+            &[],
+            "",
+            None,
+            DiffSyntaxMode::HeuristicOnly,
+            None,
+        ))
+    }
+
     fn diff_row_selected(&self, visible_ix: usize) -> bool {
         self.diff_selection_range
             .is_some_and(|(a, b)| (a.min(b)..=a.max(b)).contains(&visible_ix))
@@ -196,6 +196,7 @@ impl DiffRenderer {
                 syntax_epoch,
                 query_generation,
                 styled: overlaid,
+                word_fills: None,
             });
         }
 

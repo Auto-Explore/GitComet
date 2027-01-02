@@ -1,5 +1,5 @@
 use super::*;
-use crate::appearance::{Appearance, FontRole, UiDensity};
+use crate::appearance::{Appearance, DiffPalette, FontRole, UiDensity};
 use crate::session_writes::SettingsDraft;
 use crate::ui_scale;
 use crate::view::external_tools::ExternalTool;
@@ -316,6 +316,7 @@ enum SettingsSection {
     Diff,
     DiffViewMode,
     DiffTabSize,
+    DiffPalette,
     GitLogDefaultMode,
     GitLogColumns,
     GitLogBranchNames,
@@ -349,7 +350,8 @@ impl SettingsSection {
             | Self::DiffContentMode
             | Self::Diff
             | Self::DiffViewMode
-            | Self::DiffTabSize => SettingsCategory::Diff,
+            | Self::DiffTabSize
+            | Self::DiffPalette => SettingsCategory::Diff,
             Self::GitLogDefaultMode
             | Self::GitLogColumns
             | Self::GitLogBranchNames
@@ -515,7 +517,8 @@ impl SettingsCategory {
             }
             Self::Diff => {
                 "diff engine difftastic structural line by line mode scroll sync show whitespace changes ignore case reveal whitespace characters \
-                 word wrap show line numbers unified split render comments as italic font style \
+                 word wrap diff lens show line numbers unified split render comments as italic font style \
+                 diff colors colours palette red and green orange and blue color blind colorblind \
                  external diff tool command difftool meld diffuse beyond compare use git default reset diff.guitool diff.tool \
                  external merge tool external merge command mergetool merge.guitool merge.tool kdiff3"
             }
@@ -690,6 +693,7 @@ pub(crate) struct SettingsWindowView {
     diff_view_mode: DiffViewMode,
     diff_reveal_whitespace_chars: bool,
     diff_word_wrap: bool,
+    diff_lens: bool,
     diff_tab_size: u8,
     diff_show_line_numbers: bool,
     auto_save_file_edits: bool,
@@ -1221,15 +1225,6 @@ impl SettingsWindowView {
         let file_list_sort = ui_preferences.file_lists.sort;
         let terminal_preferences = ui_preferences.terminal.clone();
         let diff_scroll_sync = ui_preferences.diff.scroll_sync;
-        let diff_content_mode = ui_preferences.diff.content_mode;
-        let diff_whitespace_mode = ui_preferences.diff.whitespace_mode;
-        let diff_case_mode = ui_preferences.diff.case_mode;
-        let diff_engine = ui_preferences.diff.engine;
-        let diff_view_mode = ui_preferences.diff.view_mode;
-        let diff_reveal_whitespace_chars = ui_preferences.diff.reveal_whitespace_chars;
-        let diff_word_wrap = ui_preferences.diff.word_wrap;
-        let diff_tab_size = ui_preferences.diff.tab_size;
-        let diff_show_line_numbers = ui_preferences.diff.show_line_numbers;
         let auto_save_file_edits = ui_preferences.file_editing.auto_save;
         let open_next_file_after_last_change =
             ui_preferences.staging.open_next_file_after_last_change;
@@ -1546,15 +1541,16 @@ impl SettingsWindowView {
             terminal_external_program_input,
             terminal_external_args_input,
             terminal_status: None,
-            diff_content_mode,
-            diff_whitespace_mode,
-            diff_case_mode,
-            diff_engine,
-            diff_view_mode,
-            diff_reveal_whitespace_chars,
-            diff_word_wrap,
-            diff_tab_size,
-            diff_show_line_numbers,
+            diff_content_mode: ui_preferences.diff.content_mode,
+            diff_whitespace_mode: ui_preferences.diff.whitespace_mode,
+            diff_case_mode: ui_preferences.diff.case_mode,
+            diff_engine: ui_preferences.diff.engine,
+            diff_view_mode: ui_preferences.diff.view_mode,
+            diff_reveal_whitespace_chars: ui_preferences.diff.reveal_whitespace_chars,
+            diff_word_wrap: ui_preferences.diff.word_wrap,
+            diff_lens: ui_preferences.diff.lens,
+            diff_tab_size: ui_preferences.diff.tab_size,
+            diff_show_line_numbers: ui_preferences.diff.show_line_numbers,
             auto_save_file_edits,
             open_next_file_after_last_change,
             commit_message_auto_wrap,
@@ -1649,6 +1645,18 @@ impl SettingsWindowView {
             #[cfg(test)]
             external_editor_browse_notify_count: 0,
         }
+    }
+
+    /// Opens the Diff page in `theme`, for captures of its rows.
+    #[cfg(test)]
+    pub(in crate::view) fn show_diff_page_for_tests(
+        &mut self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.theme = theme.with_appearance(self.appearance_metrics);
+        self.select_category(SettingsCategory::Diff, cx);
+        cx.notify();
     }
 
     fn set_search_query(&mut self, next: String, cx: &mut gpui::Context<Self>) {

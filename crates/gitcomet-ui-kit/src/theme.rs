@@ -1,3 +1,4 @@
+use crate::appearance::DiffPalette;
 use gpui::Hsla;
 use gpui::Rgba;
 use gpui::WindowAppearance;
@@ -66,6 +67,9 @@ pub struct AppTheme {
     pub graph_lane_palette: &'static GraphLanePalette,
     pub graph_fade_opacity: f32,
     pub radii: Radii,
+    /// Every diff palette the theme defines. `colors.diff` is the one the
+    /// appearance selects.
+    pub diff_palettes: &'static DiffPalettes,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -170,12 +174,19 @@ pub struct EditorColors {
     /// "this matched your query".
     pub occurrence_highlight_background: Rgba,
     pub indent_guide: Rgba,
+    /// The side of a split diff row that has no line.
+    pub diff_filler_background: Rgba,
+    /// The diagonal lines drawn over `diff_filler_background`.
+    pub diff_filler_hatch: Rgba,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DiffColorSet {
     pub foreground: Rgba,
     pub background: Rgba,
+    /// The line-number cells of a changed row, one step stronger than
+    /// `background`.
+    pub gutter_background: Rgba,
     pub word_background: Rgba,
     /// The row under the keyboard focus. `modified` has no reader: a diff row is
     /// an add or a remove, and the split view draws a modification as one of
@@ -192,10 +203,27 @@ pub struct DiffColors {
     pub modified: DiffColorSet,
 }
 
-/// Which of the three diff palettes a piece of diff decoration belongs to.
+/// A theme's diff colours for each [`DiffPalette`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DiffPalettes {
+    red_green: DiffColors,
+    orange_blue: DiffColors,
+}
+
+impl DiffPalettes {
+    pub fn get(&self, palette: DiffPalette) -> DiffColors {
+        match palette {
+            DiffPalette::RedGreen => self.red_green,
+            DiffPalette::OrangeBlue => self.orange_blue,
+        }
+    }
+}
+
+/// Which of a diff palette's three colour sets a piece of diff decoration
+/// belongs to.
 ///
 /// Carried alongside the decoration instead of one colour out of the set, so a
-/// renderer that needs a second colour from the same palette (the word wash, the
+/// renderer that needs a second colour from the same set (the word wash, the
 /// focused-row background) can ask for it rather than trying to recognise the
 /// set from a colour it was handed -- a theme is free to paint two of the three
 /// kinds the same hue, and then recognising it is guesswork.
@@ -434,6 +462,7 @@ fn default_radius_window() -> f32 {
 impl AppTheme {
     pub fn with_appearance(mut self, metrics: crate::appearance::Appearance) -> Self {
         self.metrics = metrics;
+        self.colors.diff = self.diff_palettes.get(metrics.diff_palette);
         self
     }
 
@@ -821,6 +850,7 @@ struct ThemeFileColors {
     status: ThemeFileStatusColors,
     editor: ThemeFileEditorColors,
     diff: ThemeFileDiffColors,
+    diff_orange_blue: ThemeFileDiffColors,
     tooltip: ThemeFileTooltipColors,
     scrollbar: ThemeFileScrollbarColors,
     notice: ThemeFileNoticeColors,
@@ -917,6 +947,8 @@ struct ThemeFileEditorColors {
     #[serde(default)]
     occurrence_highlight_background: Option<ThemeColor>,
     indent_guide: ThemeColor,
+    diff_filler_background: ThemeColor,
+    diff_filler_hatch: ThemeColor,
 }
 
 #[derive(Deserialize)]
@@ -924,6 +956,7 @@ struct ThemeFileEditorColors {
 struct ThemeFileDiffColorSet {
     foreground: ThemeColor,
     background: ThemeColor,
+    gutter_background: ThemeColor,
     word_background: ThemeColor,
     focused_background: ThemeColor,
 }
@@ -934,6 +967,23 @@ struct ThemeFileDiffColors {
     added: ThemeFileDiffColorSet,
     removed: ThemeFileDiffColorSet,
     modified: ThemeFileDiffColorSet,
+}
+
+impl From<ThemeFileDiffColors> for DiffColors {
+    fn from(colors: ThemeFileDiffColors) -> Self {
+        let set = |set: ThemeFileDiffColorSet| DiffColorSet {
+            foreground: set.foreground.into_rgba(),
+            background: set.background.into_rgba(),
+            gutter_background: set.gutter_background.into_rgba(),
+            word_background: set.word_background.into_rgba(),
+            focused_background: set.focused_background.into_rgba(),
+        };
+        Self {
+            added: set(colors.added),
+            removed: set(colors.removed),
+            modified: set(colors.modified),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -1173,6 +1223,7 @@ impl From<ThemeFile> for AppTheme {
             status,
             editor,
             diff,
+            diff_orange_blue,
             tooltip,
             scrollbar,
             notice,
@@ -1188,11 +1239,9 @@ impl From<ThemeFile> for AppTheme {
             background: set.background.into_rgba(),
             border: set.border.into_rgba(),
         };
-        let diff_set = |set: ThemeFileDiffColorSet| DiffColorSet {
-            foreground: set.foreground.into_rgba(),
-            background: set.background.into_rgba(),
-            word_background: set.word_background.into_rgba(),
-            focused_background: set.focused_background.into_rgba(),
+        let diff_palettes = DiffPalettes {
+            red_green: diff.into(),
+            orange_blue: diff_orange_blue.into(),
         };
         let colors = Colors {
             sidebar,
@@ -1253,12 +1302,10 @@ impl From<ThemeFile> for AppTheme {
                     .unwrap_or(editor.bracket_match_background)
                     .into_rgba(),
                 indent_guide: editor.indent_guide.into_rgba(),
+                diff_filler_background: editor.diff_filler_background.into_rgba(),
+                diff_filler_hatch: editor.diff_filler_hatch.into_rgba(),
             },
-            diff: DiffColors {
-                added: diff_set(diff.added),
-                removed: diff_set(diff.removed),
-                modified: diff_set(diff.modified),
-            },
+            diff: diff_palettes.red_green,
             tooltip: TooltipColors {
                 background: tooltip.background.into_rgba(),
                 foreground: tooltip.foreground.into_rgba(),
@@ -1292,6 +1339,7 @@ impl From<ThemeFile> for AppTheme {
             graph_lane_palette: intern_lane_palette(graph_lane_palette),
             graph_fade_opacity,
             radii,
+            diff_palettes: intern_diff_palettes(diff_palettes),
         }
     }
 }
@@ -1341,6 +1389,13 @@ fn intern_interstitial(colors: InterstitialColors) -> &'static InterstitialColor
     intern(&INTERNED, colors, |a, b| bits(a) == bits(b))
 }
 
+fn intern_diff_palettes(palettes: DiffPalettes) -> &'static DiffPalettes {
+    static INTERNED: OnceLock<Mutex<Vec<&'static DiffPalettes>>> = OnceLock::new();
+    // Plain equality: a theme colour parses from hex and a JSON number, so
+    // none is NaN.
+    intern(&INTERNED, palettes, |a, b| a == b)
+}
+
 fn intern_lane_palette(palette: GraphLanePalette) -> &'static GraphLanePalette {
     static INTERNED: OnceLock<Mutex<Vec<&'static GraphLanePalette>>> = OnceLock::new();
     intern(&INTERNED, palette, lane_palettes_are_identical)
@@ -1364,15 +1419,16 @@ fn lane_palettes_are_identical(a: &GraphLanePalette, b: &GraphLanePalette) -> bo
         })
 }
 
-fn relative_luminance(color: Rgba) -> f32 {
-    fn linear_channel(channel: f32) -> f32 {
-        if channel <= 0.04045 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
+/// An sRGB channel as linear light.
+fn linear_channel(channel: f32) -> f32 {
+    if channel <= 0.04045 {
+        channel / 12.92
+    } else {
+        ((channel + 0.055) / 1.055).powf(2.4)
     }
+}
 
+fn relative_luminance(color: Rgba) -> f32 {
     0.2126 * linear_channel(color.red)
         + 0.7152 * linear_channel(color.green)
         + 0.0722 * linear_channel(color.blue)
@@ -2006,7 +2062,88 @@ fn fill_missing_color_tokens(bundle: &mut serde_json::Value) {
         let colors = entry
             .entry("colors")
             .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+        derive_missing_diff_tokens(base, colors);
         fill_missing_json_fields(base, colors, UNFILLED_COLOR_TOKENS);
+    }
+}
+
+/// How strongly a derived diff token lays its colour over the editor.
+const DERIVED_DIFF_ROW_ALPHA: f64 = 0.08;
+const DERIVED_DIFF_FOCUSED_ALPHA: f64 = 0.13;
+const DERIVED_DIFF_GUTTER_ALPHA: f64 = 0.18;
+const DERIVED_DIFF_WORD_ALPHA: f64 = 0.24;
+const DERIVED_DIFF_FILLER_ALPHA: f64 = 0.03;
+const DERIVED_DIFF_FILLER_HATCH_ALPHA: f64 = 0.14;
+
+/// Derives the diff tokens added after a theme file was written from colours
+/// the file does define, as washes over its own editor. The bundled theme's
+/// values are opaque and tuned to its own background, so copying them would
+/// paint, say, near-black gutter cells on a mid-grey editor.
+///
+/// A token whose source colour the file also omits is left for
+/// [`fill_missing_json_fields`], which then copies source and token together.
+fn derive_missing_diff_tokens(base: &serde_json::Value, colors: &mut serde_json::Value) {
+    let wash = |hex: &str, alpha: f64| serde_json::json!({ "hex": hex, "alpha": alpha });
+    let color_hex = |color: &serde_json::Value| -> Option<String> {
+        color
+            .as_str()
+            .or_else(|| color.get("hex")?.as_str())
+            .map(str::to_owned)
+    };
+    let Some(colors) = colors.as_object_mut() else {
+        return;
+    };
+
+    if let Some(editor) = colors
+        .get_mut("editor")
+        .and_then(|editor| editor.as_object_mut())
+        && let Some(foreground) = editor.get("foreground").and_then(color_hex)
+    {
+        for (token, alpha) in [
+            ("diff_filler_background", DERIVED_DIFF_FILLER_ALPHA),
+            ("diff_filler_hatch", DERIVED_DIFF_FILLER_HATCH_ALPHA),
+        ] {
+            editor
+                .entry(token)
+                .or_insert_with(|| wash(&foreground, alpha));
+        }
+    }
+
+    // The orange and blue palette takes its hues from the bundled theme: a
+    // file written before it existed has none of its own to offer.
+    if !colors.contains_key("diff_orange_blue")
+        && let Some(sets) = base
+            .get("diff_orange_blue")
+            .and_then(|sets| sets.as_object())
+    {
+        let derived = sets
+            .iter()
+            .filter_map(|(name, set)| {
+                let foreground = set.get("foreground").and_then(color_hex)?;
+                Some((
+                    name.clone(),
+                    serde_json::json!({
+                        "foreground": foreground,
+                        "background": wash(&foreground, DERIVED_DIFF_ROW_ALPHA),
+                        "word_background": wash(&foreground, DERIVED_DIFF_WORD_ALPHA),
+                        "focused_background": wash(&foreground, DERIVED_DIFF_FOCUSED_ALPHA),
+                    }),
+                ))
+            })
+            .collect::<serde_json::Map<_, _>>();
+        colors.insert("diff_orange_blue".into(), derived.into());
+    }
+
+    for group in ["diff", "diff_orange_blue"] {
+        let Some(sets) = colors.get_mut(group).and_then(|sets| sets.as_object_mut()) else {
+            continue;
+        };
+        for set in sets.values_mut().filter_map(|set| set.as_object_mut()) {
+            if let Some(foreground) = set.get("foreground").and_then(color_hex) {
+                set.entry("gutter_background")
+                    .or_insert_with(|| wash(&foreground, DERIVED_DIFF_GUTTER_ALPHA));
+            }
+        }
     }
 }
 
@@ -2137,6 +2274,36 @@ pub fn layer_over(base: Rgba, overlay: Rgba) -> Rgba {
         mix(overlay.blue, base.blue),
         alpha,
     )
+}
+
+/// The least a changed-word wash must change the fill it is painted on, by
+/// [`perceptual_distance`]. GitHub's own diff sits near 0.10; a wash that
+/// vanished into its row (#870) measured 0.003 to 0.045. The fills sit just
+/// above that on purpose: the row tint already marks the line.
+#[cfg(any(test, feature = "test-support"))]
+pub const MIN_WORD_WASH_DISTANCE: f32 = 0.05;
+
+/// How far apart two opaque colours look: their distance in OKLab, where a
+/// step near 0.02 is about the smallest most people notice.
+#[cfg(any(test, feature = "test-support"))]
+pub fn perceptual_distance(a: Rgba, b: Rgba) -> f32 {
+    fn oklab(color: Rgba) -> [f32; 3] {
+        let (r, g, b) = (
+            linear_channel(color.red),
+            linear_channel(color.green),
+            linear_channel(color.blue),
+        );
+        let l = (0.412_221_47 * r + 0.536_332_5 * g + 0.051_445_995 * b).cbrt();
+        let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+        let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+        [
+            0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+            1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+            0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_8 * s,
+        ]
+    }
+    let (a, b) = (oklab(a), oklab(b));
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
 /// A fixed, deliberately-distinct purple flagging that the user is browsing a

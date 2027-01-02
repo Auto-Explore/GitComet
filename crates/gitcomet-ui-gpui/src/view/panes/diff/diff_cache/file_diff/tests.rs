@@ -24,6 +24,18 @@ fn linked_diff_sources_support_planning_and_lazy_line_reads() {
 }
 
 #[test]
+fn layout_comparison_skips_a_file_changed_since_indexing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("query.sql");
+    let original = "SELECT Id\nFROM Messages;\n";
+    std::fs::write(&path, original).unwrap();
+    let source = IndexedFileDiffSource::from_file(&path).unwrap();
+    assert_eq!(source.layout_text().as_deref(), Some(original));
+    std::fs::write(&path, "SELECT Id FROM Messages;\n").unwrap();
+    assert!(source.layout_text().is_none());
+}
+
+#[test]
 fn separated_patch_hunks_keep_every_row_in_a_compact_plan() {
     use gitcomet_core::domain::{Diff, DiffArea, DiffLineKind as DK, DiffTarget, FileDiffText};
     use gitcomet_core::file_diff::{FileDiffPlanRun, FileDiffRowKind as RK};
@@ -624,6 +636,96 @@ fn file_diff_visual_kinds_ignoring_case_keep_a_final_newline_change() {
     );
 }
 
+fn patch_aligned_visual_kinds_for_test(
+    old: &str,
+    new: &str,
+    changed_lines: &str,
+    comparison: DiffComparison,
+) -> (
+    Vec<gitcomet_core::file_diff::FileDiffRowKind>,
+    Vec<gitcomet_core::domain::DiffLineKind>,
+) {
+    let patch = gitcomet_core::domain::Diff::from_unified(
+        gitcomet_core::domain::DiffTarget::working_tree(
+            PathBuf::from("query.sql"),
+            gitcomet_core::domain::DiffArea::Unstaged,
+        ),
+        &format!(
+            "diff --git a/query.sql b/query.sql\n--- a/query.sql\n+++ b/query.sql\n@@ -1,2 +1,2 @@\n keep\n{changed_lines}"
+        ),
+    );
+    let file = gitcomet_core::domain::FileDiffText::new(
+        PathBuf::from("query.sql"),
+        Some(old.to_string()),
+        Some(new.to_string()),
+    );
+    let rebuild = build_file_diff_cache_rebuild_with_patch(
+        &file,
+        Path::new("/tmp/repo"),
+        Some(&patch),
+        comparison,
+    )
+    .expect("rebuild");
+    let split = &rebuild.row_provider;
+    let inline = &rebuild.inline_row_provider;
+    (
+        (0..split.len_hint())
+            .map(|ix| split.visual_kind(ix).expect("split visual kind"))
+            .collect(),
+        (0..inline.len_hint())
+            .map(|ix| inline.visual_kind(ix).expect("inline visual kind"))
+            .collect(),
+    )
+}
+
+/// Git's no-newline marker must survive patch alignment and case folding.
+#[test]
+fn patch_aligned_file_diff_ignoring_case_keeps_a_final_newline_change() {
+    use gitcomet_core::domain::DiffLineKind as DK;
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+
+    const NO_NEWLINE: &str = "\\ No newline at end of file\n";
+    for (old, new, changed_lines) in [
+        (
+            "keep\nOLD\n",
+            "keep\nold",
+            format!("-OLD\n+old\n{NO_NEWLINE}"),
+        ),
+        (
+            "keep\nOLD",
+            "keep\nold\n",
+            format!("-OLD\n{NO_NEWLINE}+old\n"),
+        ),
+        (
+            "keep\nsame\n",
+            "keep\nsame",
+            format!("-same\n+same\n{NO_NEWLINE}"),
+        ),
+    ] {
+        assert_eq!(
+            patch_aligned_visual_kinds_for_test(old, new, &changed_lines, IGNORE_CASE),
+            (
+                vec![RK::Context, RK::Modify],
+                vec![DK::Context, DK::Remove, DK::Add]
+            ),
+            "{old:?} -> {new:?}"
+        );
+    }
+    // Both sides lack the final newline: only case differs.
+    assert_eq!(
+        patch_aligned_visual_kinds_for_test(
+            "keep\nOLD",
+            "keep\nold",
+            &format!("-OLD\n{NO_NEWLINE}+old\n{NO_NEWLINE}"),
+            IGNORE_CASE,
+        ),
+        (
+            vec![RK::Context, RK::Context],
+            vec![DK::Context, DK::Context, DK::Context]
+        )
+    );
+}
+
 #[test]
 fn patch_aligned_file_ignore_case_keeps_the_line_losing_its_newline() {
     use gitcomet_core::domain::{Diff, DiffArea, DiffTarget, FileDiffText};
@@ -1202,4 +1304,308 @@ fn streamed_file_diff_inline_full_text_matches_materialized_rows_without_paging(
     let direct = provider.build_full_text();
 
     assert_eq!(direct, build_inline_text(eager_rows.as_slice()));
+}
+
+/// The reporter's rewrap (#883), one changed block above a kept line.
+const REWRAP_OLD: &str = "SELECT Id, Status FROM Messages;\nkeep\n";
+const REWRAP_NEW: &str = "SELECT Id, State\nFROM Messages;\nkeep\n";
+
+fn layout_rebuild_for_test(path: &str, old: &str, new: &str) -> FileDiffCacheRebuild {
+    let file = gitcomet_core::domain::FileDiffText::new_shared(
+        path.into(),
+        Some(Arc::from(old)),
+        Some(Arc::from(new)),
+    );
+    build_file_diff_cache_rebuild(&file, Path::new("/repo")).expect("file diff build")
+}
+
+fn split_kinds(
+    rebuild: &FileDiffCacheRebuild,
+    rows: usize,
+) -> Vec<gitcomet_core::file_diff::FileDiffRowKind> {
+    (0..rows)
+        .map(|ix| {
+            rebuild
+                .row_provider
+                .visual_kind(ix)
+                .expect("split visual kind")
+        })
+        .collect()
+}
+
+#[test]
+fn layout_marks_leave_file_backed_line_caches_cold() {
+    use gitcomet_core::domain::{FileDiffText, FileDiffTextSource};
+
+    let dir = tempfile::tempdir().unwrap();
+    let side = |name: &str, body: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, body).unwrap();
+        Some(FileDiffTextSource::new(path))
+    };
+    let file = FileDiffText::new_sources(
+        "report.sql".into(),
+        side("old.sql", REWRAP_OLD),
+        side("new.sql", REWRAP_NEW),
+    );
+    let rebuild = build_file_diff_cache_rebuild(&file, dir.path()).unwrap();
+    let rows = &rebuild.row_provider;
+    // Test builds materialize convenience copies of every row. Start the
+    // mark lookups with empty caches as they would be on a cold page.
+    let caches = [&rows.source.old_source, &rows.source.new_source].map(|side| {
+        let IndexedFileDiffContent::File { recent_lines, .. } = &side.content else {
+            panic!("expected file-backed lines");
+        };
+        recent_lines.slots.lock().unwrap().clear();
+        recent_lines
+    });
+    assert_eq!(rows.layout_changed_ranges(0, true).unwrap().len(), 1);
+    assert!(rows.layout_moved_ranges(1, false).is_empty());
+    for cache in caches {
+        assert!(cache.slots.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_fence_opened_in_an_earlier_change_protects_later_code() {
+    let rebuild = layout_rebuild_for_test(
+        "notes.md",
+        "intro\n```js\nkeep\ncall(one, two);\n```\n",
+        "updated intro\n```ts\nkeep\ncall(one,\n  two);\n```\n",
+    );
+    assert_eq!(rebuild.row_provider.compared_block_lines(3), None);
+}
+
+#[test]
+fn default_comparison_shows_only_a_rewraps_real_edit() {
+    use gitcomet_core::domain::DiffLineKind as DK;
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+
+    let rebuild = layout_rebuild_for_test("report.sql", REWRAP_OLD, REWRAP_NEW);
+    assert_eq!(
+        split_kinds(&rebuild, 3),
+        [RK::Modify, RK::Context, RK::Context]
+    );
+    assert_eq!(
+        (0..4)
+            .map(|ix| rebuild
+                .inline_row_provider
+                .visual_kind(ix)
+                .expect("inline visual kind"))
+            .collect::<Vec<_>>(),
+        [DK::Remove, DK::Add, DK::Context, DK::Context]
+    );
+    let marks = |row: usize, old: bool, line: &str| {
+        rebuild
+            .row_provider
+            .layout_changed_ranges(row, old)
+            .expect("a judged row")
+            .iter()
+            .map(|range| line[range.clone()].to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        marks(0, true, "SELECT Id, Status FROM Messages;"),
+        ["Status"]
+    );
+    assert_eq!(marks(0, false, "SELECT Id, State"), ["State"]);
+    assert_eq!(marks(1, false, "FROM Messages;"), Vec::<String>::new());
+
+    let block = Some(CompareBlockLines {
+        old: 1..2,
+        new: 1..3,
+    });
+    assert_eq!(rebuild.row_provider.compared_block_lines(0), block);
+    assert_eq!(rebuild.row_provider.compared_block_lines(1), block);
+    assert_eq!(
+        rebuild.row_provider.compared_block_lines(2),
+        None,
+        "the kept line"
+    );
+    assert_eq!(rebuild.inline_row_provider.compared_block_lines(2), block);
+}
+
+#[test]
+fn default_comparison_recognizes_a_rewrap_with_the_same_line_count() {
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+
+    let rebuild = layout_rebuild_for_test(
+        "report.sql",
+        "SELECT Id, Status\nFROM Messages;\n",
+        "SELECT Id,\nStatus FROM Messages;\n",
+    );
+    assert_eq!(split_kinds(&rebuild, 2), [RK::Context, RK::Context]);
+    assert!(rebuild.inline_row_provider.change_blocks().is_empty());
+}
+
+#[test]
+fn automatic_rewrap_respects_the_case_and_whitespace_preferences() {
+    let file = gitcomet_core::domain::FileDiffText::new(
+        "report.sql".into(),
+        Some("SELECT Id, Status FROM Messages;\n".into()),
+        Some("select  Id, Status\nFROM Messages;\n".into()),
+    );
+    for comparison in [
+        DiffComparison::default(),
+        IGNORE_CASE,
+        DiffWhitespaceMode::Ignore.into(),
+        DiffComparison {
+            case: DiffCaseMode::Ignore,
+            whitespace: DiffWhitespaceMode::Ignore,
+        },
+    ] {
+        let rebuild =
+            build_file_diff_cache_rebuild_with_patch(&file, Path::new("."), None, comparison)
+                .unwrap();
+        let unchanged = comparison.case == DiffCaseMode::Ignore
+            && comparison.whitespace == DiffWhitespaceMode::Ignore;
+        assert_eq!(
+            rebuild.row_provider.change_blocks().is_empty(),
+            unchanged,
+            "{comparison:?}"
+        );
+        assert_eq!(
+            rebuild.inline_row_provider.change_blocks().is_empty(),
+            unchanged,
+            "{comparison:?}"
+        );
+        assert!(rebuild.row_provider.compared_block_lines(1).is_some());
+    }
+}
+
+#[test]
+fn a_rewrap_does_not_hide_a_missing_final_newline() {
+    let rebuild = layout_rebuild_for_test(
+        "report.sql",
+        "SELECT Id FROM Messages;\n",
+        "SELECT Id\nFROM Messages;",
+    );
+    assert!(!rebuild.row_provider.change_blocks().is_empty());
+    assert!(!rebuild.inline_row_provider.change_blocks().is_empty());
+}
+
+#[test]
+fn default_comparison_keeps_neighboring_line_edits_independent() {
+    use gitcomet_core::domain::DiffLineKind as DK;
+
+    let rebuild = layout_rebuild_for_test(
+        "report.sql",
+        "SELECT Id, Status\nFROM Messages;\n",
+        "SELECT Id, State\nFROM Events;\n",
+    );
+    for row in 0..2 {
+        assert_eq!(rebuild.row_provider.compared_block_lines(row), None);
+    }
+    let inline = &rebuild.inline_row_provider;
+    for (row, kind) in [DK::Remove, DK::Add, DK::Remove, DK::Add]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(inline.visual_kind(row), Some(kind));
+        assert_eq!(inline.compared_block_lines(row), None);
+    }
+}
+
+#[test]
+fn inserting_a_statement_above_an_edit_does_not_make_it_a_rewrap() {
+    let one = "SELECT Id, Status FROM Messages;\n";
+    let two = "SET ANSI_NULLS ON;\nSELECT Id, State FROM Messages;\n";
+    for (old, new) in [(one, two), (two, one)] {
+        let rebuild = layout_rebuild_for_test("report.sql", old, new);
+        for row in 0..2 {
+            assert_eq!(rebuild.row_provider.compared_block_lines(row), None);
+        }
+        for row in 0..3 {
+            assert_eq!(rebuild.inline_row_provider.compared_block_lines(row), None);
+        }
+    }
+}
+
+#[test]
+fn default_comparison_ignores_blank_lines_in_code_but_keeps_paragraph_breaks() {
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+
+    let old = "one\ntwo\n";
+    let new = "one\n\ntwo\n";
+    for (path, expected) in [("lib.rs", RK::Context), ("notes.md", RK::Add)] {
+        let rebuild = layout_rebuild_for_test(path, old, new);
+        assert_eq!(
+            rebuild.row_provider.visual_kind(1),
+            Some(expected),
+            "{path}"
+        );
+    }
+}
+
+/// In Python a break outside brackets ends a statement, so the rewrap's
+/// second line is moved text, not layout.
+#[test]
+fn default_comparison_marks_text_a_risky_break_moved() {
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+
+    let rebuild = layout_rebuild_for_test("report.py", REWRAP_OLD, REWRAP_NEW);
+    assert_eq!(split_kinds(&rebuild, 3), [RK::Modify, RK::Add, RK::Context]);
+    let texts = |ranges: Arc<[Range<usize>]>, line: &str| {
+        ranges
+            .iter()
+            .map(|range| line[range.clone()].to_string())
+            .collect::<Vec<_>>()
+    };
+    let old = "SELECT Id, Status FROM Messages;";
+    assert_eq!(
+        texts(
+            rebuild
+                .row_provider
+                .layout_changed_ranges(0, true)
+                .expect("a judged row"),
+            old
+        ),
+        ["Status"]
+    );
+    assert_eq!(
+        texts(rebuild.row_provider.layout_moved_ranges(0, true), old),
+        ["FROM Messages;"]
+    );
+    assert_eq!(
+        texts(
+            rebuild.row_provider.layout_moved_ranges(1, false),
+            "FROM Messages;"
+        ),
+        ["FROM Messages;"]
+    );
+    assert_eq!(
+        texts(rebuild.inline_row_provider.layout_moved_ranges(0), old),
+        ["FROM Messages;"]
+    );
+    assert!(rebuild.row_provider.compared_block_lines(0).is_some());
+}
+
+#[test]
+fn default_comparison_reads_a_file_without_a_language_as_prose() {
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+
+    let rebuild = layout_rebuild_for_test(
+        "notes.txt",
+        "one two three four\nkeep\n",
+        "one two\nthree four\nkeep\n",
+    );
+    assert_eq!(
+        split_kinds(&rebuild, 3),
+        [RK::Context, RK::Context, RK::Context]
+    );
+    assert!(rebuild.row_provider.compared_block_lines(0).is_some());
+}
+
+#[test]
+fn default_comparison_keeps_a_block_it_cannot_judge() {
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+
+    // A break inside a string changes the string.
+    let rebuild = layout_rebuild_for_test(
+        "lib.rs",
+        "let s = \"a b\";\nkeep\n",
+        "let s = \"a\nb\";\nkeep\n",
+    );
+    assert_eq!(split_kinds(&rebuild, 3), [RK::Modify, RK::Add, RK::Context]);
+    assert_eq!(rebuild.row_provider.compared_block_lines(0), None);
 }

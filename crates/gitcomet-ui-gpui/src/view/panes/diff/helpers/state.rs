@@ -54,6 +54,8 @@ pub(in crate::view) struct VersionedCachedDiffStyledText {
     pub(in crate::view) syntax_epoch: u64,
     pub(in crate::view) query_generation: u64,
     pub(in crate::view) styled: CachedDiffStyledText,
+    /// A diff row's changed-word fills, once built for this text.
+    pub(in crate::view) word_fills: Option<Arc<[rows::DiffWordFill]>>,
 }
 
 #[derive(Clone, Debug)]
@@ -658,6 +660,8 @@ pub(crate) struct DiffRenderer {
         Option<(RepoId, DiffTarget, gitcomet_diagrams::DiagramKind)>,
     pub(in crate::view) remote_markdown_images: RemoteMarkdownImages,
     pub(in crate::view) diff_word_wrap: bool,
+    /// The strip under the split diff that stacks the active row's lines.
+    pub(in crate::view) diff_lens: crate::view::rows::DiffLensState,
     /// The settings' tab size; a file's attributes or the user's choice win.
     pub(in crate::view) default_tab_size: u8,
     /// Width used by this pane's current layout and selection geometry.
@@ -665,8 +669,8 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_show_line_numbers: bool,
     pub(in crate::view) diff_scroll_sync: DiffScrollSync,
     pub(in crate::view) diff_content_mode: DiffContentMode,
-    pub(in crate::view) diff_whitespace_mode: DiffWhitespaceMode,
-    pub(in crate::view) diff_case_mode: DiffCaseMode,
+    /// What the diff counts as changed: whitespace, case and layout.
+    pub(in crate::view) diff_comparison: DiffComparison,
     pub(in crate::view) diff_split_ratio: f32,
     pub(in crate::view) diff_engine_default: DiffEngine,
     pub(in crate::view) diff_engine_override: Option<DiffEngineOverride>,

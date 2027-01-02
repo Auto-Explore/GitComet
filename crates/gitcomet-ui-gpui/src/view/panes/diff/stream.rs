@@ -557,6 +557,7 @@ impl DiffStreamView {
         pane.set_diff_scroll_sync(preferences.scroll_sync, cx);
         pane.set_diff_content_mode(display.content.unwrap_or(preferences.content_mode), cx);
         pane.set_diff_word_wrap(preferences.word_wrap, cx);
+        pane.set_diff_lens(preferences.lens, cx);
         pane.set_diff_show_line_numbers(preferences.show_line_numbers, cx);
         pane.set_diff_engine_default(preferences.engine, cx);
         pane.set_annotate_enabled(
@@ -1226,6 +1227,21 @@ impl DiffStreamView {
             return None;
         }
         section.renderer().cloned()
+    }
+
+    /// One lens below the viewport follows the viewed file. It takes no space
+    /// in the measured rows of individual sections.
+    fn viewed_lens(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let renderer = self.viewed_text_renderer()?;
+        let pane = renderer.read(cx);
+        if !pane.diff_lens_visible()
+            || pane.is_file_preview_active()
+            || pane.is_markdown_preview_active()
+            || pane.diff_visible_len() == 0
+        {
+            return None;
+        }
+        Some(renderer.update(cx, |pane, cx| pane.render_diff_lens_strip(window, cx)))
     }
 
     /// Keeps every live file as wide as the list, and at one split ratio: a
@@ -2207,14 +2223,26 @@ impl Render for DiffStreamView {
         } else {
             self.minimap.reset();
         }
-        div()
+        let viewport = div()
             .id("diff_stream")
             .debug_selector(|| "diff_stream".to_string())
             .relative()
             .size_full()
             .bg(theme.colors.surface.canvas)
             .child(div().size_full().pr(gutter).child(list))
-            .child(scrollbar.render(theme))
+            .child(scrollbar.render(theme));
+        if preferences.diff.lens
+            && let Some(lens) = self.viewed_lens(window, cx)
+        {
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(viewport.flex_1().min_h(px(0.0)))
+                .child(lens)
+                .into_any_element();
+        }
+        viewport.into_any_element()
     }
 }
 

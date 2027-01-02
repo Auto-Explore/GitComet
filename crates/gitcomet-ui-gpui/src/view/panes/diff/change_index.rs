@@ -96,7 +96,7 @@ impl DiffRenderer {
             repo: self.diff_source_id(),
             revs: self.diff_content_revs(),
             file_seq: self.file_diff_cache_seq,
-            comparison: self.diff_comparison(),
+            comparison: self.diff_comparison,
             mode: self.diff_view,
             layout: self.diff_visible_layout_key(),
             visible_len: self.diff_source_visible_len(),

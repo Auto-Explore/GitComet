@@ -32,6 +32,8 @@ fn wait_for_store(
 mod appearance;
 mod automatic_fetch;
 mod chrome_and_layout;
+#[cfg(target_os = "linux")]
+mod diff_colors_capture;
 mod executables;
 mod extensions;
 mod hidden_refs;
