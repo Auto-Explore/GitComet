@@ -9,7 +9,7 @@ use gitcomet_core::domain::{
     Submodule, SubmoduleDiffSummary, Tag, Upstream, UpstreamDivergence, Worktree,
 };
 use gitcomet_core::git_ops_trace::{self, GitOpTraceKind};
-use gitcomet_core::remote_url::RemoteUrlPolicy;
+use gitcomet_core::remote_url::{RemoteUrlPolicy, current_remote_url_policy};
 use gitcomet_core::services::{
     BlameLine, CancellationToken, CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome,
     ConflictFileStages, ConflictSide, DifftoolOutcome, ForcePushLease, GitHooks, GitRepository,
@@ -630,6 +630,17 @@ impl GixRepo {
     /// [`crate::util::git_index_write_cmd_for`] this repository's checkout.
     pub(super) fn git_index_write_cmd(&self) -> Command {
         crate::util::git_index_write_cmd_for(&self.spec.workdir)
+    }
+
+    /// [`Self::git_workdir_cmd`] for a command that contacts a remote.
+    pub(super) fn git_remote_cmd(&self) -> Command {
+        crate::util::git_remote_cmd_for(&self.spec.workdir, current_remote_url_policy())
+    }
+
+    /// [`Self::git_index_write_cmd`] for a pull or a submodule update, which
+    /// contact a remote too.
+    pub(super) fn git_remote_index_write_cmd(&self) -> Command {
+        crate::util::git_remote_index_write_cmd_for(&self.spec.workdir, current_remote_url_policy())
     }
 
     /// A thread-local handle for one operation.

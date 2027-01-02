@@ -503,7 +503,7 @@ impl GixRepo {
                 return Err(failed("Duplicate publication ref"));
             }
         }
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_remote_cmd();
         cmd.args(["push", "--porcelain", "--no-follow-tags"]);
         if atomic {
             cmd.arg("--atomic");
